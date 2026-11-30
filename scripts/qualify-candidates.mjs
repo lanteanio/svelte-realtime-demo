@@ -30,6 +30,7 @@ import {
 	buildReport,
 	checkTarball,
 	copyName,
+	exportSteps,
 	installProblems,
 	parseArguments,
 	parseCandidates,
@@ -175,7 +176,7 @@ async function qualify() {
 
 	let scenarios
 	try {
-		await prepareCopy()
+		await prepareCopy(demo.commit)
 		environment.kit = installedVersion('@sveltejs/kit')
 		environment.svelte = installedVersion('svelte')
 		environment.vite = installedVersion('vite')
@@ -229,7 +230,7 @@ async function qualify() {
  * node_modules above it: a candidate that forgot to declare a dependency
  * would pass here and fail for everyone who installs it.
  */
-async function prepareCopy() {
+async function prepareCopy(commit) {
 	for (let dir = dirname(copy); ; dir = dirname(dir)) {
 		const above = join(dir, 'node_modules')
 		if (existsSync(above)) {
@@ -241,18 +242,21 @@ async function prepareCopy() {
 		if (dirname(dir) === dir) break
 	}
 
-	say(`copying HEAD to ${copy}`)
+	say(`copying ${commit.slice(0, 12)} to ${copy}`)
 	mkdirSync(copy)
 	if (input.keep) writeFileSync(join(copy, KEEP_MARKER), '')
-	// The tracked files of HEAD, written by git itself: no node_modules, no
-	// untracked or ignored files, and none of the working tree's uncommitted
-	// edits. HEAD is read into an index of its own, so the checkout's index,
-	// which may hold staged changes, is neither used nor touched.
+	// The tracked files of that commit, written by git itself: no
+	// node_modules, no untracked or ignored files, and none of the working
+	// tree's uncommitted edits. The commit is read into an index of its own,
+	// so the checkout's index, which may hold staged changes, is neither
+	// used nor touched. It is named by the id read at the start of the run,
+	// the one the report carries, not by HEAD a second time.
 	const index = `${copy}.index`
 	const exportEnv = { ...process.env, GIT_INDEX_FILE: index }
 	try {
-		await must('git read-tree', 'git', ['read-tree', 'HEAD'], { cwd: demoRoot, env: exportEnv })
-		await must('git checkout-index', 'git', ['checkout-index', '--all', `--prefix=${copy.replace(/\\/g, '/')}/`], { cwd: demoRoot, env: exportEnv })
+		for (const step of exportSteps(commit, copy)) {
+			await must(step.label, 'git', step.args, { cwd: demoRoot, env: exportEnv })
+		}
 	} finally {
 		rmSync(index, { force: true })
 	}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -16,6 +16,7 @@ import {
 	checkTarball,
 	copyName,
 	digestsOf,
+	exportSteps,
 	installProblems,
 	parseArguments,
 	parseCandidates,
@@ -1017,4 +1018,50 @@ test('only an unmarked copy whose run is gone is removed', () => {
 test('directories that are not copies are never removed', () => {
 	const foreign = ['srd-qualify', 'srd-qualify-abc-1', 'srd-qualify-1-2-3', 'srd-qualify-1-2.index', 'x-srd-qualify-1-2', 'srd-build-1-2', 'npm-cache', '']
 	assert.deepEqual(abandonedCopies(foreign, () => false, () => false), [])
+})
+
+test('the copy is exported by commit id, never by a name that can move', () => {
+	const commit = 'a'.repeat(40)
+	assert.deepEqual(exportSteps(commit, 'C:\\Temp\\srd-qualify-1-2').map((step) => step.args), [
+		['read-tree', commit],
+		['checkout-index', '--all', '--prefix=C:/Temp/srd-qualify-1-2/']
+	])
+	assert.equal(exportSteps('b'.repeat(64), '/tmp/x')[0].args[1], 'b'.repeat(64))
+	for (const name of ['HEAD', 'dev', '', 'a'.repeat(39), `${'a'.repeat(40)} `, 'A'.repeat(40), undefined]) {
+		assert.throws(() => exportSteps(name, '/tmp/x'), /is not a commit id/)
+	}
+})
+
+test('a branch that moves after the commit was read does not change what is copied', (t) => {
+	const base = mkdtempSync(join(tmpdir(), 'qualify-export-'))
+	t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+	const repo = join(base, 'repo')
+	const copy = join(base, 'copy')
+	mkdirSync(repo)
+	mkdirSync(copy)
+	const who = { GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid' }
+	const git = (args, env = {}) => {
+		const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: { ...process.env, ...who, ...env } })
+		assert.equal(result.status, 0, `git ${args[0]}: ${result.stderr}`)
+		return result.stdout.trim()
+	}
+	// Plumbing only, so the fixture needs no configured identity and runs no hooks.
+	const commitMarker = (content, parent) => {
+		writeFileSync(join(repo, 'marker.txt'), content)
+		git(['add', 'marker.txt'])
+		const made = git(['commit-tree', git(['write-tree']), ...(parent ? ['-p', parent] : []), '-m', 'fixture'])
+		git(['update-ref', 'HEAD', made])
+		return made
+	}
+	git(['init', '-q'])
+	const first = commitMarker('first')
+	// The run reads the commit here, for the report.
+	const read = git(['rev-parse', 'HEAD'])
+	assert.equal(read, first)
+	// The branch moves before the copy is made.
+	const second = commitMarker('second', first)
+	assert.equal(git(['rev-parse', 'HEAD']), second)
+
+	for (const step of exportSteps(read, copy)) git(step.args, { GIT_INDEX_FILE: join(base, 'copy.index') })
+	assert.equal(readFileSync(join(copy, 'marker.txt'), 'utf8'), 'first')
 })

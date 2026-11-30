@@ -827,3 +827,24 @@ export function abandonedCopies(names, isAlive, isKept) {
 		return owner !== null && !isAlive(Number(owner[1])) && !isKept(name)
 	})
 }
+
+/**
+ * The git commands that write one commit's tracked files into the copy.
+ *
+ * They name the commit by its id: the one the run read once at its start and
+ * the report carries. A branch that moves while the run is preparing cannot
+ * make the report name one revision and the copy hold another.
+ *
+ * @param {string} commit full object id of the commit to copy
+ * @param {string} copy absolute path of the copy
+ * @returns {{ label: string, args: string[] }[]} arguments for `git`, in order
+ */
+export function exportSteps(commit, copy) {
+	if (typeof commit !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
+		throw new Error(`"${commit}" is not a commit id`)
+	}
+	return [
+		{ label: 'git read-tree', args: ['read-tree', commit] },
+		{ label: 'git checkout-index', args: ['checkout-index', '--all', `--prefix=${copy.replace(/\\/g, '/')}/`] }
+	]
+}
