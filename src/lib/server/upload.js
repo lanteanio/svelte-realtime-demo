@@ -1,18 +1,21 @@
 /**
  * Server-side state for /demos/upload.
  *
- * Cluster-shared file index in Redis. Chunk dedup is content-addressed
- * via a per-replica `Set<hash>` - the demo's pitch is "two uploads with
- * the same hashes report dedup: true", which only needs the hash
- * existence check. We deliberately do NOT retain chunk bytes:
- * `live.upload` already streams bytes through the handler, the dedup
- * check fires inside the loop, and nothing downstream reads bytes back
- * (the wire surface returns metadata + dedupedChunks count only). An
- * earlier version stored `Uint8Array` chunks in this Map; under cluster
- * deploys where `purgeMemory` is leader-gated, non-leader workers
- * accumulated bytes forever - a real leak, not a "demo accepts it"
- * leak. The Set-of-hashes shape is bounded at ~MAX_FILES * avg-chunks-
- * per-file entries (~64 bytes each), measured in KB.
+ * Cluster-shared file index in Redis. Chunk dedup is content-addressed:
+ * the demo's pitch is "two uploads with the same hashes report dedup:
+ * true", which only needs the hash existence check. Chunk bytes are never
+ * retained - `live.upload` streams them through the handler and nothing
+ * downstream reads them back.
+ *
+ * With Redis, the shared chunk idempotency store is the only record of
+ * which hashes were seen, and its keys expire on their own; a worker keeps
+ * nothing. Without Redis (a single local process), a bounded recency set
+ * of LOCAL_DEDUP_HASHES hashes stands in for it. Neither depends on the
+ * leader-only purge to stay small.
+ *
+ * An upload may carry at most MAX_CHUNKS_PER_FILE chunks. The byte cap
+ * alone does not bound the per-chunk work, the idempotency keys or the
+ * hash list a file record keeps, because a client chooses its chunk size.
  *
  * Files are kept under MAX_FILE_BYTES total or MAX_FILES count, whichever
  * is smaller. Eviction drops the least-recently-uploaded file when over
@@ -27,11 +30,15 @@ import { createIdempotencyStore } from 'svelte-adapter-uws-extensions/redis/idem
 import { env } from '$env/dynamic/private'
 import { redis, breaker } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
+import { createRecentHashes } from '$lib/server/recent-hashes'
 
 export const MAX_FILES = 30
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
-export const CHUNK_SIZE_BYTES = 64 * 1024
 export const MAX_CHUNK_BYTES = 1024 * 1024
+// The browser pump sends chunks of about 90% of the 1 MiB frame limit, so a
+// 50 MiB file is about 55 chunks; 1024 leaves room for 64 KiB chunks too.
+export const MAX_CHUNKS_PER_FILE = 1024
+export const LOCAL_DEDUP_HASHES = 4096
 export const MAX_FILENAME_LEN = 200
 
 const FILES_KEY = 'demos:upload:files'         // HASH: id -> JSON record
@@ -140,17 +147,15 @@ export const chunkIdempotency = env.REDIS_URL
 		})
 	: null
 
-/** @type {Set<string>} hashes only - bytes never retained, see file docstring */
-const chunks = new Set()
+// Only the no-Redis fallback reads or writes this; see the file docstring.
+const recentChunks = createRecentHashes(LOCAL_DEDUP_HASHES)
 
-export function hasChunk(hash) {
-	return chunks.has(hash)
-}
-
-export function storeChunk(hash) {
-	if (chunks.has(hash)) return false
-	chunks.add(hash)
-	return true
+/**
+ * Without Redis: record a chunk hash locally; true when it is new to this
+ * process's recent window, false for a dedup hit.
+ */
+export function rememberChunk(hash) {
+	return recentChunks.remember(hash)
 }
 
 export async function listFiles() {
@@ -230,9 +235,9 @@ export async function statsSnapshot() {
 		redis.redis.get(BYTES_KEY)
 	])
 	const bytesStored = bytesTotalRaw === null ? 0 : Number(bytesTotalRaw)
-	// chunkCount is derived from the file index's hashes union so it stays
-	// consistent across replicas (vs the per-replica `chunks.size` Map,
-	// which reflects only this worker's stored bytes).
+	// chunkCount is derived from the file index's hashes union, so every
+	// replica reports the same number. The walk is bounded: at most
+	// MAX_FILES records of at most MAX_CHUNKS_PER_FILE hashes each.
 	const files = await listFiles()
 	const uniqueHashes = new Set()
 	for (const f of files) {
@@ -291,7 +296,7 @@ export function activeUploadCount() {
 }
 
 /**
- * Drop every file record + clear the per-replica chunk buffer + reset
+ * Drop every file record + clear the local fallback hash window + reset
  * the bytes counter. Returns the file ids before wipe so the caller
  * can publish 'deleted' events with the ids in scope.
  */
@@ -302,7 +307,7 @@ export async function purgeMemory() {
 	pipeline.del(ORDER_KEY)
 	pipeline.del(BYTES_KEY)
 	await pipeline.exec()
-	chunks.clear()
+	recentChunks.clear()
 	return ids
 }
 

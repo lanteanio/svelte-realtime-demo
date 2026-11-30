@@ -44,7 +44,7 @@ import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import {
 	chunkIdempotency,
-	storeChunk,
+	rememberChunk,
 	listFiles,
 	appendFile,
 	removeFile,
@@ -57,6 +57,7 @@ import {
 	MAX_FILES,
 	MAX_FILE_BYTES,
 	MAX_CHUNK_BYTES,
+	MAX_CHUNKS_PER_FILE,
 	MAX_FILENAME_LEN
 } from '$lib/server/upload'
 
@@ -100,9 +101,11 @@ export const myUploadState = live(async () => ({
  *
  * Caps: 50MB per upload (the in-memory store's cap), 4 concurrent per
  * session (live.upload default), 64 buffered chunks before flow-control
- * kicks in. The 256KB MAX_CHUNK_BYTES still applies as a hard ceiling
- * on any individual chunk to defend against client-side oversized
- * frames.
+ * kicks in. MAX_CHUNK_BYTES is a hard ceiling on any individual chunk,
+ * and MAX_CHUNKS_PER_FILE on how many chunks one upload may carry: the
+ * byte cap alone lets a client that sends tiny chunks multiply the hashing,
+ * the idempotency keys and the hash list the file record keeps. The chunk
+ * count is checked before a chunk reaches the store.
  */
 export const uploadFile = live.upload(async (ctx, args) => {
 	const filename = typeof args?.filename === 'string' ? args.filename.trim() : ''
@@ -130,20 +133,23 @@ export const uploadFile = live.upload(async (ctx, args) => {
 			if (chunk.byteLength > MAX_CHUNK_BYTES) {
 				throw new LiveError('VALIDATION', `chunk too large (max ${MAX_CHUNK_BYTES})`)
 			}
+			if (hashes.length >= MAX_CHUNKS_PER_FILE) {
+				throw new LiveError('VALIDATION', `too many chunks (max ${MAX_CHUNKS_PER_FILE})`)
+			}
 
 			const hash = sha256Hex(chunk)
 			let dedup = false
 
 			if (chunkIdempotency) {
+				// The shared store is the record of seen hashes; this worker keeps none.
 				const slot = await chunkIdempotency.acquire(hash)
 				if (slot.acquired) {
-					storeChunk(hash)
 					await slot.commit({ stored: true, byteLength: chunk.byteLength })
 				} else {
 					dedup = true
 				}
 			} else {
-				if (!storeChunk(hash)) dedup = true
+				if (!rememberChunk(hash)) dedup = true
 			}
 
 			hashes.push(hash)

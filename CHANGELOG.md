@@ -473,6 +473,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/auctions` holds a seller to three active lots under concurrent listing. The cap counted the seller's lots in one call and listed the new lot in another, so six simultaneous listings from one seller could all see room and five got through. A per-seller reservation set is now checked and written in the same Redis script that lists the lot, and released by the script that settles it; a reservation stops counting 30 seconds after its lot should have settled, so a run that died with its replica no longer holds the slot. A bid arriving after its lot settled no longer writes the lot back into the active list.
 
+- `/demos/upload` accepts at most 1024 chunks per upload and refuses the next one before it reaches the chunk store. The 50 MiB byte cap did not bound how many chunks a client sends, so tiny chunks multiplied the hashing, the shared idempotency keys and the hash list each file record keeps. Workers also stop keeping their own set of every chunk hash they handled: with Redis the shared idempotency store is the only record, and without Redis a window of the 4096 most recent hashes stands in for it. That set used to grow on every worker except the one running the purge.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13
