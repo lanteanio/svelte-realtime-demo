@@ -219,9 +219,16 @@
 			{@const data = panel.key === 'last30s' ? last30s : panel.key === 'thisMinute' ? thisMinute : lifetime}
 			<div class="card bg-base-100 border border-base-300" data-testid={panel.testid}>
 				<div class="card-body py-3 space-y-2">
-					<!-- gap + wrap so the subtitle drops to its own line instead of
-					     butting into the title at narrow rungs. -->
-					<div class="flex flex-wrap justify-between items-baseline gap-x-2">
+					<!-- The header's shape follows the rung, never whether the text
+					     happens to fit. Title and subtitle share a line only while
+					     a panel has the whole row at the two-column rung or wider,
+					     where the row is at least twice as wide as the longest pair
+					     in a wide system font. Below that rung, and in the three-up
+					     grid where each panel gets under a third of the column, the
+					     subtitle sits under the title. Wrapping by content instead
+					     gives sibling panels different shapes, because the three
+					     pairs differ in length and a wide font fits fewer of them. -->
+					<div class="flex flex-col @2xl:flex-row @2xl:items-baseline @2xl:justify-between @2xl:gap-x-2 @5xl:flex-col @5xl:items-stretch">
 						<h2 class="section-title card-title">{panel.title}</h2>
 						<span class="text-xs opacity-70">{panel.subtitle}</span>
 					</div>

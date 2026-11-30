@@ -345,26 +345,58 @@ test.describe('/demos/news', () => {
 		}
 	})
 
-	test('panel title and subtitle separate onto their own lines at narrow rungs', async ({ page }) => {
+	test('panel title and subtitle separate onto their own lines wherever a panel is narrow', async ({ page }) => {
 		await open(page)
-		const header = page.getByTestId('lb-news-last30s').locator('h2').first()
-		const subtitle = page.getByTestId('lb-news-last30s').locator('h2 + span').first()
+		// Named first, so a page that never rendered fails here on the missing
+		// grid instead of as a poll that timed out with nothing to show.
+		await expect(page.getByTestId('news-trending-grid')).toBeVisible()
+		const PANELS = ['lb-news-last30s', 'lb-news-thisMinute', 'lb-news-lifetime']
+		const tracks = () => page.getByTestId('news-trending-grid').evaluate(
+			(node) => getComputedStyle(node).gridTemplateColumns.split(' ').length
+		)
+		// One reading per panel: 'stacked' when the subtitle starts at or below
+		// the title's bottom edge, 'inline' when their vertical extents overlap.
+		// All three are read because the pairs differ in length: the shortest
+		// fits on one line even in a 320px panel and the longest does not, so
+		// a header that wraps by content gives the panels different shapes,
+		// and which ones depends on the system font.
+		const shapes = () => Promise.all(PANELS.map(async (testid) => {
+			const panel = page.getByTestId(testid)
+			const [a, b] = await Promise.all([
+				panel.locator('h2').first().boundingBox(),
+				panel.locator('h2 + span').first().boundingBox()
+			])
+			if (!a || !b) return null
+			return b.y >= a.y + a.height ? 'stacked' : 'inline'
+		}))
+		const allStacked = ['stacked', 'stacked', 'stacked']
+		const allInline = ['inline', 'inline', 'inline']
 
-		// Wide: both sit on one line, so their vertical extents overlap.
-		await page.setViewportSize({ width: 1440, height: 900 })
-		await expect.poll(async () => {
-			const [a, b] = await Promise.all([header.boundingBox(), subtitle.boundingBox()])
-			return a && b ? b.y < a.y + a.height : null
-		}).toBe(true)
+		// Each rung is reached from one with the other shape, so every poll
+		// below waits for a real change instead of reading a state that was
+		// already there. The page opens three-up, which is stacked.
 
-		// Narrow: the subtitle wraps clear of the title instead of butting
-		// against it. Without flex-wrap both are pinned to one line and this
-		// assertion fails, which is the regression it exists to catch.
+		// A panel with the whole row at a tablet width: one line.
+		await page.setViewportSize({ width: 768, height: 1024 })
+		await expect.poll(shapes).toEqual(allInline)
+		expect(await tracks(), 'the grid must be one column at a 768px viewport').toBe(1)
+
+		// Narrow: the subtitle sits clear of the title instead of butting
+		// against it. With both pinned to one row this fails, which is the
+		// regression it exists to catch.
 		await page.setViewportSize({ width: 320, height: 720 })
-		await expect.poll(async () => {
-			const [a, b] = await Promise.all([header.boundingBox(), subtitle.boundingBox()])
-			return a && b ? b.y >= a.y + a.height : null
-		}).toBe(true)
+		await expect.poll(shapes).toEqual(allStacked)
+		expect(await tracks(), 'the grid must be one column at a 320px viewport').toBe(1)
+
+		await page.setViewportSize({ width: 768, height: 1024 })
+		await expect.poll(shapes).toEqual(allInline)
+
+		// Three-up: a panel gets under a third of the column, too little for
+		// the longest pair on one line in a wide system font, so all three
+		// stack here as well.
+		await page.setViewportSize({ width: 1440, height: 900 })
+		await expect.poll(shapes).toEqual(allStacked)
+		expect(await tracks(), 'the grid must be three columns at a 1440px viewport').toBe(3)
 	})
 
 	test('newest timestamp stays visible while a long headline truncates', async ({ page }) => {

@@ -175,6 +175,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The cross-replica multiplayer cursor test scrolls the canvas into view before pointing at it, and fails with the off-screen coordinates if a target would still land outside the viewport. Typing into the headline below the canvas had left the first target above the window, so the pointer stopped at its last on-screen step and the test read that as a cursor arriving short.
 
+- `/demos/news` trending panels set each subtitle under its title on phones and in the three-column grid, and beside it only where a panel spans the full row on a tablet. All three panels take the same shape in every system font.
+
 - Visitors whose session carries a tenant get `/demos/from-seq`'s live ticks, replay fill and fromSeq gap fill. The cron publishes each tick unscoped and into every tenant's scope, from one shared list of the demo's tenants.
 
 - Board arrangements (tidy, rearrange, shuffle, group by author) by a visitor whose session carries a tenant reach the other visitors of that tenant, and the arrangement and its activity entry no longer reach unscoped visitors of the same board. Unscoped visitors keep receiving arrangements as one batch frame.
