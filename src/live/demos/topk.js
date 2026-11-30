@@ -44,6 +44,7 @@ import { live, LiveError, combineCounts } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { readControl, writeControl } from '$lib/server/versioned-control'
+import { topkFirehose } from '$lib/server/firehoses'
 
 /** Pool of 12 visually distinct items competing for the leaderboards. */
 const ITEMS = [
@@ -196,8 +197,15 @@ export const myTopkState = live(async () => {
  * configureCron returns truthy, so the firehose runs. In a multi-
  * worker cluster, only the leader fires; non-leaders skip with
  * cron{status:'not-leader'} (set up in hooks.ws.js init).
+ *
+ * The events are synthetic and only the leaderboards read them, so the
+ * leader skips a tick while nobody on any replica watches a leaderboard.
+ * The windows keep rolling on their own timers, so the first visitor after
+ * a quiet spell sees the windows as they stand, then live events within
+ * about two seconds.
  */
 export const firehoseTick = live.cron('* * * * * *', TOPICS.demoTopkEvent, async (ctx) => {
+	if (!topkFirehose.observed(ctx)) return
 	const speed = await getSpeed()
 	if (speed <= 0) return
 	const bias = await getBias()
@@ -254,6 +262,10 @@ export const trending = live.aggregate(TOPICS.demoTopkEvent, {
 	topic: TOPICS.demoTopkBase,
 	// Synthetic item counts contain no visitor data.
 	forget: 'retain',
+	// Count the sockets on every window output, so the firehose runs while
+	// anyone watches a leaderboard.
+	onSubscribe: topkFirehose.hooks.onSubscribe,
+	onUnsubscribe: topkFirehose.hooks.onUnsubscribe,
 	windows: {
 		last10s:    { type: 'sliding',  durationMs: 10_000, slideMs: 1_000 },
 		last1min:   { type: 'sliding',  durationMs: 60_000, slideMs: 5_000 },

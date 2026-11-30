@@ -9,11 +9,14 @@ import { NEWS_LIMITS, createNewsStories, signedRecently } from '../../src/lib/se
 // Evaluate the real module with its imports replaced. The story script runs
 // against real Redis in test/redis/news-stories.test.js; here it records
 // what the webhook asks of it.
-async function newsModule({ appended = [] } = {}) {
-	const calls = { appended: [], published: [], direct: [] }
+async function newsModule({ appended = [], trimmed = [] } = {}) {
+	const calls = { appended: [], published: [], direct: [], trimmed: 0, incrby: [] }
+	// Whether anyone in the cluster watches the trending lists, as the
+	// firehose gate is told. Watched unless a test says otherwise.
+	const firehose = { watched: true }
 	const store = {
 		append: async (story) => { calls.appended.push(story.id); return appended },
-		trim: async () => []
+		trim: async () => { calls.trimmed++; return trimmed }
 	}
 	const live = Object.assign((handler) => handler, {
 		stream: (_topic, loader) => loader,
@@ -24,7 +27,13 @@ async function newsModule({ appended = [] } = {}) {
 	})
 	// Direct list writes only exist so that a webhook bypassing the store
 	// still runs and fails on its outcome rather than here.
-	const redis = { redis: { set: async () => null, rpush: async () => { calls.direct.push('rpush'); return 1 } } }
+	const redis = { redis: {
+		set: async () => null,
+		rpush: async () => { calls.direct.push('rpush'); return 1 },
+		get: async () => null,
+		lrange: async () => [JSON.stringify({ id: 'story-a' }), JSON.stringify({ id: 'story-b' })],
+		incrby: async (_key, n) => { calls.incrby.push(n); return n }
+	} }
 	const deps = {
 		createHmac, timingSafeEqual, live,
 		LiveError: class extends Error {},
@@ -32,7 +41,8 @@ async function newsModule({ appended = [] } = {}) {
 		publish: (...args) => calls.published.push(args),
 		TOPICS: { demoNewsStories: 'stories', demoNewsView: 'views', demoNewsControl: 'control', demoNewsTopkBase: 'topk' },
 		redis, readControl: async () => ({ value: null, revision: 0 }), writeControl: async () => 1,
-		NEWS_LIMITS, createNewsStories: () => store, signedRecently
+		NEWS_LIMITS, createNewsStories: () => store, signedRecently,
+		newsFirehose: { hooks: { onSubscribe() {}, onUnsubscribe() {} }, observed: () => firehose.watched }
 	}
 	let source = readFileSync(new URL('../../src/live/demos/news.js', import.meta.url), 'utf8')
 	for (const item of (/** @type {any} */ (parseAst(source))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
@@ -44,7 +54,7 @@ async function newsModule({ appended = [] } = {}) {
 	try {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	return { module, calls }
+	return { module, calls, firehose }
 }
 
 function signed(payload) {
@@ -101,4 +111,23 @@ test('the trending counts keep a bounded set of ids however many distinct storie
 	assert.equal(top, 'headline', 'the most viewed story stays on top')
 	const buckets = Array.from({ length: 5 }, (_, b) => Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`b${b}-s${i}`, i + 1])))
 	assert.ok(Object.keys(combine(...buckets)).length <= 64)
+})
+
+test('an unwatched tick still trims the story list but views nothing; a watched tick views speed stories', async () => {
+	const { module, calls, firehose } = await newsModule({ trimmed: [JSON.stringify({ id: 'over-cap' })] })
+	const published = []
+	const ctx = { publish: (...args) => published.push(args) }
+	const views = () => published.filter(([topic]) => topic === 'views').length
+
+	firehose.watched = false
+	await module.firehoseTick(ctx)
+	assert.equal(calls.trimmed, 1, 'the trim runs while nobody watches')
+	assert.deepEqual(published, [['stories', 'deleted', { id: 'over-cap' }]])
+	assert.deepEqual(calls.incrby, [])
+
+	firehose.watched = true
+	await module.firehoseTick(ctx)
+	assert.equal(calls.trimmed, 2)
+	assert.equal(views(), 5, 'the default speed of five views per tick')
+	assert.deepEqual(calls.incrby, [5])
 })

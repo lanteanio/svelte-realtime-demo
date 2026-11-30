@@ -12,6 +12,10 @@ const { _resetAggregates } = /** @type {any} */ (realtimeServer)
 
 // Evaluate the actual declarations without starting the modules' Redis clients
 // or cron jobs. Reducers, windows and erasure options run in the real engine.
+// The firehose observer hooks are stubbed: they only count sockets and never
+// touch window state.
+const firehoseStub = { hooks: { onSubscribe() {}, onUnsubscribe() {} } }
+
 function declaration(file, name) {
 	const source = readFileSync(new URL(`../../src/live/demos/${file}.js`, import.meta.url), 'utf8')
 	const ast = /** @type {any} */ (parseAst(source))
@@ -19,8 +23,8 @@ function declaration(file, name) {
 		&& node.declaration?.declarations?.[0]?.id.name === name).declaration.declarations[0].init
 	const helper = ast.body.find((node) => node.type === 'FunctionDeclaration' && node.id.name === 'moodReducers')
 	const helperSource = helper ? source.slice(helper.start, helper.end) : ''
-	return new Function('live', 'TOPICS', 'combineCounts', 'K',
-		`${helperSource}; return ${source.slice(expression.start, expression.end)}`)(live, TOPICS, combineCounts, 3)
+	return new Function('live', 'TOPICS', 'combineCounts', 'K', 'topkFirehose', 'newsFirehose',
+		`${helperSource}; return ${source.slice(expression.start, expression.end)}`)(live, TOPICS, combineCounts, 3, firehoseStub, firehoseStub)
 }
 
 for (const name of ['rawMood', 'privateMood']) {

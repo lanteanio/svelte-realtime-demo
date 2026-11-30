@@ -4,8 +4,11 @@ import { waitForWS } from './helpers.js'
 import {
 	RESTORE, NAV, setSpeed, setBias, expectHydrated,
 	leaderShare, populated, dominant, describeShare,
-	hotSignal, hotLed, describeHot, restoreTopkDefaults
+	hotSignal, hotLed, describeHot, restoreTopkDefaults,
+	total, busEventCounter, expectFirehoseAsleep, waitPastNextMinute
 } from './topk-helpers.js'
+
+const TOPK_EVENT = 'demos:topk:event'
 
 // Cross-replica coverage for /demos/topk: two tabs forced onto DIFFERENT
 // SO_REUSEPORT replicas (instance A vs instance B) against shared Redis +
@@ -366,6 +369,81 @@ test.describe('cluster: /demos/topk cross-replica', () => {
 		} finally {
 			await ctxA.close()
 			await ctxB.close()
+		}
+	})
+
+	// Locally replica A always holds the cron lease (see the header), so B is
+	// the non-leader. Both are checked, B first, so the claim holds whichever
+	// replica leads on a real deployment.
+	test('the firehose sleeps while no replica watches, and a page on either replica wakes it', async ({ browser }) => {
+		test.setTimeout(150_000)
+		const bus = await busEventCounter(TOPK_EVENT)
+		try {
+			for (const origin of [INSTANCE_B, INSTANCE_A]) {
+				const ctx = await browser.newContext({ baseURL: origin })
+				try {
+					const page = await ctx.newPage()
+					await openAt(page, origin)
+					await expectHydrated(page)
+					const before = bus.read()
+					await expect.poll(() => bus.read() - before, {
+						message: `a leaderboard open on ${origin} must run the firehose`,
+						timeout: 6_000
+					}).toBeGreaterThan(0)
+				} finally {
+					await ctx.close()
+				}
+				await expectFirehoseAsleep(bus, { message: `after the page on ${origin} closed` })
+			}
+			expect(bus.unreadable(), 'bus envelopes this test could not read').toBe(0)
+		} finally {
+			await bus.close()
+		}
+	})
+
+	// A visitor after a quiet spell gets the stored windows at once and live
+	// events right after. The tumbling minute must not carry counts from
+	// before the spell: everything it shows on the first screen has to be
+	// accounted for by events produced since this visitor arrived.
+	test('after a quiet spell across a minute boundary the first screen holds no stale minute, then goes live', async ({ browser }) => {
+		test.setTimeout(240_000)
+		const bus = await busEventCounter(TOPK_EVENT)
+		const ctx = await browser.newContext({ baseURL: INSTANCE_B })
+		try {
+			let page = await ctx.newPage()
+			await openAt(page, INSTANCE_B)
+			await expectHydrated(page)
+			// Enough in this minute that a stale carry-over could not hide below
+			// the handful of events the wake itself produces.
+			await expect.poll(() => total(page, 'lb-thisMinute'), { timeout: 70_000 }).toBeGreaterThanOrEqual(30)
+			await page.close()
+			await expectFirehoseAsleep(bus, { message: 'after the last page closed' })
+			const quietFrom = bus.read()
+			await waitPastNextMinute()
+			expect(bus.read() - quietFrom, 'events produced across the minute boundary with no observer').toBe(0)
+
+			page = await ctx.newPage()
+			const arrived = bus.read()
+			await openAt(page, INSTANCE_B)
+			await expectHydrated(page)
+			const firstMinute = await total(page, 'lb-thisMinute')
+			const first10s = await total(page, 'lb-last10s')
+			const firstLifetime = await total(page, 'lb-lifetime')
+			// The bus copy of an event can trail the page's by a few ms; read the
+			// counter a moment later so it covers everything the page could show.
+			await page.waitForTimeout(500)
+			const producedSince = bus.read() - arrived
+			expect(firstMinute, 'this minute on the first screen').toBeLessThanOrEqual(producedSince)
+			expect(first10s, 'last 10 seconds on the first screen').toBeLessThanOrEqual(producedSince)
+			expect(firstLifetime, 'lifetime comes from stored state').toBeGreaterThan(0)
+			await expect.poll(() => total(page, 'lb-thisMinute'), {
+				message: 'the leaderboard goes live after the wake',
+				timeout: 6_000
+			}).toBeGreaterThan(firstMinute)
+			expect(bus.unreadable(), 'bus envelopes this test could not read').toBe(0)
+		} finally {
+			await ctx.close()
+			await bus.close()
 		}
 	})
 })

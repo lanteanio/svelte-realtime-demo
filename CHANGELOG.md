@@ -147,6 +147,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 
+- The `/demos/topk` and `/demos/news` firehoses pause while nobody on any replica watches their leaderboards, and resume within a few seconds of a visitor arriving on any replica. Each worker reports its watchers through the extensions' cluster-wide subscriber counts. While Redis is unhealthy the leader keeps producing events as before, and the news story trim runs either way.
+
 - The demo runs on `svelte-adapter-uws` 0.6.0-next.97, `svelte-adapter-uws-extensions` 0.6.0-next.65 and `svelte-realtime` 0.6.0-next.92.
 
 - The upgrade instructions require stopping older workers before durable alarm and Redis idempotency schema transitions.

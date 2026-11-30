@@ -57,6 +57,7 @@ import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { readControl, writeControl } from '$lib/server/versioned-control'
 import { NEWS_LIMITS, createNewsStories, signedRecently } from '$lib/server/news-stories'
+import { newsFirehose } from '$lib/server/firehoses'
 
 const STORY_CAP = NEWS_LIMITS.stories
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -339,9 +340,13 @@ export const newsStories = live.stream(
  * Single-flight; cluster-singleton via configureCron({ leader }) wired
  * in src/hooks.ws.js init. INCRBY batches the view increment so a tick
  * at speed=50 issues one Redis op instead of fifty.
+ *
+ * The story trim runs every tick. The synthetic views only feed the
+ * trending windows, so they stop while nobody on any replica watches those.
  */
 export const firehoseTick = live.cron('* * * * * *', TOPICS.demoNewsView, async (ctx) => {
 	await gcStories(ctx)
+	if (!newsFirehose.observed(ctx)) return
 	const speed = await getSpeed()
 	if (speed <= 0) return
 	const stories = await getStories()
@@ -405,6 +410,10 @@ export const trending = live.aggregate(TOPICS.demoNewsView, {
 	topic: TOPICS.demoNewsTopkBase,
 	// The firehose counts synthetic story views without visitor identities.
 	forget: 'retain',
+	// Count the sockets on every window output, so the view firehose runs
+	// while anyone watches a trending list.
+	onSubscribe: newsFirehose.hooks.onSubscribe,
+	onUnsubscribe: newsFirehose.hooks.onUnsubscribe,
 	windows: {
 		last30s:    { type: 'sliding',  durationMs: 30_000, slideMs: 3_000 },
 		thisMinute: { type: 'tumbling', period: 'minute' },

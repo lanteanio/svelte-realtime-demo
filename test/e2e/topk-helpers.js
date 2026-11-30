@@ -236,3 +236,53 @@ export async function hotSignal(page, panel) {
 // panel with enough traffic for that to mean something - see `populated`.
 export const hotLed = (s) => populated(s) && s.podium === HOT_PODIUM && s.share > 0.75
 export const describeHot = (s) => (populated(s) ? `${s.podium} @ ${s.share.toFixed(2)}` : `sparse n=${s.n} sum=${s.sum}`)
+
+// The firehose publishes its events through the cluster bus, which relays
+// every publish once on this Redis channel (the extensions bus default, as
+// wired in src/lib/server/redis.js). Counting them here counts what the
+// cron leader produced, whichever replica a page is on. An envelope that
+// does not parse is counted separately, so a format this reader does not
+// understand cannot pass as "no events".
+const BUS_CHANNEL = 'uws:pubsub'
+
+export async function busEventCounter(topic) {
+	const { createRedisClient } = await import('svelte-adapter-uws-extensions/redis')
+	const sub = createRedisClient({ url: process.env.REDIS_URL }).redis
+	const counts = { events: 0, unreadable: 0 }
+	sub.on('message', (channel, raw) => {
+		if (channel !== BUS_CHANNEL) return
+		let envelope
+		try { envelope = JSON.parse(raw) } catch { counts.unreadable++; return }
+		const entries = Array.isArray(envelope?.batch) ? envelope.batch : [envelope]
+		for (const entry of entries) if (entry?.topic === topic) counts.events++
+	})
+	await sub.subscribe(BUS_CHANNEL)
+	return {
+		read: () => counts.events,
+		unreadable: () => counts.unreadable,
+		close: () => sub.quit()
+	}
+}
+
+// Asleep means a whole window with no event at all. Wait up to `drainMs`
+// for the first quiet second (the last observer's count has to reach the
+// leader first), then require silence for `windowMs` more.
+export async function expectFirehoseAsleep(bus, { drainMs = 12_000, windowMs = 8_000, message = 'firehose asleep' } = {}) {
+	const drainUntil = Date.now() + drainMs
+	let quiet = false
+	while (!quiet && Date.now() < drainUntil) {
+		const before = bus.read()
+		await new Promise((resolve) => setTimeout(resolve, 1_000))
+		quiet = bus.read() === before
+	}
+	expect(quiet, `${message}: no quiet second within ${drainMs}ms`).toBe(true)
+	const from = bus.read()
+	await new Promise((resolve) => setTimeout(resolve, windowMs))
+	expect(bus.read() - from, `${message}: events published during ${windowMs}ms with no observer`).toBe(0)
+}
+
+// Resolve shortly after the next wall-clock minute boundary.
+export async function waitPastNextMinute(marginMs = 2_000) {
+	const now = Date.now()
+	await new Promise((resolve) => setTimeout(resolve, 60_000 - (now % 60_000) + marginMs))
+}
