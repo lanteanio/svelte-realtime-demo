@@ -19,7 +19,7 @@ try {
 
 const BASE_URL = resolveE2EBaseURL(process.env);
 
-// The suite splits into two projects:
+// The browser suite uses these projects:
 //
 // - `main`: workers=1, runs the default e2e set serially. Excludes
 //   tests that are structurally incompatible with parallel workers
@@ -28,13 +28,14 @@ const BASE_URL = resolveE2EBaseURL(process.env);
 //   excludes the stress + destroyer specs which connect 1K+ bots and
 //   would starve the cluster's quiet-cluster tests.
 // - `isolated`: workers=1, runs only the tests that assert they are alone.
+// - field: the safe gate starts one isolated process with collection enabled.
 // - resilience/cluster/stress/destroyer/diagnostics: opt-in projects exposed
 //   by the local tier runner. They are not registered during a default
 //   `playwright test`, which keeps expensive tests and diagnostic probes out
 //   of the everyday pass count.
 //
-// `npm run test:e2e:safe` provisions dependencies and runs both core
-// projects sequentially. Optional tiers have dedicated commands.
+// `npm run test:e2e:safe` provisions dependencies and runs main, isolated
+// and field sequentially. Optional tiers have dedicated commands.
 /** @type {import('@playwright/test').Project[]} */
 const projects = [
 	{
@@ -68,7 +69,15 @@ const projects = [
 ];
 
 const optionalProject = process.env.E2E_OPTIONAL_PROJECT;
-if (optionalProject === 'resilience') {
+if (optionalProject === 'field') {
+	projects.push({
+		name: 'field',
+		workers: 1,
+		retries: 0,
+		testMatch: ['**/_field-performance.spec.js'],
+		use: { browserName: 'chromium' }
+	});
+} else if (optionalProject === 'resilience') {
 	projects.push({
 		name: 'resilience',
 		workers: 1,

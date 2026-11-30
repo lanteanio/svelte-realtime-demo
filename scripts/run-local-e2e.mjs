@@ -7,9 +7,9 @@ import { startProjectReplicas } from './e2e-topology.mjs'
 
 const tier = process.argv[2]
 const playwrightArgs = process.argv.slice(3)
-const TIERS = new Set(['main', 'safe', 'isolated', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics', 'complete'])
+const TIERS = new Set(['main', 'safe', 'isolated', 'field', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics', 'complete'])
 if (!TIERS.has(tier)) {
-	console.error('Usage: node scripts/run-local-e2e.mjs <main|safe|isolated|cluster|resilience|stress|destroyer|diagnostics|complete>')
+	console.error('Usage: node scripts/run-local-e2e.mjs <main|safe|isolated|field|cluster|resilience|stress|destroyer|diagnostics|complete>')
 	process.exit(2)
 }
 
@@ -95,13 +95,17 @@ try {
 			await stopApps()
 			await resetState()
 
-			const targets = await startProjectReplicas(project, Number(clusterReplicas), { freePort, startApp })
+			const tierEnv = project === 'field' ? { FIELD_PERFORMANCE_COLLECTION: '1' } : {}
+			const targets = await startProjectReplicas(project, Number(clusterReplicas), {
+				freePort, startApp: (port) => startApp(port, tierEnv)
+			})
 
 			await waitForCronWarmup()
 
 			const env = {
 				...commonEnvironment(),
 				...targets,
+				...tierEnv,
 				...(project === 'resilience' ? { LOCAL_E2E_RESILIENCE: '1' } : {}),
 				// The named destroyer and complete commands are themselves the
 				// explicit authorization. Direct run-e2e calls retain their guard.
@@ -128,8 +132,8 @@ for (const result of results) {
 process.exitCode = results.length > 0 && results.every((result) => result.status === 0) ? 0 : 1
 
 function projectsFor(name) {
-	if (name === 'safe') return ['main', 'isolated']
-	if (name === 'complete') return ['main', 'isolated', 'resilience', 'cluster', 'stress', 'destroyer']
+	if (name === 'safe') return ['main', 'isolated', 'field']
+	if (name === 'complete') return ['main', 'isolated', 'field', 'resilience', 'cluster', 'stress', 'destroyer']
 	return [name]
 }
 
@@ -138,11 +142,13 @@ function runProject(project, env) {
 	// provisioned local harness. Resilience is always direct because it is
 	// intentionally unreachable without the container names below.
 	if (project === 'resilience' || playwrightArgs.length > 0) {
-		const optional = ['cluster', 'resilience', 'stress', 'destroyer', 'diagnostics'].includes(project)
+		const optional = ['field', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics'].includes(project)
 		return run(process.execPath, [
 			'node_modules/@playwright/test/cli.js',
 			'test',
 			`--project=${project}`,
+			// A pre-existing safe/complete selector may only match the other projects.
+			...(project === 'field' && ['safe', 'complete'].includes(tier) ? ['--pass-with-no-tests'] : []),
 			...playwrightArgs
 		], {
 			...env,
@@ -214,7 +220,7 @@ async function resetState() {
 	await runChecked('migrations', process.execPath, ['scripts/migrate.mjs'], commonEnvironment())
 }
 
-async function startApp(port) {
+async function startApp(port, tierEnv) {
 	// Production build only, out of this run's own directory. The dev-server
 	// path this used to take is what made the gate flaky; see the
 	// ensureProductionBuild call above for the mechanism. Debugging against
@@ -224,6 +230,7 @@ async function startApp(port) {
 	const child = spawn(process.execPath, [`${buildDir}/index.js`], {
 		env: {
 			...commonEnvironment(),
+			...tierEnv,
 			HOST: '127.0.0.1',
 			PORT: String(port),
 			NODE_ENV: 'production',

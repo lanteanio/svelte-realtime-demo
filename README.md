@@ -869,13 +869,18 @@ of keys and fields. An exported distribution's `value` is the inclusive upper
 bound of its bucket. The good and poor thresholds for LCP (2500/4000 ms), INP
 (200/500 ms) and CLS (0.1/0.25) are bucket bounds, so a p75 read from the
 buckets rates a segment the same as the exact value would. All replicas share
-one budget of 120 samples per minute and 20,000 per UTC day; a sample past it
-is answered `429` with `Retry-After: 60` and is not counted.
+the same limits of 120 samples per minute and 20,000 per UTC day. A refused
+sample receives HTTP 429 with the remaining seconds until the next UTC minute
+or midnight. Redis time selects the window and determines the retry interval.
+The daily reset takes precedence when both limits are reached.
 
 `GET /api/field-performance?date=YYYY-MM-DD` returns that UTC day's raw
 aggregate export and accepts the same `X-Scrape-Token` protection as
-`/metrics`. The existing offline validator summarizes either a downloaded
-export or a local fixture. Production collection must remain off until its
+`/metrics`. Exports read the version 2 histogram namespace introduced with
+collector 2.0.0. Dates with only version 1 aggregates return an
+empty segment list. Each version 1 hash expires 32 days after its last write.
+The existing offline validator summarizes either a downloaded export or a
+local fixture. Production collection must remain off until its
 deployment and retention are separately authorized.
 
 The schema has exactly these top-level fields:
@@ -999,7 +1004,7 @@ CI runs the safe verification gate and the complete functional cluster tier as s
 
 Set `E2E_CLUSTER_REPLICAS=4` when running the cluster or diagnostics tier to start four isolated app processes (the default is two). The arena four-replica spec checks explicit interest-exit removals and re-entry on each process, using distinct loopback origins. It also checks that the received set stays bounded after panning. This exercises the shared Redis authority and relay topology; it does not emulate Linux SO_REUSEPORT socket distribution.
 
-The normal target is always a dynamically allocated loopback port. Diagnostic `_*.spec.js` probes run only in the explicit diagnostics project, including probes whose filenames end in `.cluster.spec.js`. Select one with `npm run test:e2e:diagnostics -- _mp-cursor-trailing-probe.cluster.spec.js`; the harness supplies separate replica targets. Functional cluster assertions remain in the cluster gate, including `cluster-probe.spec.js` and `cluster-bugs-probe.spec.js`. To point a low-level Playwright command at a remote test environment, set both `BASE_URL` and `ALLOW_REMOTE_E2E=1`; without that opt-in the configuration refuses any non-loopback host. Never enable the opt-in for production.
+The normal target is always a dynamically allocated loopback port. The safe gate also starts a fresh, collection-enabled instance for the browser field-performance and HTTP contract tests. Run that stage alone with `npm run test:e2e:field`. Other `_*.spec.js` probes run only in the explicit diagnostics project, including probes whose filenames end in `.cluster.spec.js`. Select one with `npm run test:e2e:diagnostics -- _mp-cursor-trailing-probe.cluster.spec.js`; the harness supplies separate replica targets. Functional cluster assertions remain in the cluster gate, including `cluster-probe.spec.js` and `cluster-bugs-probe.spec.js`. To point a low-level Playwright command at a remote test environment, set both `BASE_URL` and `ALLOW_REMOTE_E2E=1`; without that opt-in the configuration refuses any non-loopback host. Never enable the opt-in for production.
 
 ### Qualifying packed library candidates
 

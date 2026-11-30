@@ -54,6 +54,10 @@ test('the diagnostics project retains both cross-replica measurement probes', ()
 	for (const name of clusterDiagnostics) assert.ok(found.includes(name), `${name} must remain selectable`)
 })
 
+test('the field gate discovers the installed collector and HTTP contracts', () => {
+	assert.deepEqual(discovered('field'), ['_field-performance.spec.js'])
+})
+
 test('safe projects exclude all cluster files and diagnostic probes', () => {
 	for (const project of ['main', 'isolated']) {
 		const found = discovered(project)

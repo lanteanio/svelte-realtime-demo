@@ -24,7 +24,7 @@ function sample() {
 	}
 }
 
-function redisWithEval(reply = 1) {
+function redisWithEval(reply = [1, 0]) {
 	const calls = []
 	return { calls, async eval(...args) { calls.push(args); return reply } }
 }
@@ -49,6 +49,48 @@ function redisWithRows(rowsByKey) {
 	}
 }
 
+test('the 16 KiB UTF-8 limit includes the final byte and cancels an oversized undeclared stream', async () => {
+	const encoded = new TextEncoder().encode(JSON.stringify(sample()))
+	const body = new Uint8Array(16_384).fill(32)
+	body.set(encoded)
+	function request(extra, cancel) {
+		let sent = false
+		return { headers: new Headers(), body: new ReadableStream({
+			pull(controller) {
+				if (!sent) { sent = true; controller.enqueue(body); return }
+				if (extra) controller.enqueue(new Uint8Array([32]))
+				else controller.close()
+			},
+			cancel
+		}) }
+	}
+	assert.deepEqual(await readFieldPerformanceBody(request(false, () => assert.fail('exact-sized request canceled'))), sample())
+	let canceled = false
+	const oversized = request(true, () => { canceled = true })
+	await assert.rejects(readFieldPerformanceBody(oversized), { code: 'FIELD_PERFORMANCE_TOO_LARGE' })
+	assert.equal(canceled, true)
+	assert.equal(oversized.body.locked, false)
+})
+
+test('each exact Core Web Vitals rating boundary stays in its inclusive histogram bucket', async () => {
+	const day = '2026-10-28'
+	const key = 'field-performance:v2:' + day + ':mobile:4g:unknown'
+	for (const values of [[2500, 200, 0.1], [4000, 500, 0.25]]) {
+		const navigation = sample()
+		for (const [index, metric] of ['lcp', 'inp', 'cls'].entries()) navigation.metrics[metric] = { eligible: true, value: values[index] }
+		const fields = fieldPerformanceIncrements(parseFieldPerformanceSample(navigation))
+		const hash = { collectorVersion: '2.0.0' }
+		for (const field of fields) hash[field] = '20'
+		const output = await readFieldPerformanceDay(redisWithRows({ [key]: hash }), day)
+		const summary = summarizeFieldPerformance(output)
+		const segment = summary.segments.find(row => row.device === 'mobile' && row.connection === '4g')
+		for (const [index, metric] of ['lcp', 'inp', 'cls'].entries()) {
+			assert.deepEqual(output.segments[0].metrics[metric].distribution, [{ value: values[index], count: 20 }])
+			assert.equal(segment.metrics[metric].p75, values[index])
+		}
+	}
+})
+
 test('a navigation is admitted and counted by one script over fixed bucket fields', async () => {
 	const redis = redisWithEval()
 	assert.equal(await recordFieldPerformanceSample(redis, sample(), new Date('2026-10-28T12:00:30Z')), true)
@@ -61,6 +103,7 @@ test('a navigation is admitted and counted by one script over fixed bucket field
 		'field-performance:v2:budget:day:2026-10-28',
 		`field-performance:v2:budget:minute:${Math.floor(Date.parse('2026-10-28T12:00:30Z') / 60_000)}`,
 		'2.0.0', dayStart + 32 * 86_400, dayStart + 2 * 86_400, 20_000, 120,
+		Math.floor(Date.parse('2026-10-28T12:00:30Z') / 60000), Date.parse('2026-10-28T12:00:30Z') / 1000,
 		// 1200 ms falls in the bucket bounded by 1250 ms, CLS 0.04 in the one bounded by 0.05.
 		'navigationCount', 'lcp.eligibleCount', 'lcp.bucket:16', 'cls.eligibleCount', 'cls.bucket:3'
 	])
@@ -68,7 +111,7 @@ test('a navigation is admitted and counted by one script over fixed bucket field
 })
 
 test('a spent budget reports the sample as not counted', async () => {
-	assert.equal(await recordFieldPerformanceSample(redisWithEval(0), sample()), false)
+	assert.equal(await recordFieldPerformanceSample(redisWithEval([0, 30]), sample()), false)
 })
 
 test('every accepted value maps onto the fixed field set', () => {

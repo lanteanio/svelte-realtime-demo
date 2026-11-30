@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { waitForWS } from './helpers.js'
 
 test('authorized scrape responses are private and cannot be stored', async ({ request }) => {
@@ -64,36 +65,57 @@ test('opt-in collection exports aggregate browser performance without identity f
 	expect(JSON.stringify(output)).not.toContain('visitor-id')
 })
 
-test('distinct values share fixed buckets and the shared budget refuses samples past it', async ({ request }) => {
-	const headers = { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN }
-	const counted = async () => {
-		const response = await request.get('/api/field-performance', { headers })
-		expect(response.status()).toBe(200)
-		const output = await response.json()
-		const tablet = output.segments.find(row => row.device === 'tablet' && row.connection === '3g')
-		return { navigations: tablet?.navigationCount ?? 0, buckets: tablet?.metrics.lcp.distribution.length ?? 0 }
+test('field ingestion enforces its HTTP size, storage and budget contracts', async ({ request }) => {
+	test.skip(process.env.LOCAL_E2E !== '1', 'sets counters only in the isolated local harness Redis')
+	const endpoint = '/api/field-performance'
+	const redisURL = process.env.REDIS_URL
+	if (!redisURL || !['localhost', '127.0.0.1', '[::1]'].includes(new URL(redisURL).hostname)) throw new Error('loopback Redis required')
+	const client = createRedisClient({ url: redisURL, autoShutdown: false }).redis
+	const data = {
+		schemaVersion: 1, device: 'tablet', connection: '3g',
+		metrics: {
+			lcp: { eligible: true, value: 1001 }, inp: { eligible: false, value: null }, cls: { eligible: false, value: null }
+		}
 	}
-	const before = await counted()
-	const statuses = []
-	// Distinct LCP values until the budget refuses one. A minute rollover can
-	// renew it mid-loop, so the loop runs until a refusal, not a fixed count.
-	for (let i = 0; i < 400 && !statuses.includes(429); i++) {
-		const response = await request.post('/api/field-performance', {
-			data: {
-				schemaVersion: 1, device: 'tablet', connection: '3g',
-				metrics: {
-					lcp: { eligible: true, value: 1000 + i * 7.31 },
-					inp: { eligible: false, value: null },
-					cls: { eligible: false, value: null }
-				}
-			}
-		})
-		statuses.push(response.status())
+	async function expectRefusal(windowMs) {
+		const before = Date.now()
+		const response = await request.post(endpoint, { data })
+		const after = Date.now()
+		expect(response.status()).toBe(429)
+		const seconds = Number(response.headers()['retry-after'])
+		// If the request straddles the boundary, either admitted window can answer.
+		const windows = [...new Set([Math.floor(before / windowMs), Math.floor(after / windowMs)])]
+		expect(windows.some(index => {
+			const deadline = (index + 1) * windowMs
+			return seconds >= Math.max(1, Math.ceil((deadline - after) / 1000)) &&
+				seconds <= Math.max(1, Math.ceil((deadline - before) / 1000))
+		})).toBe(true)
 	}
-	expect(statuses).toContain(429)
-	expect(statuses.every(status => status === 202 || status === 429)).toBe(true)
-	const after = await counted()
-	expect(after.navigations - before.navigations).toBe(statuses.filter(status => status === 202).length)
-	// 1000 to roughly 3900 ms spans a handful of buckets, not one per value.
-	expect(after.buckets).toBeLessThanOrEqual(12)
+	let keys = []
+	try {
+		const headers = { 'content-type': 'application/json' }
+		const valid = JSON.stringify(data)
+		expect((await request.post(endpoint, { data: valid.padEnd(16_384), headers })).status()).toBe(202)
+		expect((await request.post(endpoint, { data: valid.padEnd(16_385), headers })).status()).toBe(413)
+		data.metrics.lcp.value = 1002
+		expect((await request.post(endpoint, { data })).status()).toBe(202)
+		const now = Date.now()
+		const minutes = [0, 1].map(delta => 'field-performance:v2:budget:minute:' + (Math.floor(now / 60_000) + delta))
+		const days = [0, 1].map(delta => 'field-performance:v2:budget:day:' + new Date(now + delta * 86_400_000).toISOString().slice(0, 10))
+		keys = [...minutes, ...days]
+		for (const key of minutes) await client.set(key, '120', 'EX', 120)
+		await expectRefusal(60_000)
+		for (const key of days) await client.set(key, '20000', 'EX', 120)
+		await expectRefusal(86_400_000)
+		for (const key of days) await client.set(key, 'unavailable', 'EX', 120)
+		expect((await request.post(endpoint, { data })).status()).toBe(503)
+		const exported = await request.get(endpoint, { headers: { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN } })
+		expect(exported.status()).toBe(200)
+		const row = (await exported.json()).segments.find(row => row.device === 'tablet' && row.connection === '3g')
+		expect(row.navigationCount).toBe(2)
+		expect(row.metrics.lcp.distribution).toEqual([{ value: 1250, count: 2 }])
+	} finally {
+		if (keys.length) await client.del(...keys)
+		await client.quit()
+	}
 })

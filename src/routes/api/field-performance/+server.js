@@ -4,7 +4,7 @@ import {
 	fieldPerformanceEnabled,
 	readFieldPerformanceBody,
 	readFieldPerformanceDay,
-	recordFieldPerformanceSample
+	fieldPerformanceAdmission
 } from '$lib/server/field-performance'
 
 function enabled() {
@@ -14,17 +14,17 @@ function enabled() {
 export async function POST({ request }) {
 	enabled()
 	if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') error(415, 'Expected JSON')
-	let admitted
+	let admission
 	try {
-		admitted = await recordFieldPerformanceSample(redis.redis, await readFieldPerformanceBody(request))
+		admission = await fieldPerformanceAdmission(redis.redis, await readFieldPerformanceBody(request))
 	} catch (cause) {
 		if (cause?.code === 'FIELD_PERFORMANCE_TOO_LARGE') error(413, 'Sample too large')
 		if (cause?.code === 'FIELD_PERFORMANCE_INVALID') error(400, 'Invalid sample')
 		error(503, 'Collection unavailable')
 	}
-	// The budget is shared by every sender, so a refusal says nothing about
-	// this one; a client that retries a minute later may be counted.
-	if (!admitted) return new Response(null, { status: 429, headers: { 'retry-after': '60' } })
+	if (!admission.admitted) {
+		return new Response(null, { status: 429, headers: { 'retry-after': String(admission.retryAfter) } })
+	}
 	return new Response(null, { status: 202 })
 }
 

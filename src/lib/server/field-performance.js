@@ -49,20 +49,25 @@ export const FIELD_PERFORMANCE_FIELDS = Object.freeze(['collectorVersion', 'navi
 // racing on the last slot of a budget cannot both take it.
 // KEYS: segment hash, day budget, minute budget.
 // ARGV: collector version, segment expiry (unix s), day budget expiry
-// (unix s), day limit, minute limit, fields to increment...
+// (unix s), day limit, minute limit, proposed minute, optional fixture clock,
+// fields to increment. Check the key window against Redis time before access.
 export const RECORD_SAMPLE = `
+local now = tonumber(ARGV[7]) or tonumber(redis.call('TIME')[1])
+local minuteWindow = math.floor(now / 60)
+if minuteWindow ~= tonumber(ARGV[6]) then return {2, now} end
 local day = tonumber(redis.call('GET', KEYS[2]) or '0')
 local minute = tonumber(redis.call('GET', KEYS[3]) or '0')
 if day == nil or minute == nil then return redis.error_reply('invalid budget counter') end
-if day >= tonumber(ARGV[4]) or minute >= tonumber(ARGV[5]) then return 0 end
+if day >= tonumber(ARGV[4]) then return {-1, tonumber(ARGV[3]) - 86400 - now} end
+if minute >= tonumber(ARGV[5]) then return {0, (minuteWindow + 1) * 60 - now} end
 redis.call('INCR', KEYS[2])
 redis.call('EXPIREAT', KEYS[2], ARGV[3])
 redis.call('INCR', KEYS[3])
 redis.call('EXPIRE', KEYS[3], 120)
 redis.call('HSET', KEYS[1], 'collectorVersion', ARGV[1])
-for i = 6, #ARGV do redis.call('HINCRBY', KEYS[1], ARGV[i], 1) end
+for i = 8, #ARGV do redis.call('HINCRBY', KEYS[1], ARGV[i], 1) end
 redis.call('EXPIREAT', KEYS[1], ARGV[2])
-return 1
+return {1, 0}
 `
 
 function invalid(message = 'invalid sample') {
@@ -132,24 +137,37 @@ export function fieldPerformanceIncrements(sample) {
 }
 
 /**
- * Record one sample if the shared budget has room. Resolves true when the
- * sample was counted and false when the minute or day budget is spent.
- * Throws an error with code FIELD_PERFORMANCE_INVALID for a malformed
- * sample; any other rejection is the store's.
+ * Record one navigation in the shared Redis clock's UTC window. The caller
+ * proposes keys to avoid a second round trip on the normal path. A skewed
+ * proposal is read-only and returns Redis time for a single corrected call.
+ * An explicit date provides a repeatable clock for isolated store fixtures.
  */
-export async function recordFieldPerformanceSample(redis, input, now = new Date()) {
+export async function fieldPerformanceAdmission(redis, input, fixtureDate = undefined) {
 	const sample = parseFieldPerformanceSample(input)
-	const day = now.toISOString().slice(0, 10)
-	const dayStart = Date.parse(`${day}T00:00:00.000Z`) / 1000
-	const minute = Math.floor(now.getTime() / 60_000)
-	const admitted = await redis.eval(RECORD_SAMPLE, 3,
-		keyFor(day, sample.device, sample.connection),
-		`field-performance:v2:budget:day:${day}`,
-		`field-performance:v2:budget:minute:${minute}`,
-		COLLECTOR_VERSION, dayStart + RETENTION_SECONDS, dayStart + 2 * 86_400,
-		FIELD_PERFORMANCE_DAY_SAMPLES, FIELD_PERFORMANCE_MINUTE_SAMPLES,
-		...fieldPerformanceIncrements(sample))
-	return admitted === 1
+	const fields = fieldPerformanceIncrements(sample)
+	const fixtureSecond = fixtureDate ? Math.floor(fixtureDate.getTime() / 1000) : ''
+	let second = fixtureSecond === '' ? Math.floor(Date.now() / 1000) : fixtureSecond
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const day = new Date(second * 1000).toISOString().slice(0, 10)
+		const dayStart = Math.floor(second / 86_400) * 86_400
+		const minute = Math.floor(second / 60)
+		const [result, value] = await redis.eval(RECORD_SAMPLE, 3,
+			keyFor(day, sample.device, sample.connection),
+			`field-performance:v2:budget:day:${day}`,
+			`field-performance:v2:budget:minute:${minute}`,
+			COLLECTOR_VERSION, dayStart + RETENTION_SECONDS, dayStart + 2 * 86_400,
+			FIELD_PERFORMANCE_DAY_SAMPLES, FIELD_PERFORMANCE_MINUTE_SAMPLES, minute, fixtureSecond, ...fields)
+		if (result === 1) return { admitted: true }
+		if (result === 0 || result === -1) return { admitted: false, budget: result === -1 ? 'day' : 'minute', retryAfter: value }
+		if (result !== 2) throw new Error('Invalid field performance admission result')
+		second = value
+	}
+	throw new Error('Field performance window changed during admission')
+}
+
+/** Preserve the boolean result for callers that only need to know whether a navigation was counted. */
+export async function recordFieldPerformanceSample(redis, input, now = undefined) {
+	return (await fieldPerformanceAdmission(redis, input, now)).admitted
 }
 
 function storedCount(raw) {

@@ -24,6 +24,7 @@
 		"test:redis": "node scripts/run-redis-integration.mjs",
 		"test:e2e": "npm run test:e2e:safe",
 		"test:e2e:main": "node scripts/run-local-e2e.mjs main",
+		"test:e2e:field": "node scripts/run-local-e2e.mjs field",
 		"test:e2e:safe": "node scripts/run-local-e2e.mjs safe",
 		"test:e2e:isolated": "node scripts/run-local-e2e.mjs isolated",
 		"test:e2e:cluster": "node scripts/run-local-e2e.mjs cluster",
