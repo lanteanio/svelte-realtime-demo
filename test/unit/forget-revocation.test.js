@@ -39,7 +39,7 @@ function forgetMeWith({ revoke, failScope = (_tenantId) => false, failCoupon = (
 			if (failCoupon()) throw new Error('coupon store unavailable')
 			return 1
 		},
-		del: async key => { calls.push(['del', key]); return 1 }
+		eval: async (_script, keyCount, ...args) => { calls.push(['forgetSeller', args[keyCount - 1]]); return [1, []] }
 	} }
 	const eraseTraceLog = async (client, userId) => { calls.push(['eraseTraceLog', userId]); return 3 }
 	const forgetRoundContributor = async (client, userId) => { calls.push(['forgetRoundContributor', userId]); return 1 }
@@ -71,7 +71,7 @@ test('forgetMe revokes access first, erases the app families and every scope, th
 		['revoke', ['demos/forget/forgetMe']],
 		['eraseTraceLog', USER],
 		['srem', HOLDERS_KEY, USER],
-		['del', `demos:auctions:seller:${USER}`],
+		['forgetSeller', `demos:auctions:seller:${USER}`],
 		['forgetRoundContributor', USER],
 		// Every scope, whatever tenant the calling session carries (acme here).
 		['live.forget', USER, null],

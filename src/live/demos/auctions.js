@@ -161,7 +161,8 @@ export const myAuctionsState = live(async () => ({
  * perform; nothing here depends on the RPC still being open.
  */
 async function runAuction(ctx, lot, recipientIds) {
-	const { id, startingPrice, reservePrice, deadlineAt } = lot
+	const { id, startingPrice, reservePrice } = lot
+	const finishAt = performance.now() + lot.durationSec * 1000
 	const timeoutMs = lot.durationSec * 1000 + PUSH_GRACE_MS
 	const payload = publicLot(lot)
 
@@ -193,12 +194,12 @@ async function runAuction(ctx, lot, recipientIds) {
 	// milliseconds and reads visually as "click Bid = item sold." The
 	// per-bid `ctx.publish` already fired inside the map, so spectators
 	// keep watching the live waterfall + countdown while we wait here.
-	const remaining = deadlineAt - Date.now()
+	const remaining = finishAt - performance.now()
 	if (remaining > 0) {
 		await new Promise((resolve) => setTimeout(resolve, remaining))
 	}
 
-	await lots().settle(lot)
+	if (!await lots().settle(lot)) return
 	ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
 
 	if (lot.bids.length === 0) {
@@ -216,6 +217,26 @@ async function runAuction(ctx, lot, recipientIds) {
 	const winner = { id: top.bidderId, name: top.bidderName, color: top.bidderColor }
 	await archive(lot, 'sold', winner, top.amount, ctx)
 }
+
+function announceExpired(ctx, id) {
+	try { ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id }) }
+	catch (error) { console.error('[auctions] cleanup publication failed', error?.name) }
+}
+
+async function releaseFailedLot(ctx, lot) {
+	try {
+		await lots().settle(lot)
+		announceExpired(ctx, lot.id)
+	} catch (error) {
+		// Native expiry and the next cleanup pass cover a failed store write.
+		console.error('[auctions] releasing failed lot', error?.name)
+	}
+}
+
+// A surviving leader retires abandoned lots from already-open stream views.
+export const expireAuctions = live.cron('* * * * * *', TOPICS.demoAuctionsActive, async (ctx) => {
+	for (const id of await lots().maintain()) announceExpired(ctx, id)
+})
 
 /**
  * The headline RPC. Object-arg form:
@@ -282,7 +303,7 @@ export const createAuction = live(async (ctx, args) => {
 	}
 
 	const id = crypto.randomUUID()
-	const startedAt = Date.now()
+	const startedAt = await lots().time()
 	const deadlineAt = startedAt + durationSec * 1000
 	const lot = {
 		id,
@@ -299,31 +320,26 @@ export const createAuction = live(async (ctx, args) => {
 		bids: []
 	}
 
-	const settleBy = deadlineAt + PUSH_GRACE_MS + SETTLE_MARGIN_MS
-	if (!(await lots().list(publicLot(lot), settleBy))) {
+	const holdMs = durationSec * 1000 + PUSH_GRACE_MS + SETTLE_MARGIN_MS
+	if (!(await lots().list(publicLot(lot), holdMs, id => announceExpired(ctx, id)))) {
 		throw new LiveError('VALIDATION', `max ${MAX_ACTIVE_PER_SELLER} active lots per seller`)
 	}
-	ctx.publish(TOPICS.demoAuctionsActive, 'created', publicLot(lot))
-
-	if (recipientIds.length === 0) {
-		await lots().settle(lot)
-		ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
-		await archive(lot, 'no-bidders', null, null, ctx)
-		return { ok: true, status: 'no-bidders', id, soldPrice: null, winnerId: null, winnerName: null }
-	}
-
-	// Detached on purpose - see runAuction's doc for why the RPC must not
-	// wait. The catch is the backstop for the awaits the run makes between
-	// bids (Redis writes, the archive): the run must not die leaving the
-	// lot live forever, so cleanup is attempted and the failure is logged
-	// rather than swallowed. No recent record is fabricated for a run that
-	// crashed - the lot simply leaves the active stream.
-	runAuction(ctx, lot, recipientIds).catch(async (err) => {
-		console.error(`[auctions] bidding run for lot ${id} failed:`, err)
-		try {
+	try {
+		ctx.publish(TOPICS.demoAuctionsActive, 'created', publicLot(lot))
+		if (recipientIds.length === 0) {
 			await lots().settle(lot)
 			ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
-		} catch { /* redis is down; the record is unreachable either way */ }
+			await archive(lot, 'no-bidders', null, null, ctx)
+			return { ok: true, status: 'no-bidders', id, soldPrice: null, winnerId: null, winnerName: null }
+		}
+	} catch (error) {
+		await releaseFailedLot(ctx, lot)
+		throw error
+	}
+
+	runAuction(ctx, lot, recipientIds).catch(async (error) => {
+		console.error('[auctions] bidding run failed', error?.name)
+		await releaseFailedLot(ctx, lot)
 	})
 
 	return { ok: true, status: 'listed', id, deadlineAt, recipientCount: recipientIds.length }

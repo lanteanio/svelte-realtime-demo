@@ -183,6 +183,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Auction listings and seller reservations share a Redis-clock deadline. Bid updates retain that deadline, failed or abandoned runs release capacity, and already-open auction feeds receive expiry notices.
+
 - Document synchronization consumes the shared RPC budget. Live edits and mount cleanup remain available independently of that budget.
 
 - Duplicate todo IDs preserve the original item. Toggling retains legacy Unicode text, and cleanup reports how many rows remain when an older list exceeds the cap.

@@ -7,13 +7,16 @@ import { AUCTION_LIMITS } from '../../src/lib/server/auction-lots.js'
 // Evaluate the real module with its imports replaced. The lot store's
 // scripts run against real Redis in test/redis/auction-lots.test.js; here
 // they record what createAuction asks of them.
-async function auctionsModule({ listed = true } = {}) {
-	const calls = { listed: [], settled: [], direct: [], published: [] }
+/** @param {{ listed?: boolean, updated?: boolean, reply?: {pass?: boolean, amount?: number, bidderName?: string}, settleErrors?: number }} options */
+async function auctionsModule({ listed = true, updated = true, reply = { pass: true }, settleErrors = 0 } = {}) {
+	const calls = { listed: [], settled: [], updates: [], direct: [], published: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const lots = {
-		list: async (lot, settleBy) => { calls.listed.push({ lot, settleBy }); return listed },
-		update: async () => true,
-		settle: async (lot) => { calls.settled.push(lot.id); return true }
+		time: async () => 12345,
+		maintain: async () => [],
+		list: async (lot, holdMs) => { calls.listed.push({ lot, holdMs }); return listed },
+		update: async (lot) => { calls.updates.push(lot); return updated },
+		settle: async (lot) => { calls.settled.push(lot.id); if (settleErrors-- > 0) throw Error("temporary settle failure"); return true }
 	}
 	// Direct commands only exist so that a handler bypassing the lot store
 	// still runs and fails on its outcome rather than here. The active hash
@@ -26,7 +29,8 @@ async function auctionsModule({ listed = true } = {}) {
 	}
 	const redis = { redis: { hvals: record('hvals', []), hset: record('hset', 1), hdel: record('hdel', 1), hlen: record('hlen', 0), multi: pipeline } }
 	const deps = {
-		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader, push: async () => ({ pass: true }) }),
+		setTimeout: (callback) => queueMicrotask(callback),
+		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader, cron: (_schedule, _topic, handler) => handler, push: async () => reply }),
 		LiveError,
 		TOPICS: { demoAuctionsActive: 'active', demoAuctionsRecent: 'recent' },
 		redis,
@@ -61,10 +65,53 @@ test('a listing reserves its slot until after the run settles, and the settle re
 	const { module, calls, ctx } = await auctionsModule()
 	const result = await module.createAuction(ctx, args)
 	assert.equal(result.status, 'no-bidders')
-	const [{ lot, settleBy }] = calls.listed
+	const [{ lot, holdMs }] = calls.listed
 	assert.equal(lot.sellerId, ctx.user.id)
-	assert.ok(settleBy > lot.deadlineAt, 'the reservation outlives the deadline the run settles at')
+	assert.equal(lot.startedAt, 12345)
+	assert.equal(lot.deadlineAt, 12345 + args.durationSec * 1000)
+	assert.equal(holdMs, args.durationSec * 1000 + 1500 + 30_000)
 	assert.deepEqual(calls.settled, [lot.id])
 	assert.deepEqual(calls.direct, [])
 	assert.deepEqual(calls.published.map(([topic, event]) => [topic, event]), [['active', 'created'], ['active', 'deleted'], ['recent', 'created']])
+})
+
+test('a bid updates the persisted lot and a sold run releases its seller slot before archiving', async () => {
+	const { module, calls, ctx } = await auctionsModule({ reply: { amount: 40, bidderName: 'Bidder' } })
+	const bidderId = crypto.randomUUID()
+	const result = await module.createAuction(ctx, { ...args, recipientIds: [bidderId] })
+	assert.equal(result.status, 'listed')
+	await new Promise(resolve => setImmediate(resolve))
+	assert.equal(calls.updates.length, 1)
+	assert.equal(calls.updates[0].bids[0].bidderId, bidderId)
+	assert.deepEqual(calls.settled, [result.id])
+	assert.deepEqual(calls.published.map(([topic, event]) => [topic, event]),
+		[['active', 'created'], ['active', 'updated'], ['active', 'deleted'], ['recent', 'created']])
+	const closed = calls.published.at(-1)[2]
+	assert.equal(closed.status, 'sold')
+	assert.equal(closed.winnerId, bidderId)
+	assert.equal(closed.soldPrice, 40)
+})
+
+test('a rejected bid update is never announced and the detached backstop retries a failed release', async () => {
+	const { module, calls, ctx } = await auctionsModule({ updated: false, reply: { amount: 40 }, settleErrors: 1 })
+	const result = await module.createAuction(ctx, { ...args, recipientIds: [crypto.randomUUID()] })
+	await new Promise(resolve => setImmediate(resolve))
+	assert.deepEqual(calls.settled, [result.id, result.id])
+	assert.deepEqual(calls.published.map(([topic, event]) => [topic, event]), [['active', 'created'], ['active', 'deleted']])
+})
+
+test('a creation publication failure and no-bid settlement failure both release the reservation', async () => {
+	const failed = await auctionsModule()
+	const emitted = []
+	await assert.rejects(failed.module.createAuction({ ...failed.ctx, publish(topic, event) {
+		emitted.push(event)
+		if (event === 'created') throw Error('publish failed')
+	} }, args), /publish failed/)
+	assert.deepEqual(emitted, ['created', 'deleted'])
+	assert.deepEqual(failed.calls.settled, [failed.calls.listed[0].lot.id])
+
+	const retry = await auctionsModule({ settleErrors: 1 })
+	await assert.rejects(retry.module.createAuction(retry.ctx, args), /temporary settle failure/)
+	assert.deepEqual(retry.calls.settled, [retry.calls.listed[0].lot.id, retry.calls.listed[0].lot.id])
+	assert.deepEqual(retry.calls.published.map(([topic, event]) => [topic, event]), [['active', 'created'], ['active', 'deleted']])
 })

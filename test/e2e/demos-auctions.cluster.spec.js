@@ -83,4 +83,32 @@ test.describe('cluster: /demos/auctions', () => {
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
 		}
 	})
+	test('one seller sees the same three-slot limit on both replicas and can list after settlement', async ({ browser }) => {
+		const seller = await browser.newContext()
+		const bidder = await browser.newContext()
+		try {
+			const a = await seller.newPage()
+			const b = await seller.newPage()
+			const watcher = await bidder.newPage()
+			await openAt(a, INSTANCE_A)
+			await Promise.all([openAt(b, INSTANCE_B), openAt(watcher, INSTANCE_B)])
+			await Promise.all([waitForBidder(a), waitForBidder(b)])
+			const label = 'cap-' + RUN
+			for (const [i, page] of [a, b, a].entries()) {
+				const name = label + '-' + i
+				await list(page, name, { duration: i === 0 ? 8 : 20 })
+				for (const view of [a, b]) await expect(view.getByTestId('active-card').filter({ hasText: name })).toBeVisible()
+			}
+			for (const view of [a, b]) {
+				await view.getByTestId('list-item-input').fill(label + '-next')
+				await expect(view.getByTestId('list-submit')).toBeDisabled()
+				await expect(view.getByText(/at the 3-lot limit/)).toBeVisible()
+			}
+			await expect(b.getByTestId('recent-item').filter({ hasText: label + '-0' })).toBeVisible({ timeout: 15_000 })
+			await expect(b.getByTestId('list-submit')).toBeEnabled()
+			await list(b, label + '-next', { duration: 3 })
+			await expect(a.getByTestId('active-card').filter({ hasText: label + '-next' })).toBeVisible()
+		} finally { await Promise.allSettled([seller.close(), bidder.close()]) }
+	})
+
 })
