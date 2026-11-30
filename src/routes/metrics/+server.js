@@ -11,6 +11,7 @@
 import { error } from '@sveltejs/kit'
 import { metrics } from '$lib/server/metrics'
 
+import { paginationMetrics } from '$lib/server/pagination'
 import { redis } from '$lib/server/redis'
 import { createNotificationQueue } from '$lib/server/notification-queue'
 import { createNotificationQueueMetrics } from '$lib/server/notification-queue-metrics'
@@ -23,8 +24,8 @@ export async function GET({ request }) {
 		const provided = request.headers.get('x-scrape-token')
 		if (provided !== expected) error(401, 'Unauthorized')
 	}
-	const notifications = await notificationQueueMetrics()
-	return new Response(metrics.serialize() + notifications, {
+	const [notifications, pagination] = await Promise.all([notificationQueueMetrics(), paginationMetrics()])
+	return new Response(metrics.serialize() + notifications + pagination, {
 		headers: {
 			'content-type': 'text/plain; version=0.0.4; charset=utf-8',
 			'cache-control': 'private, no-store'

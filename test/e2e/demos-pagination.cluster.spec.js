@@ -76,6 +76,41 @@ test.describe('cluster: /demos/pagination cross-replica', () => {
 		}
 	})
 
+	test('both metrics endpoints reflect the same retained rows after an append', async ({ browser, request }) => {
+		const headers = process.env.METRICS_SCRAPE_TOKEN ? { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN } : {}
+		async function sample(origin) {
+			const response = await request.get(origin + '/metrics', { headers })
+			expect(response.ok()).toBe(true)
+			const lines = (await response.text()).split('\n')
+			function value(name) {
+				const prefix = 'demo_pagination_' + name + ' '
+				const line = lines.find(text => text.startsWith(prefix))
+				return line === undefined ? NaN : Number(line.slice(prefix.length))
+			}
+			return { rows: value('retained_rows'), bytes: value('retained_bytes'), backlog: value('purge_backlog') }
+		}
+		const context = await browser.newContext({ baseURL: INSTANCE_A })
+		try {
+			const page = await context.newPage()
+			await openAt(page, INSTANCE_A)
+			await expect.poll(async () => (await sample(INSTANCE_B)).rows).toBeGreaterThanOrEqual(200)
+			const before = await sample(INSTANCE_B)
+			expect(before.rows).toBeLessThan(400)
+			expect(before.backlog).toBe(before.rows - 200)
+			expect(before.bytes).toBeGreaterThan(0)
+			const tag = 'retention-metrics-' + RUN
+			await page.getByTestId('append-message').fill(tag)
+			await page.getByTestId('append-submit').click()
+			await expect(page.getByTestId('entry-message').last()).toHaveText(tag)
+			for (const origin of [INSTANCE_A, INSTANCE_B]) {
+				await expect.poll(async () => {
+					const stats = await sample(origin)
+					return [stats.rows, stats.backlog, stats.bytes > 0]
+				}).toEqual([before.rows + 1, before.backlog + 1, true])
+			}
+		} finally { await context.close() }
+	})
+
 	test('an append on replica A lands live at the bottom on replica B', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })

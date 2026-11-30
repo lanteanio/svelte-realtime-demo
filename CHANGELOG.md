@@ -181,6 +181,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pagination cursors keep their place when older visitor rows leave the feed. A restarted worker preserves the shared history, and oversized legacy logs drain in small batches.
+
 - Metrics and field-performance exports send `Cache-Control: private, no-store` to protect token-authorized responses from shared caches.
 
 - The Kanban board shows a card once when concurrent moves leave overlapping order entries. Moving or deleting that card clears its old positions, and incomplete records stay hidden until they have a title.

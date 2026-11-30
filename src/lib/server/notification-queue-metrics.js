@@ -1,3 +1,4 @@
+import { createCachedScrape } from './cached-scrape.js'
 import { createMetrics } from 'svelte-adapter-uws-extensions/prometheus'
 
 /**
@@ -11,25 +12,11 @@ export function createNotificationQueueMetrics(readStats) {
 	const bytes = registry.gauge('demo_notification_queue_bytes', 'Serialized payload bytes in indexed notification entries.')
 	const overdue = registry.gauge('demo_notification_queue_oldest_overdue_seconds', 'Seconds past the earliest pending notification deadline, or zero when none is late.')
 
-	let reading = false
-	let nextReadAt = 0
-	let sample = Promise.resolve('')
-	return function collect() {
-		if (reading || Date.now() < nextReadAt) return sample
-		reading = true
-		sample = new Promise((resolve) => {
-			const deadline = setTimeout(() => resolve(''), 250)
-			Promise.resolve().then(readStats).then((stats) => {
-				depth.set(stats.pending)
-				bytes.set(stats.bytes)
-				overdue.set(stats.oldestOverdueSeconds)
-				resolve(registry.serialize())
-			}).catch(() => resolve('')).finally(() => {
-				clearTimeout(deadline)
-				nextReadAt = Date.now() + 1000
-				reading = false
-			})
-		})
-		return sample
-	}
+	return createCachedScrape(async () => {
+		const stats = await readStats()
+		depth.set(stats.pending)
+		bytes.set(stats.bytes)
+		overdue.set(stats.oldestOverdueSeconds)
+		return registry.serialize()
+	})
 }

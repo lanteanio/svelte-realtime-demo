@@ -4,34 +4,28 @@ import test from 'node:test'
 import { parseAst } from 'vite'
 import { PAGINATION_LOG_LIMITS } from '../../src/lib/server/pagination-log.js'
 
-// Evaluate the real module with its imports replaced. The log scripts run
-// against real Redis in test/redis/pagination-log.test.js; here they record
-// what the handlers ask of them.
-async function paginationModule({ evicted = [], removed = [] } = {}) {
-	const calls = { appended: [], trims: 0, published: [], direct: [] }
+// Exercise the real handlers with the datastore and metrics recorded here.
+// Redis integration tests exercise the store independently on two connections.
+async function paginationModule({ evicted = [], trimmed = [], refused = false } = {}) {
+	const calls = { published: [], pages: [], dropped: [], refusals: 0, purges: [] }
 	const log = {
-		append: async (raw) => { calls.appended.push(JSON.parse(raw)); return evicted },
-		trimAppended: async () => { calls.trims++; return removed }
-	}
-	let seq = 400
-	// Direct list commands only exist so that code bypassing the log still
-	// runs and fails on its outcome rather than here.
-	const record = (name, reply) => async (...args) => { calls.direct.push([name, ...args]); return reply }
-	const redis = {
-		redis: {
-			set: async () => null,
-			incr: async () => ++seq,
-			rpush: record('rpush', 1),
-			llen: record('llen', 450),
-			lrange: record('lrange', []),
-			ltrim: record('ltrim', 'OK')
-		}
+		async initialize() {},
+		async append(fields) {
+			return { entry: refused ? null : { ...fields, seq: 401, id: 'log-401' }, removed: evicted, count: evicted.length }
+		},
+		async trimAppended() { return { removed: trimmed, count: trimmed.length } },
+		async page(offset, limit) { calls.pages.push([offset, limit]); return { data: [], hasMore: false, cursor: null } }
 	}
 	const deps = {
 		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader }),
+		LiveError: class extends Error {
+			constructor(code, message) { super(message); this.code = code }
+		},
 		TOPICS: { demoPaginationLog: 'pagination' },
-		redis,
-		createPaginationLog: () => log,
+		paginationLog: () => log,
+		recordDropped: count => calls.dropped.push(count),
+		recordPurge: seconds => calls.purges.push(seconds),
+		recordRefusal: () => { calls.refusals++ },
 		PAGINATION_LOG_LIMITS
 	}
 	let source = readFileSync(new URL('../../src/live/demos/pagination.js', import.meta.url), 'utf8')
@@ -44,25 +38,37 @@ async function paginationModule({ evicted = [], removed = [] } = {}) {
 	try {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	const ctx = { publish: (...args) => calls.published.push(args) }
+	const ctx = { publish: (topic, event, data) => calls.published.push([topic, event, data.id]) }
 	return { module, calls, ctx }
 }
 
-test('an append past the cap announces the entry it displaced before the new one', async () => {
-	const { module, calls, ctx } = await paginationModule({ evicted: [JSON.stringify({ id: 'log-201' })] })
+test('an append announces the displaced identity before the new entry', async () => {
+	const { module, calls, ctx } = await paginationModule({ evicted: ['log-201'] })
 	const entry = await module.appendLogEntry(ctx, { severity: 'warn', message: 'hello' })
-	assert.deepEqual(calls.appended.map((written) => written.id), [entry.id])
-	assert.deepEqual(calls.direct, [])
-	assert.deepEqual(calls.published.map(([topic, event, data]) => [topic, event, data.id]),
-		[['pagination', 'deleted', 'log-201'], ['pagination', 'created', entry.id]])
+	assert.equal(entry.message, 'hello')
+	assert.equal(entry.severity, 'warn')
+	assert.deepEqual(calls.published, [['pagination', 'deleted', 'log-201'], ['pagination', 'created', entry.id]])
+	assert.deepEqual(calls.dropped, [1])
 })
 
-test('purge removes the appended entries in one call and announces exactly those', async () => {
-	const removed = ['log-201', 'log-202', 'log-203'].map((id) => JSON.stringify({ id }))
-	const { module, calls, ctx } = await paginationModule({ removed })
-	assert.deepEqual(await module.purge(ctx), { trimmed: 3 })
-	assert.equal(calls.trims, 1)
-	assert.deepEqual(calls.direct, [])
-	assert.deepEqual(calls.published.map(([, event, data]) => [event, data.id]),
-		[['deleted', 'log-201'], ['deleted', 'log-202'], ['deleted', 'log-203']])
+test('legacy recovery announces deletions on refusal and records one refused append', async () => {
+	const { module, calls, ctx } = await paginationModule({ evicted: ['log-201'], refused: true })
+	await assert.rejects(module.appendLogEntry(ctx, {}), { code: 'FULL' })
+	assert.deepEqual(calls.published, [['pagination', 'deleted', 'log-201']])
+	assert.deepEqual(calls.dropped, [1])
+	assert.equal(calls.refusals, 1)
+})
+
+test('purge announces only the removed batch and records its duration', async () => {
+	const { module, calls, ctx } = await paginationModule({ trimmed: ['log-201', 'log-202'] })
+	assert.deepEqual(await module.purge(ctx), { trimmed: 2 })
+	assert.deepEqual(calls.published, [['pagination', 'deleted', 'log-201'], ['pagination', 'deleted', 'log-202']])
+	assert.equal(calls.purges.length, 1)
+	assert.ok(calls.purges[0] >= 0)
+})
+
+test('load-more preserves valid offsets and starts at zero for invalid cursors', async () => {
+	const { module, calls } = await paginationModule()
+	for (const offset of [25, undefined, -1, Number.MAX_SAFE_INTEGER + 1]) await module.logFeed({ cursor: { offset } })
+	assert.deepEqual(calls.pages, [[25, 25], [0, 25], [0, 25], [0, 25]])
 })
