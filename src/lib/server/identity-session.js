@@ -31,6 +31,7 @@ import { sessionBreaker } from '$lib/server/redis-breakers'
 import { generateIdentity } from '$lib/names'
 import { boundedIntEnv } from '$lib/server/env-int'
 import { isDemoTenant } from '$lib/server/tenants'
+import { isDemoOrg } from '$lib/server/orgs'
 import { CREATE_SESSION, REFRESH_SESSION, REVOKE_SESSION, SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE } from '$lib/server/session-admission'
 import { createSessionRevocation } from '$lib/server/session-revocation'
 
@@ -40,7 +41,6 @@ const KEY_PREFIX = 'identity-session:'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/i
-const VALID_ORGS = new Set(['acme', 'globex'])
 // 22 chars base64url = 16 bytes = 128 bits. Matches what randomBytes(16).toString('base64url') emits.
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{22}$/
 const DEFAULT_REDIS_TIMEOUT_MS = 1000
@@ -93,7 +93,7 @@ function validate(hash) {
 	if (typeof hash.id !== 'string' || !UUID_RE.test(hash.id)) return null
 	if (typeof hash.name !== 'string' || hash.name.length < 1 || hash.name.length > 40) return null
 	if (typeof hash.color !== 'string' || !HEX_COLOR_RE.test(hash.color)) return null
-	const org = VALID_ORGS.has(hash.org) ? hash.org : null
+	const org = isDemoOrg(hash.org) ? hash.org : null
 	// Optional strict-isolation tenant (set only from /demos/tenants). The
 	// realtime tenant resolver reads this; null keeps the connection on the
 	// unscoped single-tenant fast path. The demo reuses the two fictional
@@ -141,7 +141,7 @@ export function createEphemeralIdentity(overrides) {
 	const id = randomUUID()
 	const name = overrides?.name ?? generated.name
 	const color = overrides?.color ?? generated.color
-	const org = VALID_ORGS.has(overrides?.org) ? overrides.org : 'acme'
+	const org = isDemoOrg(overrides?.org) ? overrides.org : 'acme'
 	return { id, name, color, org, tenant: null }
 }
 
@@ -263,7 +263,7 @@ export function tryParseLegacyJsonCookie(raw) {
 		if (typeof obj.id !== 'string' || !UUID_RE.test(obj.id)) return null
 		if (typeof obj.name !== 'string' || obj.name.length < 1 || obj.name.length > 40) return null
 		if (typeof obj.color !== 'string' || !HEX_COLOR_RE.test(obj.color)) return null
-		const org = VALID_ORGS.has(obj.org) ? obj.org : 'acme'
+		const org = isDemoOrg(obj.org) ? obj.org : 'acme'
 		return { name: obj.name, color: obj.color, org }
 	} catch {
 		return null

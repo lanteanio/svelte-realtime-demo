@@ -41,6 +41,14 @@ test('an org audit log is readable by that org only', () => {
 	assert.equal(topicDenial('audit:globex', { org: 'acme', tenant: 'globex' }), 'FORBIDDEN', 'the tenant is not the org')
 })
 
+test('an audit slug that names no demo org is refused to everyone', () => {
+	for (const user of [{ org: null }, { org: 'acme' }, { org: 'globex' }, { org: 'initech' }, null]) {
+		for (const topic of ['audit:initech', 'audit:', 'audit:acme:x', 'audit:ACME', 'audit:acme ']) {
+			assert.equal(topicDenial(topic, user), 'FORBIDDEN', `${topic} for ${JSON.stringify(user)}`)
+		}
+	}
+})
+
 test('a topic left in wire form or not a string is refused', () => {
 	for (const topic of ['@t/globex/audit:globex', '@t/acme/audit:acme', '@t/acme/demos:chat:general', undefined, null, 42, ['audit:acme']]) {
 		assert.equal(topicDenial(topic, { org: 'acme' }), 'FORBIDDEN', String(topic))

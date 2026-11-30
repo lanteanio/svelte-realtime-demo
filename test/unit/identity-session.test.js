@@ -15,6 +15,7 @@ const aliases = {
 	'$lib/server/env-int': new URL('../../src/lib/server/env-int.js', import.meta.url).href,
 	'$lib/server/session-admission': new URL('../../src/lib/server/session-admission.js', import.meta.url).href,
 	'$lib/server/session-revocation': new URL('../../src/lib/server/session-revocation.js', import.meta.url).href,
+	'$lib/server/orgs': new URL('../../src/lib/server/orgs.js', import.meta.url).href,
 	'$lib/server/tenants': new URL('../../src/lib/server/tenants.js', import.meta.url).href,
 	'$lib/names': new URL('../../src/lib/names.js', import.meta.url).href
 }

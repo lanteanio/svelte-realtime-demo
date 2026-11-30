@@ -31,6 +31,20 @@ test('a tenant connection keeps the org and private-room gates and joins plugins
 		'presence @t/acme/demos:chat:general', 'cursor @t/acme/demos:chat:general',
 		'presence @t/acme/demos:fromseq:events', 'cursor @t/acme/demos:fromseq:events'
 	])
+
+	// The adapter calls the batch hook for server-side subscribes too, so
+	// each refusal is checked there next to a topic it admits.
+	const mixed = await hooks.subscribeBatch(ws, [
+		'@t/acme/audit:acme', '@t/acme/@t/globex/audit:globex', '@t/acme/demos:chat:private',
+		'@t/acme/demos:chat:private:presence', '@t/acme/audit:initech'
+	], {})
+	assert.deepEqual({ ...mixed }, {
+		'@t/acme/@t/globex/audit:globex': 'FORBIDDEN',
+		'@t/acme/demos:chat:private': 'FORBIDDEN',
+		'@t/acme/demos:chat:private:presence': 'FORBIDDEN',
+		'@t/acme/audit:initech': 'FORBIDDEN'
+	})
+	assert.deepEqual(joined.splice(0), ['presence @t/acme/audit:acme', 'cursor @t/acme/audit:acme'])
 })
 
 test('an untenanted connection is refused tenant topics and joins plugins on the plain topic', async () => {

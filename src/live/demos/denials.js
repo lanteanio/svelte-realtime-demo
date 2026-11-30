@@ -4,9 +4,9 @@
  *
  * Two "orgs" - Acme and Globex. Each has its own audit-log stream on
  * topic `audit:{orgSlug}`. The user's identity carries `org` (set in
- * the cookie at upgrade); subscribes to the wrong org return FORBIDDEN
- * via the wire-level subscribe gate in src/hooks.ws.js (which now
- * properly fires on stream subscribes too).
+ * the cookie at upgrade); a subscribe to any `audit:<slug>` other than
+ * that org, a slug that names no org included, returns FORBIDDEN from
+ * the subscribe gate in src/hooks.ws.js, stream subscribes included.
  *
  * Switching orgs goes through the SvelteKit endpoint at
  * src/routes/api/demos/set-org/+server.js, which rewrites the cookie
@@ -16,13 +16,14 @@
  * gate behavior (FORBIDDEN banner) as the headline demo; the log
  * contents are secondary. A one-shot SETNX-guarded seed inserts
  * representative entries on first boot across the cluster so the
- * demo isn't empty on a fresh checkout. The "Append" RPC is gated by
- * the same access predicate as the subscribe so a Globex employee
- * can't append to the Acme log.
+ * demo isn't empty on a fresh checkout. The "Append" RPC asks the same
+ * predicate as the subscribe gate (topicDenial), so nobody appends to a
+ * log they may not read.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { topicDenial } from '$lib/server/subscribe-hooks'
 import { redis } from '$lib/server/redis'
 
 const MAX_ENTRIES = 200
@@ -114,7 +115,8 @@ export const myOrg = live(async (ctx) => ({ org: ctx.user?.org ?? null, name: ct
 
 export const appendEntry = live(async (ctx, orgSlug, action) => {
 	if (!ctx.user?.org) throw new LiveError('UNAUTHENTICATED', 'No org set')
-	if (ctx.user.org !== orgSlug) throw new LiveError('FORBIDDEN', `Not a ${orgSlug} employee`)
+	// The same question the subscribe gate asks of the log's topic.
+	if (topicDenial(TOPICS.demoAuditLog(orgSlug), ctx.user)) throw new LiveError('FORBIDDEN', `Not a ${orgSlug} employee`)
 	const trimmed = String(action ?? '').trim().slice(0, 200)
 	if (!trimmed) throw new LiveError('VALIDATION', 'Action required')
 	const entry = {

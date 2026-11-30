@@ -13,8 +13,7 @@
 
 import { json, error } from '@sveltejs/kit'
 import { updateSessionField } from '$lib/server/identity-session'
-
-const VALID_ORGS = new Set(['acme', 'globex'])
+import { isDemoOrg } from '$lib/server/orgs'
 
 export async function POST({ request, url, cookies }) {
 	// CSRF defense-in-depth. SvelteKit's built-in CSRF check fires only on
@@ -33,7 +32,7 @@ export async function POST({ request, url, cookies }) {
 
 	const body = await request.json().catch(() => null)
 	const org = body?.org
-	if (!VALID_ORGS.has(org)) error(400, 'Invalid org')
+	if (!isDemoOrg(org)) error(400, 'Invalid org')
 
 	const sessionId = cookies.get('identity')
 	const ok = await updateSessionField(sessionId, 'org', org)

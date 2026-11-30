@@ -467,8 +467,9 @@ export function open(ws, ctx) {
  *   as a recent-denials list.
  *
  * Both checks are pure topic + ws.userData lookups, no I/O. They live in
- * `topicDenial`, which the RPCs writing into these rooms ask as well, so
- * a write and a read of the same room cannot disagree.
+ * `topicDenial`, which chat's sendMessage and denials' appendEntry also
+ * ask before writing, so a write and a read of the same topic cannot
+ * disagree.
  *
  * The checks see the logical topic. The gates below run inside the
  * subscribe hooks realtime() returns, which refuse any topic outside the

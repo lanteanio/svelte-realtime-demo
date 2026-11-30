@@ -1,3 +1,5 @@
+import { isDemoOrg } from './orgs.js'
+
 /**
  * The adapter subscribe hooks realtime() builds around the app's gates.
  *
@@ -22,14 +24,15 @@ export function requireSubscribeHooks(config) {
 }
 
 const MEMBERS_ONLY_CHAT_RE = /^demos:chat:private(:presence)?$/
-const AUDIT_TOPIC_RE = /^audit:(acme|globex)$/
+const AUDIT_PREFIX = 'audit:'
 
 /**
  * The app's topic gate: a denial reason, or null when `user` may read
  * `topic`.
  *
  * - The members-only chat room (data and presence) is denied to everyone.
- * - `audit:<org>` is readable only by a user whose session org is <org>.
+ * - Every `audit:<slug>` is denied unless <slug> is the session's org, one
+ *   of the demo orgs; a slug that names no org is denied to everyone.
  *
  * `topic` is the logical topic, never the `@t/<tenant>/` wire form: the
  * subscribe hooks realtime() returns strip the connection's own tenant
@@ -49,7 +52,9 @@ const AUDIT_TOPIC_RE = /^audit:(acme|globex)$/
 export function topicDenial(topic, user) {
 	if (typeof topic !== 'string' || topic.startsWith('@t/')) return 'FORBIDDEN'
 	if (MEMBERS_ONLY_CHAT_RE.test(topic)) return 'FORBIDDEN'
-	const audit = AUDIT_TOPIC_RE.exec(topic)
-	if (audit && user?.org !== audit[1]) return 'FORBIDDEN'
+	if (topic.startsWith(AUDIT_PREFIX)) {
+		const org = user?.org
+		if (!isDemoOrg(org) || topic.slice(AUDIT_PREFIX.length) !== org) return 'FORBIDDEN'
+	}
 	return null
 }
