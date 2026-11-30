@@ -106,23 +106,18 @@ test('a completed erasure reports an unconfirmed browser cookie cleanup', async 
 	await expect(page.getByTestId('fg-session-ended')).toHaveAttribute('data-cookie-expired', 'false')
 })
 
-test('a cookie-less browser can erase its confirmed socket identity when its rendered layout came from a different visitor', async ({ page, context, playwright }) => {
-	const http = await playwright.request.newContext()
-	try {
-		// Browser accepts the usual page HTML without accepting an identity
-		// cookie. Its live connection then owns a distinct anonymous visitor.
-		await page.route('**/demos/forget', async route => {
-			const rendered = await http.get(route.request().url())
-			const headers = rendered.headers()
-			delete headers['set-cookie']
-			await route.fulfill({ response: rendered, headers })
-		})
-		await openForget(page)
-		await expect(page.getByTestId('fg-forget')).toBeEnabled()
-		expect((await context.cookies()).some(cookie => cookie.name === 'identity')).toBe(false)
-		await forget(page, 0)
-		await expect(page.getByTestId('fg-forget-ok')).toHaveText('true')
-	} finally { await http.dispose() }
+test('a cookie-less browser can erase its confirmed socket identity when its rendered layout came from a different visitor', async ({ page, context }) => {
+	// Let the browser receive the real SSR document and discard its cookie
+	// before the application starts its first room connection.
+	await page.route('**/_app/immutable/entry/*.js', async route => {
+		await context.clearCookies({ name: 'identity' })
+		await route.continue()
+	})
+	await openForget(page)
+	await expect(page.getByTestId('fg-forget')).toBeEnabled()
+	expect((await context.cookies()).some(cookie => cookie.name === 'identity')).toBe(false)
+	await forget(page, 0)
+	await expect(page.getByTestId('fg-forget-ok')).toHaveText('true')
 })
 
 test('an incomplete request keeps the original subject when the browser reconnects as a replacement visitor', async ({ page, context, playwright, baseURL }) => {
@@ -164,7 +159,9 @@ test('an incomplete request keeps the original subject when the browser reconnec
 		expect(calls).toHaveLength(2)
 		expect(calls[1]).toBe(calls[0])
 		// The second request used the real storage-backed socket and left the new session live.
-		const state = await page.request.delete('/demos/forget/session', { headers: { Origin: new URL(baseURL).origin } })
+		const state = await page.request.delete('/demos/forget/session', {
+			headers: { Origin: new URL(baseURL).origin, Cookie: 'identity=' + cookies[0].value }
+		})
 		expect(state.status()).toBe(409)
 	} finally { await next.dispose() }
 })
