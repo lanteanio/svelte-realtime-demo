@@ -82,3 +82,20 @@ test('a socket whose identity was revoked is refused every subscribe and every c
 	await assert.rejects(beforeExecute(ws, 'boards/cursors/moveCursor'), { code: 'UNAUTHENTICATED' }, 'per-frame calls are refused too')
 	await beforeExecute(ws, 'demos/forget/forgetMe')
 })
+
+test('document snapshots spend the action budget while edits and cleanup do not', async () => {
+	const ws = setup().socket({ id: 'editor' })
+	const charged = []
+	const beforeExecute = boardBeforeExecute({
+		async consume(socket) {
+			charged.push(socket)
+			return { allowed: charged.length === 1, resetMs: 1000 }
+		}
+	}, localRevocation())
+	const document = 'demos/collab-editor/editorDoc/__doc/'
+	await beforeExecute(ws, document + 'sync')
+	await assert.rejects(beforeExecute(ws, document + 'sync'), { code: 'RATE_LIMITED' })
+	await beforeExecute(ws, document + 'update')
+	await beforeExecute(ws, document + 'close')
+	assert.deepEqual(charged, [ws, ws])
+})

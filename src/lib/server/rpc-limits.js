@@ -25,6 +25,8 @@
  *   vector rather than transport.
  * - stream subscribes (`__cursors`, `__presence`, `__rooms`, ...) - once per
  *   room, not per frame.
+ * - document sync, which acquires a mount and reads a snapshot. Closing a
+ *   mount must still release its resources when a caller has spent the budget.
  * - every room action a demo declares itself.
  */
 
@@ -46,7 +48,8 @@ const BOARD_PER_FRAME = new Set([
  * segment that names them. Anchored to a full path segment so a room called
  * `__cursorish` cannot match by prefix alone.
  */
-const GENERATED_PER_FRAME = /\/__(cursor|smooth|doc)\//
+const GENERATED_PER_FRAME = /\/__(cursor|smooth)\//
+const DOCUMENT_TRANSPORT = /\/__doc\/(update|close)$/
 
 /**
  * True when an RPC carries per-frame transport and must not be charged to the
@@ -57,5 +60,5 @@ const GENERATED_PER_FRAME = /\/__(cursor|smooth|doc)\//
  */
 export function isPerFrameRpc(rpcPath) {
 	if (typeof rpcPath !== 'string' || rpcPath === '') return false
-	return BOARD_PER_FRAME.has(rpcPath) || GENERATED_PER_FRAME.test(rpcPath)
+	return BOARD_PER_FRAME.has(rpcPath) || GENERATED_PER_FRAME.test(rpcPath) || DOCUMENT_TRANSPORT.test(rpcPath)
 }

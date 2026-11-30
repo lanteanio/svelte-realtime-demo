@@ -23,11 +23,14 @@ const PER_FRAME = [
 	'demos/shooter/shooter/__smooth/sync',
 	// Every keystroke.
 	'demos/kanban/kanban/__doc/update',
-	'demos/kanban/kanban/__doc/sync',
+	'demos/kanban/kanban/__doc/close',
 	'demos/collab-editor/editorDoc/__doc/update'
 ]
 
 const COUNTED = [
+	'demos/kanban/kanban/__doc/sync',
+	'demos/collab-editor/editorDoc/__doc/sync',
+	'demos/kanban/kanban/__doc/update/nested',
 	// A click, and the one generated family that is a spam vector.
 	'demos/multiplayer/lounge/__reaction/emit',
 	'demos/collab-editor/crdtRoom/__reaction/emit',
