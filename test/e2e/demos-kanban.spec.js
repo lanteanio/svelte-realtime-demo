@@ -8,6 +8,7 @@ import {
 	columnCardIds,
 	deleteCard,
 	exposeKanbanDoc,
+	removeCardFixture,
 	moveCard,
 	openKanban,
 	renameCard,
@@ -232,34 +233,36 @@ test.describe('/demos/kanban', () => {
 		}
 	})
 
-	test('a peer card color that carries CSS declarations renders as the fallback dot', async ({ browser }) => {
-		// The writer stores a color with declarations appended, the way anyone
-		// can from the console: the server merges CRDT bytes it cannot read.
-		// The other visitor must get a plain fallback dot.
-		const hostile = '#000000; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none'
+	test('a peer card uses the fallback for invalid colors on mount and update', async ({ browser }) => {
 		const ctxWriter = await browser.newContext()
 		const ctxReader = await browser.newContext()
 		const writer = await ctxWriter.newPage()
 		const reader = await ctxReader.newPage()
 		const id = crypto.randomUUID()
-		const title = `e2e-hostile-color-${Date.now()}-${Math.random().toString(16).slice(2)}`
-		let written = false
+		const fixture = { id, title: `Card color ${id}`, column: 'todo' }
+		let writerReady = false
 		try {
 			const exposed = await exposeKanbanDoc(writer)
 			await Promise.all([openKanban(writer), openKanban(reader)])
 			expect(exposed(), 'the writer page was served the kanban stub').toBe(true)
-			await writeCardThroughReplica(writer, { id, title, color: hostile, column: 'todo' })
-			written = true
+			writerReady = true
+			await writeCardThroughReplica(writer, { ...fixture, color: '#000000; --card-marker: 1' })
 			await waitInColumn(reader, id, 'todo')
-			await expect(cardTitle(reader, id)).toHaveValue(title)
-
 			const dot = reader.getByTestId(`kb-color-${id}`)
 			await expect(dot).toHaveCSS('background-color', 'rgb(136, 136, 136)')
-			await expect(dot).toHaveCSS('position', 'static')
-			expect(await dot.getAttribute('style')).not.toContain('position')
+			expect(await dot.evaluate(el => el.style.getPropertyValue('--card-marker'))).toBe('')
+
+			await writeCardThroughReplica(writer, { ...fixture, color: '#123456' })
+			await expect(dot).toHaveCSS('background-color', 'rgb(18, 52, 86)')
+			await writeCardThroughReplica(writer, { ...fixture, color: 'url(#card-color)' })
+			await expect(dot).toHaveCSS('background-color', 'rgb(136, 136, 136)')
+			await expect(dot).toHaveCSS('background-image', 'none')
 		} finally {
-			if (written) await deleteCard(reader, id)
-			await Promise.allSettled([ctxWriter.close(), ctxReader.close()])
+			try {
+				if (writerReady) await removeCardFixture(writer, id)
+			} finally {
+				await Promise.allSettled([ctxWriter.close(), ctxReader.close()])
+			}
 		}
 	})
 

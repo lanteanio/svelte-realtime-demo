@@ -27,6 +27,7 @@
 <script>
 	import { SvelteSet } from 'svelte/reactivity'
 	import { kanban } from '$live/demos/kanban'
+	import { cardIdsByColumn, isCardRecord, removeCardId } from '$lib/kanban-order'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
 	let { data } = $props()
@@ -70,11 +71,10 @@
 
 	// toArray() is the reactive backing array; reading it inside
 	// $derived re-renders the columns on every remote or local edit.
-	const columns = $derived(COLUMN_IDS.map((id) => ({
-		id,
-		label: COLUMN_LABELS[id],
-		cardIds: orders[id].toArray()
-	})))
+	const columns = $derived.by(() => {
+		const ids = cardIdsByColumn(COLUMN_IDS.map((id) => orders[id].toArray()), cards)
+		return COLUMN_IDS.map((id, i) => ({ id, label: COLUMN_LABELS[id], cardIds: ids[i] }))
+	})
 
 	let drafts = $state({ todo: '', doing: '', done: '' })
 	let lastError = $state('')
@@ -104,18 +104,16 @@
 		})
 	}
 
-	function moveCard(fromCol, index, dir) {
+	function moveCard(fromCol, id, dir) {
 		const toCol = COLUMN_IDS[COLUMN_IDS.indexOf(fromCol) + dir]
-		if (!toCol) return
-		const id = orders[fromCol].at(index)
-		if (id === undefined) return
+		if (!toCol || !orders[fromCol].toArray().includes(id) || !isCardRecord(cards.get(id))) return
 		markLocal(id)
 		tryEdit(() => {
 			// Atomic move: delete + insert in one transaction. Without the
 			// transact a peer could briefly render the card in both columns
 			// (or neither) between the two updates.
 			board.transact(() => {
-				orders[fromCol].delete(index)
+				for (const order of Object.values(orders)) removeCardId(order, id)
 				orders[toCol].push(id)
 			})
 		})
@@ -139,17 +137,19 @@
 		pendingUndos = pendingUndos.filter((entry) => entry.token !== token)
 	}
 
-	function deleteCard(colId, index, id) {
+	function deleteCard(colId, id) {
 		if (!confirmDestructive('Delete this card from the shared board?', { undoable: true })) return
 		// Read the body BEFORE the transaction; afterwards the map no longer
 		// has it, and an undo with no record would restore an empty card.
 		const record = cards.get(id)
+		const index = orders[colId].toArray().indexOf(id)
+		if (index < 0) return
 		tryEdit(() => {
 			board.transact(() => {
-				orders[colId].delete(index)
+				for (const order of Object.values(orders)) removeCardId(order, id)
 				cards.delete(id)
 			})
-			if (record === undefined) return
+			if (!isCardRecord(record)) return
 			const token = crypto.randomUUID()
 			pendingUndos = [...pendingUndos, { token, id, record, colId, index }]
 			undoTimers.set(token, setTimeout(() => forgetUndo(token), UNDO_WINDOW_MS))
@@ -167,8 +167,9 @@
 			// its own CRDT identity, so the saved index is a position hint and
 			// not a promise: clamp it to the column as it stands now, and never
 			// add a second copy if the id is somehow already back.
-			if (order.toArray().includes(entry.id)) return
+			if (cards.get(entry.id) !== undefined) return
 			board.transact(() => {
+				for (const list of Object.values(orders)) removeCardId(list, entry.id)
 				cards.set(entry.id, entry.record)
 				order.insert(Math.min(entry.index, order.length), entry.id)
 			})
@@ -180,7 +181,8 @@
 	function renameCard(id, title) {
 		markLocal(id)
 		tryEdit(() => {
-			cards.set(id, { ...cards.get(id), title })
+			const record = cards.get(id)
+			if (isCardRecord(record)) cards.set(id, { ...record, title })
 		})
 	}
 
@@ -191,7 +193,8 @@
 	let editingTitle = $state('')
 	function beginRename(id) {
 		editingCardId = id
-		editingTitle = cards.get(id)?.title ?? ''
+		const record = cards.get(id)
+		editingTitle = isCardRecord(record) ? record.title : ''
 	}
 	function commitRename(id) {
 		if (editingCardId !== id) return
@@ -326,7 +329,7 @@
 					</h2>
 
 					<ul class="space-y-2 min-h-[8rem]" data-testid="kb-cards-{col.id}">
-						{#each col.cardIds as id, index (id)}
+						{#each col.cardIds as id (id)}
 							{@const card = cards.get(id)}
 							<li class="card bg-base-200 transition-shadow {remoteRing.has(id) ? 'ring-2 ring-primary/60' : ''}" data-testid="kb-card-{id}">
 								<div class="card-body p-2 gap-1">
@@ -356,7 +359,7 @@
 									<div class="flex gap-1">
 										<button
 											class="btn btn-ghost btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-											onclick={() => moveCard(col.id, index, -1)}
+											onclick={() => moveCard(col.id, id, -1)}
 											disabled={board.readOnly || col.id === COLUMN_IDS[0]}
 											aria-label="Move to previous column"
 											data-testid="kb-move-left-{id}"
@@ -365,7 +368,7 @@
 										</button>
 										<button
 											class="btn btn-ghost btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-											onclick={() => moveCard(col.id, index, 1)}
+											onclick={() => moveCard(col.id, id, 1)}
 											disabled={board.readOnly || col.id === COLUMN_IDS[COLUMN_IDS.length - 1]}
 											aria-label="Move to next column"
 											data-testid="kb-move-right-{id}"
@@ -374,7 +377,7 @@
 										</button>
 										<button
 											class="btn btn-ghost btn-xs ml-auto text-error/60 hover:text-error pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-											onclick={() => deleteCard(col.id, index, id)}
+											onclick={() => deleteCard(col.id, id)}
 											disabled={board.readOnly}
 											aria-label="Delete card"
 											data-testid="kb-delete-{id}"

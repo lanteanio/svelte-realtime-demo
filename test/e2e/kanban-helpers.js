@@ -71,11 +71,36 @@ export async function exposeKanbanDoc(page) {
 export function writeCardThroughReplica(page, { id, title, color, column }) {
 	return page.evaluate((card) => {
 		const board = globalThis.__kanbanDoc.doc()
-		board.transact(() => {
-			board.map('cards').set(card.id, { title: card.title, color: card.color })
-			board.array(`order-${card.column}`).push(card.id)
-		})
+		try {
+			board.transact(() => {
+				board.map('cards').set(card.id, { title: card.title, color: card.color })
+				const order = board.array(`order-${card.column}`)
+				if (!order.toArray().includes(card.id)) order.push(card.id)
+			})
+		} finally {
+			board.destroy()
+		}
 	}, { id, title, color, column })
+}
+
+// The writer owns this fixture. Cleanup works even if the reader never
+// received or rendered the card.
+export function removeCardFixture(page, id) {
+	return page.evaluate((id) => {
+		const board = globalThis.__kanbanDoc.doc()
+		try {
+			board.transact(() => {
+				board.map('cards').delete(id)
+				const order = board.array('order-todo')
+				const ids = order.toArray()
+				for (let i = ids.length - 1; i >= 0; i--) {
+					if (ids[i] === id) order.delete(i)
+				}
+			})
+		} finally {
+			board.destroy()
+		}
+	}, id)
 }
 
 export async function waitInColumn(page, id, column) {
