@@ -38,6 +38,11 @@ serving while it is applied and after a rollback: the demo's task runner sets
 no erasure identity, so every task row stays unstamped. The integration suite
 checks the migrated tables with the extension's schema validator.
 
+Workers run that validator on both job tables at startup, before any task
+sweep begins, and refuse to start when a column, index, check or the receipts
+table the installed extension expects is missing. An extension upgrade that
+needs a schema change therefore needs its migration in the same release.
+
 Deletion undo uses `004_note_deletion_undo.sql`. The note deletion and its visitor-owned snapshot commit in one statement; restoring consumes the receipt and inserts the note in one statement. An existing note wins over the snapshot. Expired receipts are removed once a minute.
 
 Run `npm run test:integration` with Docker available to start a disposable PostgreSQL container, apply the migrations and check deletion/restore behavior, concurrent board deletion, and durable task execution. The command binds a random loopback port and removes its container on success or failure. CI runs it for every push and pull request.

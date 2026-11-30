@@ -439,6 +439,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`/demos/multiplayer` reactions no longer snap back to spawn or revive on each tap.** The reaction bar rendered the server's bounded reaction ring keyed by object identity (`{#each room.reactions as r (r)}`). Every push re-keyed the whole list, so Svelte tore down and rebuilt every emote node and restarted the float animation: emotes already floating snapped back to their spawn point and already-faded ones reappeared. The page now reconciles the ring into a locally-keyed list - a stable id per genuinely-new frame, dropped on a timer once its animation has run - so a tap appends exactly one emote and leaves the others floating undisturbed. A new `demos-multiplayer.spec.js` case guards it by asserting the first emote's float animation keeps advancing across a second, different tap instead of rewinding toward zero.
 
+- Workers compare the jobs tables with the schema the installed `svelte-adapter-uws-extensions` expects before the task runner starts, and refuse to start on a difference. The previous check only confirmed that the tables existed, so an extension upgrade that needed a new column booted cleanly, reported ready, and then failed every dispatch, recovery and cleanup sweep once a second.
+
 ### Security
 
 - **Visitors can no longer post into the members-only chat room.** The subscribe gate kept everyone out of it, but `sendMessage` had no room check, so calling the RPC directly wrote into the room's store. `sendMessage` now asks the same topic gate as the subscribe and answers FORBIDDEN before anything is written. The gate also refuses a topic still in tenant wire form after the connection's own tenant is stripped, since tenancy never comes from topic text.

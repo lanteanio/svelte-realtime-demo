@@ -1,20 +1,28 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import pg from 'pg'
-import { createPgClient, validateSchema } from 'svelte-adapter-uws-extensions/postgres'
+import { createPgClient } from 'svelte-adapter-uws-extensions/postgres'
 import { createTaskRunner } from 'svelte-adapter-uws-extensions/postgres/tasks'
 import { loadMigrations } from '../../scripts/migration-files.mjs'
+import { validateTaskSchema } from '../../src/lib/server/task-schema.js'
 
 const connectionString = process.env.POSTGRES_TEST_DATABASE_URL
 assert.ok(connectionString, 'POSTGRES_TEST_DATABASE_URL must name a disposable PostgreSQL database')
 const schema = `jobs_${crypto.randomUUID().replaceAll('-', '')}`
+// The jobs tables as they stood before the trace context, tenant identity and
+// enqueue receipt migrations: every table exists, columns are missing.
+const staleSchema = `jobs_stale_${crypto.randomUUID().replaceAll('-', '')}`
 const admin = new pg.Pool({ connectionString })
 const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema}` })
+const stalePool = new pg.Pool({ connectionString, options: `-c search_path=${staleSchema}` })
 let tasks
 
 before(async () => {
 	await admin.query(`CREATE SCHEMA ${schema}`)
-	for (const migration of await loadMigrations()) await pool.query(migration.sql)
+	await admin.query(`CREATE SCHEMA ${staleSchema}`)
+	const migrations = await loadMigrations()
+	for (const migration of migrations) await pool.query(migration.sql)
+	for (const migration of migrations.filter(({ name }) => name < '005')) await stalePool.query(migration.sql)
 	tasks = createTaskRunner(createPgClient({ pool }), {
 		table: 'demos_jobs_tasks', autoMigrate: false,
 		recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0
@@ -24,7 +32,9 @@ before(async () => {
 after(async () => {
 	tasks?.destroy()
 	await pool.end()
+	await stalePool.end()
 	await admin.query(`DROP SCHEMA ${schema} CASCADE`)
+	await admin.query(`DROP SCHEMA ${staleSchema} CASCADE`)
 	await admin.end()
 })
 
@@ -42,8 +52,13 @@ test('the migrated jobs schema runs a traced task with automatic DDL disabled', 
 	assert.equal(row.tracestate, traceContext.tracestate)
 })
 
-test('the migrated job tables match the extension schema', async () => {
-	const client = createPgClient({ pool })
-	await validateSchema(client, { store: 'tasks', table: 'demos_jobs_tasks' })
-	await validateSchema(client, { store: 'idempotency', table: 'demos_jobs_idempotency' })
+test('the boot schema check accepts the migrated job tables', async () => {
+	await validateTaskSchema(createPgClient({ pool }))
+})
+
+test('the boot schema check refuses job tables that lack columns the runner queries', async () => {
+	const { rows } = await stalePool.query(`SELECT to_regclass('demos_jobs_tasks') IS NOT NULL AS tasks,
+		to_regclass('demos_jobs_idempotency') IS NOT NULL AS idempotency`)
+	assert.deepEqual(rows[0], { tasks: true, idempotency: true })
+	await assert.rejects(validateTaskSchema(createPgClient({ pool: stalePool })), /^Error: postgres schema: /)
 })

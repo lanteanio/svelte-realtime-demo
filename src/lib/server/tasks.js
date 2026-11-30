@@ -39,9 +39,9 @@ import { env } from '$env/dynamic/private'
 import { databasePool } from '$lib/server/db'
 import { redis } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
+import { TASKS_IDEMPOTENCY_TABLE, TASKS_TABLE, validateTaskSchema } from '$lib/server/task-schema'
 
-export const TASKS_TABLE = 'demos_jobs_tasks'
-export const TASKS_IDEMPOTENCY_TABLE = 'demos_jobs_idempotency'
+export { TASKS_IDEMPOTENCY_TABLE, TASKS_TABLE }
 
 /**
  * PgClient for the demo. Null if DATABASE_URL is empty - the demo
@@ -93,8 +93,8 @@ async function simulateWork(ctx) {
 /**
  * Construct timer-owning task primitives only from the adapter runtime init
  * hook. This keeps Vite's build analysis free of PostgreSQL connections and
- * background sweeps. The preflight SELECTs are DDL-free and fail startup if a
- * deployment skipped the versioned migration.
+ * background sweeps. The schema check is DDL-free and fails startup if a
+ * deployment skipped a versioned migration the installed runner needs.
  */
 export function activateTaskInfrastructure() {
 	if (!env.DATABASE_URL) return Promise.resolve()
@@ -102,10 +102,9 @@ export function activateTaskInfrastructure() {
 
 	activationPromise = (async () => {
 		pgClient = createPgClient({ pool: databasePool, connectionString: env.DATABASE_URL })
-		await Promise.all([
-			pgClient.query(`SELECT 1 FROM ${TASKS_TABLE} LIMIT 0`),
-			pgClient.query(`SELECT 1 FROM ${TASKS_IDEMPOTENCY_TABLE} LIMIT 0`)
-		])
+		// Before any sweep starts: a table that exists but lacks what the
+		// installed runner queries fails here, once, instead of every tick.
+		await validateTaskSchema(pgClient)
 
 		const fence = env.REDIS_URL ? createRedisFence(redis) : null
 		idempotency = createIdempotencyStore(pgClient, {
