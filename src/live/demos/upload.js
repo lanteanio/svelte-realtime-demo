@@ -44,6 +44,8 @@ import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import {
 	chunkIdempotency,
+	chunkBudgetRefusals,
+	takeChunkBudget,
 	rememberChunk,
 	listFiles,
 	appendFile,
@@ -144,6 +146,14 @@ export const uploadFile = live.upload(async (ctx, args) => {
 				// The shared store is the record of seen hashes; this worker keeps none.
 				const slot = await chunkIdempotency.acquire(hash)
 				if (slot.acquired) {
+					// Only a chunk that creates a key spends the hourly budget, so a
+					// dedup hit is free. Past the budget the new slot is released,
+					// and the refused chunk leaves no key behind.
+					if (!(await takeChunkBudget())) {
+						await slot.abort().catch(() => {})
+						chunkBudgetRefusals.inc()
+						throw new LiveError('RATE_LIMITED', 'This demo stores a limited number of new upload chunks per hour and that budget is spent; try again after the hour turns')
+					}
 					await slot.commit({ stored: true, byteLength: chunk.byteLength })
 				} else {
 					dedup = true

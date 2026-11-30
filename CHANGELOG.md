@@ -475,6 +475,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/upload` accepts at most 1024 chunks per upload and refuses the next one before it reaches the chunk store. The 50 MiB byte cap did not bound how many chunks a client sends, so tiny chunks multiplied the hashing, the shared idempotency keys and the hash list each file record keeps. Workers also stop keeping their own set of every chunk hash they handled: with Redis the shared idempotency store is the only record, and without Redis a window of the 4096 most recent hashes stands in for it. That set used to grow on every worker except the one running the purge.
 
+- `/demos/upload` spends one unit of a cluster-wide hourly budget of 50,000 for every chunk that creates a new key in the shared chunk store, counted in one Redis script; a chunk the store already holds costs nothing. Past the budget the new chunk's slot is released, the upload fails with a message saying the hourly budget is spent, and nothing is recorded for it. The per-upload chunk cap bounded one upload, but upload starts are limited only by the general RPC budget, so chunk keys, each kept for an hour, could pile up without limit across uploads; now at most two hours' budgets of them exist. Refusals are counted in `demo_upload_chunk_budget_refusals_total`.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13

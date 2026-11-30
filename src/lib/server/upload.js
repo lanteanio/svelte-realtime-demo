@@ -16,6 +16,9 @@
  * An upload may carry at most MAX_CHUNKS_PER_FILE chunks. The byte cap
  * alone does not bound the per-chunk work, the idempotency keys or the
  * hash list a file record keeps, because a client chooses its chunk size.
+ * Across uploads, every chunk that creates an idempotency key spends one
+ * unit of a cluster-wide hourly budget ($lib/server/chunk-budget), so the
+ * number of chunk keys in Redis stays bounded however many uploads start.
  *
  * Files are kept under MAX_FILE_BYTES total or MAX_FILES count, whichever
  * is smaller. Eviction drops the least-recently-uploaded file when over
@@ -31,6 +34,7 @@ import { env } from '$env/dynamic/private'
 import { redis, breaker } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
 import { createRecentHashes } from '$lib/server/recent-hashes'
+import { CHUNK_BUDGET, createChunkBudget } from '$lib/server/chunk-budget'
 
 export const MAX_FILES = 30
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -146,6 +150,20 @@ export const chunkIdempotency = env.REDIS_URL
 			metrics
 		})
 	: null
+
+export const CHUNKS_PER_HOUR = CHUNK_BUDGET.perHour
+
+export const chunkBudgetRefusals = metrics.counter(
+	'demo_upload_chunk_budget_refusals_total',
+	'Upload chunks refused because the hourly budget of new chunk keys was spent.'
+)
+
+let chunkBudget = null
+/** Spend one unit of this hour's chunk key budget; resolves false once it is spent. */
+export function takeChunkBudget() {
+	chunkBudget ??= createChunkBudget(redis.redis, (hour) => redis.key(`demo-upload:chunk-budget:${hour}`))
+	return chunkBudget.take()
+}
 
 // Only the no-Redis fallback reads or writes this; see the file docstring.
 const recentChunks = createRecentHashes(LOCAL_DEDUP_HASHES)
