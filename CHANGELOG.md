@@ -469,6 +469,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/pagination` keeps at most 200 appended entries past its 200 seeded ones. The append that goes over removes the oldest appended entry in the same Redis script and announces it as deleted, so the demo keeps working while the list stays bounded. Appends used to grow the list until the next scheduled purge, which then read the whole overflow in one reply, and an append landing between that read and the trim was removed without a deleted event, leaving a row in connected lists that no longer existed. The purge now reads and trims in one script. The page says how many appended entries it keeps.
 
+- `/demos/todos-rollback` checks its 200-todo cap in the same Redis script that adds a todo, so concurrent adds on several replicas can no longer all pass the check and overshoot it. Toggle and remove are single scripts too: a toggle no longer writes back a todo that a concurrent remove or purge has just deleted, and the purge announces exactly the todos it removed, where an add landing between its read and its delete used to vanish without a deleted event.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13

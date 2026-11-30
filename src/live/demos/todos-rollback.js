@@ -17,16 +17,24 @@
  *
  * Storage: cluster-shared Redis HASH keyed by todo id. A todo added on one
  * replica is visible to subscribers on every replica (via the HSET + cluster
- * pub/sub fan-out of the 'created' event).
+ * pub/sub fan-out of the 'created' event). Every write is one script in
+ * $lib/server/todos-store, so the 200-todo cap holds across replicas and a
+ * toggle cannot bring back a todo that was just removed.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
+import { createTodosStore } from '$lib/server/todos-store'
 import { FORCED_FAIL_DELAY_MS } from './todos-rollback.shared.js'
 
-const MAX_TODOS = 200
 const TODOS_KEY = 'demos:todos'
+
+let store = null
+function todos() {
+	store ??= createTodosStore(redis.redis, TODOS_KEY)
+	return store
+}
 
 /**
  * How long a forced rejection is held before it throws.
@@ -66,54 +74,37 @@ export const addTodo = live(async (ctx, { id, text, forceFail }) => {
 	if (typeof id !== 'string' || id.length < 1 || id.length > 64) {
 		throw new LiveError('VALIDATION', 'Invalid id')
 	}
-	const len = await redis.redis.hlen(TODOS_KEY)
-	if (len >= MAX_TODOS) throw new LiveError('FULL', 'Todos list full')
 	const todo = { id, text: trimmed, done: false, ts: Date.now() }
-	await redis.redis.hset(TODOS_KEY, id, JSON.stringify(todo))
+	if (await todos().add(todo) === 'FULL') throw new LiveError('FULL', 'Todos list full')
 	ctx.publish(TOPICS.demoTodos, 'created', todo)
 	return todo
 })
 
 export const toggleTodo = live(async (ctx, { id, forceFail }) => {
 	if (forceFail) await forcedRejection()
-	const raw = await redis.redis.hget(TODOS_KEY, id)
-	if (!raw) throw new LiveError('NOT_FOUND', 'Todo not found')
-	let todo
-	try { todo = JSON.parse(raw) } catch { throw new LiveError('NOT_FOUND', 'Todo not found') }
-	todo.done = !todo.done
-	await redis.redis.hset(TODOS_KEY, id, JSON.stringify(todo))
+	const todo = typeof id === 'string' ? await todos().toggle(id) : null
+	if (!todo) throw new LiveError('NOT_FOUND', 'Todo not found')
 	ctx.publish(TOPICS.demoTodos, 'updated', todo)
 	return todo
 })
 
 export const removeTodo = live(async (ctx, { id, forceFail }) => {
 	if (forceFail) await forcedRejection()
-	const raw = await redis.redis.hget(TODOS_KEY, id)
-	if (!raw) throw new LiveError('NOT_FOUND', 'Todo not found')
-	let todo
-	try { todo = JSON.parse(raw) } catch { throw new LiveError('NOT_FOUND', 'Todo not found') }
-	const removed = await redis.redis.hdel(TODOS_KEY, id)
-	if (removed === 0) throw new LiveError('NOT_FOUND', 'Todo not found')
+	const todo = typeof id === 'string' ? await todos().remove(id) : null
+	if (!todo) throw new LiveError('NOT_FOUND', 'Todo not found')
 	ctx.publish(TOPICS.demoTodos, 'deleted', todo)
 	return todo
 })
 
 /**
- * Wipe the todos hash. Snapshot before delete so we can publish a
- * 'deleted' event per id; a concurrent addTodo that lands between the
- * HVALS and the DEL is harmless (its 'created' is what subscribers
- * see; the next clear catches it).
+ * Wipe the todos hash. The read and the delete are one script, so a
+ * 'deleted' goes out for exactly the todos that were removed: an add
+ * racing the purge is either removed and announced, or stays.
  */
 export async function purge(ctx) {
-	const raws = await redis.redis.hvals(TODOS_KEY)
-	await redis.redis.del(TODOS_KEY)
-	for (const raw of raws) {
-		try {
-			const t = JSON.parse(raw)
-			ctx.publish(TOPICS.demoTodos, 'deleted', t)
-		} catch { /* corrupt entry already gone */ }
-	}
-	return { todos: raws.length }
+	const removed = await todos().purge()
+	for (const todo of removed) ctx.publish(TOPICS.demoTodos, 'deleted', todo)
+	return { todos: removed.length }
 }
 
 export const clearAll = live(async (ctx) => {
