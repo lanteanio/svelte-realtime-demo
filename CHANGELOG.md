@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `npm run test:redis` runs session-capacity integration tests in a disposable pinned Redis container with an isolated loopback port.
 
+- CI runs `npm run test:redis` in the verify job, after the Postgres integration tests. The Lua scripts behind the caps and budgets were only tested on a developer's machine before.
+
 - Backup verifier tests cover quoted COPY table names, incomplete trailing sections and unsafe backup-directory names.
 
 - Backup restore verification uses pinned local images and isolated memory-backed databases, validates restored archive data, compares ownership and application role memberships against the current source, and records results without retaining role password hashes.
