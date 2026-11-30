@@ -1,12 +1,19 @@
 /**
  * The scheduled-notification queue behind /demos/notifications.
  *
- * Three keys move together: the entries (id -> JSON), a due-time index (id
- * scored by fireAt) and each sender's pending count. Every operation that
- * adds or removes an entry is one script, so the caps hold however many
- * replicas enqueue at once, and a sender's count is released by the same
- * call that removes the entry. The scheduler reads only entries that are
- * due, a bounded number per tick, instead of the whole queue.
+ * Four keys move together: the entries (id -> JSON), a due-time index (id
+ * scored by fireAt), each sender's pending count and each entry's sender
+ * (id -> sender). Every operation that adds or removes an entry is one
+ * script, so the caps hold however many replicas enqueue at once. Removing
+ * an id releases its sender's count through the id -> sender hash, never by
+ * decoding the stored entry, so an entry Redis cannot parse as JSON still
+ * gives its slot back. The scheduler reads only entries that are due, a
+ * bounded number per tick, instead of the whole queue.
+ *
+ * Entries written without the due index (by a version of the demo that
+ * had none, including an older replica during a rolling deploy) are never
+ * listed or fired. They are dropped, not delivered: a take that leaves the
+ * index empty deletes the other three keys with whatever is left in them.
  *
  * No `$lib` imports: the Redis integration suite runs this module directly.
  */
@@ -14,9 +21,18 @@
 export const NOTIFICATION_QUEUE_LIMITS = Object.freeze({
 	/** Pending entries across every sender. */
 	entries: 200,
-	/** Pending entries per sender. */
+	/**
+	 * Pending entries per sender id. It keeps one visitor from filling the
+	 * queue, but a client that opens sockets without a session cookie gets a
+	 * fresh id on each, so the cap on all entries is what bounds such a client.
+	 */
 	perSender: 5,
-	/** Serialized bytes per entry; validated input stays far below it. */
+	/**
+	 * Serialized bytes per entry. The largest entry the handler builds from
+	 * validated input is about 1.9 KB (200 characters of text and two
+	 * 40-character names, every one a control character JSON writes as six
+	 * bytes), so this refuses only entries the handler would never build.
+	 */
 	entryBytes: 2048,
 	/** Entries the scheduler takes per tick. */
 	batch: 25,
@@ -24,40 +40,45 @@ export const NOTIFICATION_QUEUE_LIMITS = Object.freeze({
 	ttlSeconds: 600
 })
 
+// Releases the sender's count whether or not the entry is still stored, so
+// an entry deleted outside these scripts frees its slot when its id is
+// next removed.
 const REMOVE = `
 local function remove(id)
-	local raw = redis.call('HGET', KEYS[1], id)
 	redis.call('ZREM', KEYS[2], id)
-	if not raw then return nil end
-	redis.call('HDEL', KEYS[1], id)
-	local ok, entry = pcall(cjson.decode, raw)
-	local sender = ok and type(entry) == 'table' and entry.fromUserId or nil
-	if type(sender) == 'string' and redis.call('HINCRBY', KEYS[3], sender, -1) <= 0 then
-		redis.call('HDEL', KEYS[3], sender)
+	local sender = redis.call('HGET', KEYS[4], id)
+	if sender then
+		redis.call('HDEL', KEYS[4], id)
+		if redis.call('HINCRBY', KEYS[3], sender, -1) <= 0 then redis.call('HDEL', KEYS[3], sender) end
 	end
+	local raw = redis.call('HGET', KEYS[1], id)
+	if raw then redis.call('HDEL', KEYS[1], id) end
 	return raw
 end
 `
 
-// KEYS: entries, due, senders. ARGV: id, entry JSON, sender, fireAt,
-// entry cap, per-sender cap, key lifetime (s).
+// KEYS: entries, due, senders, owners. ARGV: id, entry JSON, sender,
+// fireAt, entry cap, per-sender cap, key lifetime (s).
 export const ENQUEUE = `
 if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[5]) then return 'QUEUE_FULL' end
 if tonumber(redis.call('HGET', KEYS[3], ARGV[3]) or '0') >= tonumber(ARGV[6]) then return 'SENDER_FULL' end
 if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 0 then return 'DUPLICATE' end
 redis.call('ZADD', KEYS[2], ARGV[4], ARGV[1])
 redis.call('HINCRBY', KEYS[3], ARGV[3], 1)
-for i = 1, 3 do redis.call('EXPIRE', KEYS[i], ARGV[7]) end
+redis.call('HSET', KEYS[4], ARGV[1], ARGV[3])
+for i = 1, 4 do redis.call('EXPIRE', KEYS[i], ARGV[7]) end
 return 'OK'
 `
 
-// ARGV: now (ms), limit.
+// ARGV: now (ms), limit. Once the index is empty nothing indexed is
+// pending, so whatever is left in the other three keys is dropped.
 export const TAKE_DUE = `${REMOVE}
 local out = {}
 for _, id in ipairs(redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', ARGV[1], 'LIMIT', 0, ARGV[2])) do
 	local raw = remove(id)
 	if raw then table.insert(out, raw) end
 end
+if redis.call('ZCARD', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1], KEYS[3], KEYS[4]) end
 return out
 `
 
@@ -74,7 +95,7 @@ for _, id in ipairs(redis.call('ZRANGE', KEYS[2], 0, tonumber(ARGV[1]) - 1)) do
 	local raw = remove(id)
 	if raw then table.insert(out, raw) end
 end
-redis.call('DEL', KEYS[1], KEYS[2], KEYS[3])
+redis.call('UNLINK', KEYS[1], KEYS[2], KEYS[3], KEYS[4])
 return out
 `
 
@@ -89,7 +110,9 @@ function parseAll(raws) {
 	const out = []
 	for (const raw of raws ?? []) {
 		if (typeof raw !== 'string') continue
-		try { out.push(JSON.parse(raw)) } catch { /* unreadable entries are dropped by the script that removed them */ }
+		// An entry JSON.parse refuses is skipped; the scripts remove entries
+		// by id, so it still leaves the queue when it falls due.
+		try { out.push(JSON.parse(raw)) } catch { /* skipped */ }
 	}
 	return out
 }
@@ -99,7 +122,7 @@ function parseAll(raws) {
  * @param {string} [prefix]
  */
 export function createNotificationQueue(client, prefix = 'demos:notifications:scheduled', limits = NOTIFICATION_QUEUE_LIMITS) {
-	const keys = [prefix, `${prefix}:due`, `${prefix}:senders`]
+	const keys = [prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`]
 	const run = (script, ...args) => client.eval(script, keys.length, ...keys, ...args)
 	return {
 		/**

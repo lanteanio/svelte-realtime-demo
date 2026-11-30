@@ -134,7 +134,7 @@
 				outcome = { kind: result?.kind ?? 'error', detail: result?.error ?? 'unknown' }
 			}
 		} catch (err) {
-			outcome = { kind: 'error', detail: err?.code ?? err?.message ?? String(err) }
+			outcome = { kind: 'error', detail: err?.message || err?.code || String(err) }
 		} finally {
 			busy = false
 		}

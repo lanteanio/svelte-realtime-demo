@@ -10,7 +10,7 @@ const replicaA = createRedisClient({ url: process.env.REDIS_TEST_URL }).redis
 const replicaB = createRedisClient({ url: process.env.REDIS_TEST_URL }).redis
 const prefixes = []
 after(async () => {
-	for (const prefix of prefixes) await replicaA.del(prefix, `${prefix}:due`, `${prefix}:senders`)
+	for (const prefix of prefixes) await replicaA.del(prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`)
 	await Promise.all([replicaA.quit(), replicaB.quit()])
 })
 
@@ -55,20 +55,22 @@ test('an oversized entry is refused before it reaches Redis', async () => {
 test('the scheduler takes only due entries, a bounded batch at a time, and frees sender slots', async () => {
 	const { prefix, a, b } = queues()
 	const now = Date.now()
-	const senders = Array.from({ length: 40 }, () => randomUUID())
+	// More due entries than two takes can return, so both concurrent takes are full.
+	const due = 2 * NOTIFICATION_QUEUE_LIMITS.batch + 10
+	const senders = Array.from({ length: due }, () => randomUUID())
 	for (const sender of senders) assert.equal(await a.enqueue(entry(sender, now - 1000)), 'OK')
 	const later = entry(senders[0], now + 60_000)
 	assert.equal(await a.enqueue(later), 'OK')
 
 	const [first, second] = await Promise.all([a.takeDue(now), b.takeDue(now)])
-	assert.equal(first.length + second.length, 40 > 2 * NOTIFICATION_QUEUE_LIMITS.batch ? 2 * NOTIFICATION_QUEUE_LIMITS.batch : 40)
-	assert.equal(new Set([...first, ...second].map((item) => item.id)).size, first.length + second.length, 'no entry taken twice')
-	assert.ok(first.length <= NOTIFICATION_QUEUE_LIMITS.batch && second.length <= NOTIFICATION_QUEUE_LIMITS.batch)
+	assert.deepEqual([first.length, second.length], [NOTIFICATION_QUEUE_LIMITS.batch, NOTIFICATION_QUEUE_LIMITS.batch])
+	assert.equal(new Set([...first, ...second].map((item) => item.id)).size, 2 * NOTIFICATION_QUEUE_LIMITS.batch, 'no entry taken twice')
 	const rest = await a.takeDue(now)
-	assert.equal(first.length + second.length + rest.length, 40)
+	assert.equal(rest.length, 10)
 	assert.deepEqual((await a.list()).map((item) => item.id), [later.id])
 	// Senders whose only entry fired hold no count; the one with a pending entry holds one.
 	assert.deepEqual(await replicaA.hgetall(`${prefix}:senders`), { [senders[0]]: '1' })
+	assert.deepEqual(await replicaA.hkeys(`${prefix}:owners`), [later.id])
 })
 
 test('cancel removes the entry, frees its slot, and a second cancel finds nothing', async () => {
@@ -94,14 +96,54 @@ test('purge returns what it removed and leaves no queue state behind', async () 
 	}
 	await replicaA.hset(prefix, 'unindexed', '{}')
 	assert.deepEqual((await a.purge()).map((item) => item.id).sort(), ids.sort())
-	assert.equal(await replicaA.exists(prefix, `${prefix}:due`, `${prefix}:senders`), 0)
+	assert.equal(await replicaA.exists(prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`), 0)
 })
 
 test('queue keys expire after the last enqueue', async () => {
 	const { prefix, a } = queues()
 	await a.enqueue(entry(randomUUID()))
-	for (const key of [prefix, `${prefix}:due`, `${prefix}:senders`]) {
+	for (const key of [prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`]) {
 		const ttl = await replicaA.ttl(key)
 		assert.ok(ttl > 0 && ttl <= NOTIFICATION_QUEUE_LIMITS.ttlSeconds, `${key} ttl ${ttl}`)
 	}
+})
+
+test('a sender slot is released even when the stored entry is not valid JSON for Redis', async () => {
+	const { prefix, a } = queues()
+	const sender = randomUUID()
+	// JSON.stringify writes a lone surrogate as an escape Redis's cjson rejects.
+	const fired = { ...entry(sender, Date.now() - 1000), text: 'a'.repeat(10) + '\ud83d' }
+	const cancelled = { ...entry(sender), text: '\ud83d' }
+	assert.equal(await a.enqueue(fired), 'OK')
+	assert.equal(await a.enqueue(cancelled), 'OK')
+	assert.equal((await a.takeDue()).length, 1)
+	assert.notEqual(await a.cancel(cancelled.id), null)
+	assert.deepEqual([await replicaA.hlen(`${prefix}:senders`), await replicaA.hlen(`${prefix}:owners`)], [0, 0])
+})
+
+test('an entry deleted outside these scripts frees its sender slot when its id falls due', async () => {
+	const { prefix, a } = queues()
+	const sender = randomUUID()
+	const gone = entry(sender, Date.now() - 1000)
+	// Still indexed, so the take below does not find the index empty.
+	const pending = entry(randomUUID(), Date.now() + 60_000)
+	assert.equal(await a.enqueue(gone), 'OK')
+	assert.equal(await a.enqueue(pending), 'OK')
+	await replicaA.hdel(prefix, gone.id)
+	assert.deepEqual(await a.takeDue(), [])
+	assert.deepEqual(await replicaA.hgetall(`${prefix}:senders`), { [pending.fromUserId]: '1' })
+	assert.deepEqual(await replicaA.hkeys(`${prefix}:owners`), [pending.id])
+})
+
+test('a hash written before the due index existed is dropped once nothing indexed is pending', async () => {
+	const { prefix, a } = queues()
+	await replicaA.hset(prefix, 'legacy-entry', JSON.stringify({ id: 'legacy-entry', fireAt: 0 }))
+	const pending = entry(randomUUID(), Date.now() + 60_000)
+	assert.equal(await a.enqueue(pending), 'OK')
+	// An indexed entry is still pending: nothing is dropped yet.
+	assert.deepEqual(await a.takeDue(), [])
+	assert.equal(await replicaA.hexists(prefix, 'legacy-entry'), 1)
+	assert.notEqual(await a.cancel(pending.id), null)
+	assert.deepEqual(await a.takeDue(), [])
+	assert.equal(await replicaA.exists(prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`), 0)
 })

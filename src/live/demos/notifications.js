@@ -59,6 +59,23 @@ const MAX_SCHEDULE_SEC = 120
 // Identities are UUIDs (src/lib/server/identity-session.js), so anything
 // else cannot name a recipient and is refused before it is copied anywhere.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_NAME_LEN = 40
+
+/**
+ * Cut to `max` UTF-16 units without leaving half of a surrogate pair, and
+ * replace any lone surrogate the client sent with U+FFFD. JSON.stringify
+ * writes a lone surrogate as an escape that strict JSON decoders, Redis's
+ * Lua cjson among them, refuse.
+ */
+function clip(value, max) {
+	let out = value
+	if (out.length > max) {
+		out = out.slice(0, max)
+		const last = out.charCodeAt(max - 1)
+		if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1)
+	}
+	return out.toWellFormed()
+}
 
 const deliveryFailures = metrics.counter(
 	'demo_notification_delivery_failures_total',
@@ -227,8 +244,10 @@ async function deliverPush(entry, ctx) {
  * those resolve naturally.
  */
 export async function purge(ctx) {
-	// Each removal returns exactly what it removed, so a 'deleted' goes out
-	// for every entry that left and for nothing that arrived meanwhile.
+	// The purge returns exactly the listed entries it removed, so a 'deleted'
+	// goes out for each of them and for nothing that arrived meanwhile.
+	// Entries outside the due index are dropped too; no page lists them, so
+	// they need no 'deleted'.
 	const scheduled = await scheduledQueue().purge()
 	const transaction = redis.redis.multi()
 	transaction.lrange(ACTIVITY_KEY, 0, -1)
@@ -275,13 +294,13 @@ export const sendNotification = live(async (ctx, args) => {
 	if (typeof text !== 'string' || text.trim().length === 0) {
 		throw new LiveError('VALIDATION', 'text required')
 	}
-	const cleanText = text.trim().slice(0, MAX_TEXT_LEN)
+	const cleanText = clip(text.trim(), MAX_TEXT_LEN)
 	const sec = Math.max(0, Math.min(MAX_SCHEDULE_SEC, Number(scheduleSec) || 0))
 
-	const fromUserName = ctx.user?.name ?? '(unknown)'
+	const fromUserName = typeof ctx.user?.name === 'string' ? clip(ctx.user.name, MAX_NAME_LEN) : '(unknown)'
 	const fromUserColor = ctx.user?.color ?? '#888'
 	const fromUserId = ctx.user?.id ?? null
-	const toUserName = typeof recipientName === 'string' ? recipientName.slice(0, 40) : '(unknown)'
+	const toUserName = typeof recipientName === 'string' ? clip(recipientName, MAX_NAME_LEN) : '(unknown)'
 
 	if (sec > 0) {
 		const id = crypto.randomUUID()
@@ -325,9 +344,10 @@ export const sendNotification = live(async (ctx, args) => {
 
 /**
  * Cancel a pending scheduled notification before it fires. Throws
- * NOT_FOUND if the id has already fired or never existed. The HDEL
- * is the source of truth; the get-before-delete is purely for the
- * activity-log payload (sender / recipient names + the original text).
+ * NOT_FOUND if the id has already fired or never existed. The queue
+ * removes the entry and releases its sender's slot in one script and
+ * hands back the removed entry, which supplies the activity-log payload
+ * (sender / recipient names + the original text).
  */
 export const cancelScheduled = live(async (ctx, id) => {
 	if (typeof id !== 'string' || !UUID_RE.test(id)) throw new LiveError('VALIDATION', 'id required')
@@ -377,6 +397,10 @@ export const recentActivity = live.stream(
  * itself does NOT await individual deliveries, so a recipient with the
  * inbox closed can't block the next tick.
  *
+ * The due entries have already left the queue when the loop starts, so a
+ * failure while announcing one entry is logged and the loop carries on:
+ * that entry's push still goes out, and so does every later entry's.
+ *
  * Single-flight; cluster-singleton via configureCron({ leader }) wired
  * in src/hooks.ws.js init.
  */
@@ -385,16 +409,20 @@ export const tickScheduler = live.cron('* * * * * *', TOPICS.demoNotificationsSc
 	// its 'deleted' is the cancel's to publish.
 	const due = await scheduledQueue().takeDue(Date.now())
 	for (const entry of due) {
-		ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
-		await appendActivity({
-			id: crypto.randomUUID(),
-			ts: Date.now(),
-			kind: 'fired',
-			pushId: entry.id,
-			fromUserName: entry.fromUserName,
-			toUserName: entry.toUserName,
-			text: entry.text
-		}, ctx)
+		try {
+			ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
+			await appendActivity({
+				id: crypto.randomUUID(),
+				ts: Date.now(),
+				kind: 'fired',
+				pushId: entry.id,
+				fromUserName: entry.fromUserName,
+				toUserName: entry.toUserName,
+				text: entry.text
+			}, ctx)
+		} catch (err) {
+			console.error(`[notifications] announcing fired notification ${entry.id} failed:`, err)
+		}
 		deliverPush(entry, ctx).catch(() => {})
 	}
 })

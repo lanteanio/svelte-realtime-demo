@@ -2,18 +2,22 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { NOTIFICATION_QUEUE_LIMITS } from '../../src/lib/server/notification-queue.js'
 
 async function handlers() {
 	const calls = { activity: [], published: [], failures: [], refusals: [], lookups: [], pushes: [], queued: [] }
 	let enqueueOutcome = 'OK'
 	let dueEntries = []
+	let cancelled = null
+	let purged = []
+	let failedActivityWrites = 0
 	// The queue's own bounds are exercised against real Redis in
 	// test/redis/notification-queue.test.js; here it only records calls.
 	const queue = {
 		enqueue: async entry => { calls.queued.push(entry); return enqueueOutcome },
 		takeDue: async () => { const due = dueEntries; dueEntries = []; return due },
-		cancel: async () => null,
-		purge: async () => [],
+		cancel: async () => cancelled,
+		purge: async () => purged,
 		list: async () => []
 	}
 	let pushResult = { ack: 'ok' }
@@ -37,13 +41,24 @@ async function handlers() {
 			hset: async (...args) => { calls.queued.push(args); return 1 },
 			hvals: async () => [], hkeys: async () => [], hget: async () => null, hdel: async () => 0,
 			multi: () => {
-			const pipeline = {
-				lpush: (_key, raw) => { calls.activity.push(JSON.parse(raw)); return pipeline },
-				lrange: () => pipeline, ltrim: () => pipeline,
-				exec: async () => [[null, 1], [null, []], [null, 'OK']]
+				// Any command can be queued; exec answers lrange with a list and
+				// everything else with 1, in queue order.
+				const queued = []
+				const pipeline = new Proxy({}, {
+					get: (_target, name) => name === 'exec'
+						? async () => {
+							if (failedActivityWrites > 0) { failedActivityWrites--; throw new Error('activity write failed') }
+							return queued.map((command) => [null, command === 'lrange' ? [] : 1])
+						}
+						: (...args) => {
+							if (name === 'lpush') calls.activity.push(JSON.parse(args[1]))
+							queued.push(name)
+							return pipeline
+						}
+				})
+				return pipeline
 			}
-			return pipeline
-		} } }
+		} }
 	}
 	let source = readFileSync(new URL('../../src/live/demos/notifications.js', import.meta.url), 'utf8')
 	for (const item of (/** @type {any} */ (parseAst(source))).body.filter(node => node.type === 'ImportDeclaration').reverse()) {
@@ -60,6 +75,9 @@ async function handlers() {
 		failPush: error => { pushError = error },
 		refuseEnqueue: outcome => { enqueueOutcome = outcome },
 		due: entries => { dueEntries = entries },
+		cancelReturns: entry => { cancelled = entry },
+		purgeReturns: entries => { purged = entries },
+		failActivityWrites: n => { failedActivityWrites = n },
 		dismiss: () => { pushResult = { ack: 'dismiss' } },
 		ctx: { user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, publish: (...args) => calls.published.push(args) },
 		args: { recipientId: 'b2222222-2222-4222-8222-222222222222', recipientName: 'Recipient', text: 'Hello', scheduleSec: 0 }
@@ -136,4 +154,82 @@ test('the scheduler fires what the queue hands it as due', async () => {
 	assert.equal(h.calls.activity[0].kind, 'fired')
 	await new Promise(resolve => setImmediate(resolve))
 	assert.equal(h.calls.pushes[0][0].userId, h.args.recipientId)
+})
+
+const scheduled = (id, overrides = {}) => ({
+	id, fromUserId: 'a1111111-1111-4111-8111-111111111111', fromUserName: 'Visitor', fromUserColor: '#888888',
+	toUserId: 'b2222222-2222-4222-8222-222222222222', toUserName: 'Recipient', text: 'Later', fireAt: Date.now() - 1, ...overrides
+})
+
+test('a recipient id must be a whole UUID, not one with text around it', async () => {
+	for (const recipientId of ['b2222222-2222-4222-8222-222222222222x', 'xb2222222-2222-4222-8222-222222222222', '']) {
+		const h = await handlers()
+		await assert.rejects(h.module.sendNotification(h.ctx, { ...h.args, recipientId, scheduleSec: 30 }), { code: 'VALIDATION' })
+		assert.equal(h.calls.queued.length, 0)
+	}
+})
+
+test('scheduling needs a visitor id as the sender', async () => {
+	const h = await handlers()
+	const ctx = { ...h.ctx, user: { ...h.ctx.user, id: 'not-a-visitor-id' } }
+	await assert.rejects(h.module.sendNotification(ctx, { ...h.args, scheduleSec: 30 }), { code: 'VALIDATION' })
+	assert.equal(h.calls.queued.length, 0)
+})
+
+test('clipping text and names never leaves half of a surrogate pair', async () => {
+	const h = await handlers()
+	const emoji = '\u{1F600}'
+	const ctx = { ...h.ctx, user: { ...h.ctx.user, name: 'c'.repeat(39) + emoji } }
+	await h.module.sendNotification(ctx, { ...h.args, text: 'a'.repeat(199) + emoji, recipientName: 'b'.repeat(39) + emoji, scheduleSec: 30 })
+	const [entry] = h.calls.queued
+	assert.equal(entry.text.isWellFormed(), true)
+	assert.equal(entry.toUserName.isWellFormed(), true)
+	assert.equal(entry.fromUserName.isWellFormed(), true)
+	assert.deepEqual([entry.text.length, entry.toUserName.length, entry.fromUserName.length], [199, 39, 39])
+	// A lone surrogate sent by the client is replaced, not dropped.
+	const lone = await handlers()
+	await lone.module.sendNotification({ ...lone.ctx, user: { ...lone.ctx.user, name: 'n\udc00' } }, { ...lone.args, text: 'x\ud83dy', scheduleSec: 30 })
+	assert.deepEqual([lone.calls.queued[0].text, lone.calls.queued[0].fromUserName], ['x\ufffdy', 'n\ufffd'])
+	// Text that fits is kept whole, emoji included.
+	const whole = await handlers()
+	await whole.module.sendNotification(whole.ctx, { ...whole.args, text: 'hi ' + emoji, scheduleSec: 30 })
+	assert.equal(whole.calls.queued[0].text, 'hi ' + emoji)
+})
+
+test('the largest entry validated input can build fits the queue entry limit', async () => {
+	const h = await handlers()
+	// JSON writes each control character as six bytes, the most any character costs.
+	const control = '\u0001'
+	const ctx = { ...h.ctx, user: { ...h.ctx.user, name: control.repeat(60), color: '#ffffff' } }
+	await h.module.sendNotification(ctx, { ...h.args, text: control.repeat(300), recipientName: control.repeat(60), scheduleSec: 30 })
+	const [entry] = h.calls.queued
+	assert.deepEqual([entry.text.length, entry.toUserName.length, entry.fromUserName.length], [200, 40, 40])
+	const bytes = Buffer.byteLength(JSON.stringify(entry))
+	assert.ok(bytes <= NOTIFICATION_QUEUE_LIMITS.entryBytes, `${bytes} bytes`)
+})
+
+test('a failed activity write for one due entry does not strand the other due entries', async () => {
+	const h = await handlers()
+	const ids = ['c1111111-1111-4111-8111-111111111111', 'c2222222-2222-4222-8222-222222222222', 'c3333333-3333-4333-8333-333333333333']
+	h.due(ids.map((id) => scheduled(id)))
+	h.failActivityWrites(1)
+	await h.module.tickScheduler(h.ctx)
+	await new Promise(resolve => setImmediate(resolve))
+	assert.deepEqual(h.calls.published.filter(([topic, event]) => topic === 'scheduled' && event === 'deleted').map(([, , data]) => data.id), ids)
+	assert.equal(h.calls.pushes.length, 3)
+})
+
+test('cancel and purge announce what the queue removed', async () => {
+	const c = await handlers()
+	const entry = scheduled('c4444444-4444-4444-8444-444444444444')
+	c.cancelReturns(entry)
+	assert.deepEqual(await c.module.cancelScheduled(c.ctx, entry.id), { ok: true, id: entry.id })
+	assert.deepEqual(c.calls.published.filter(([topic]) => topic === 'scheduled'), [['scheduled', 'deleted', { id: entry.id }]])
+	assert.equal(c.calls.activity[0].kind, 'cancelled')
+
+	const p = await handlers()
+	p.purgeReturns([scheduled('c5555555-5555-4555-8555-555555555555'), scheduled('c6666666-6666-4666-8666-666666666666')])
+	assert.equal((await p.module.purge(p.ctx)).scheduled, 2)
+	assert.deepEqual(p.calls.published.filter(([topic]) => topic === 'scheduled').map(([, event, data]) => [event, data.id]),
+		[['deleted', 'c5555555-5555-4555-8555-555555555555'], ['deleted', 'c6666666-6666-4666-8666-666666666666']])
 })

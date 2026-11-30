@@ -394,6 +394,47 @@ test.describe('/demos/notifications', () => {
 		}
 	})
 
+	test('a sender at the per-sender cap is told why the next schedule was refused', async ({ browser }) => {
+		test.setTimeout(45_000)
+		const ctxA = await browser.newContext()
+		const ctxB = await browser.newContext()
+		const a = await ctxA.newPage()
+		const b = await ctxB.newPage()
+		const item = (n) => a.getByTestId('scheduled-item').filter({ hasText: `sched-${RUN}-cap-${n}` })
+		try {
+			await open(a)
+			await open(b)
+			await selectRecipient(a, await getMyId(b))
+			await a.getByTestId('schedule-input').fill('30')
+			// Five pending entries are this sender's whole allowance.
+			for (let n = 1; n <= 5; n++) {
+				await a.getByTestId('text-input').fill(`sched-${RUN}-cap-${n}`)
+				await a.getByTestId('send-button').click()
+				await expect(item(n)).toBeVisible({ timeout: 5_000 })
+			}
+			await a.getByTestId('text-input').fill(`sched-${RUN}-cap-6`)
+			await a.getByTestId('send-button').click()
+			await expect(a.getByTestId('outcome-kind')).toHaveText('error', { timeout: 5_000 })
+			await expect(a.getByTestId('outcome')).toContainText('cancel one or wait for one to fire')
+			await expect(item(6)).toHaveCount(0)
+
+			// Cancelling one frees its slot for the next schedule.
+			await item(1).getByRole('button', { name: 'Cancel' }).click()
+			await expect(item(1)).toHaveCount(0, { timeout: 5_000 })
+			await a.getByTestId('send-button').click()
+			await expect(a.getByTestId('outcome-kind')).toHaveText('scheduled', { timeout: 5_000 })
+			await expect(item(6)).toBeVisible({ timeout: 5_000 })
+
+			for (const n of [2, 3, 4, 5, 6]) {
+				await item(n).getByRole('button', { name: 'Cancel' }).click()
+				await expect(item(n)).toHaveCount(0, { timeout: 5_000 })
+			}
+		} finally {
+			await ctxA.close()
+			await ctxB.close()
+		}
+	})
+
 	test('primary controls meet the 44px floor on a coarse-pointer rung', async ({ browser }) => {
 		const { context, page } = await openTouchPage(browser)
 		try {
