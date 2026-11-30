@@ -3,20 +3,26 @@
  * /demos/forget - right to erasure (live.forget).
  *
  * The pitch: leave traces across the framework's surfaces plus an
- * app-owned Redis log, then press "Forget me". One call purges the
- * framework's per-user state cluster-wide - push registry + sessions,
- * presence rosters, rate-limit buckets, idempotency cached results,
- * webhook dead-letter entries, aggregate k-anonymity cohorts - and the
- * promise resolves only after the durable store's purgeUser confirms
- * (a store failure rejects with FORGET_STORE_FAILED so an incomplete
- * erasure can be retried). The returned constant-shape result carries
- * per-surface removal counts the page renders as the erasure audit.
+ * app-owned Redis log, then press "Forget me". Each live.forget call
+ * purges the framework's per-user state for one scope - push registry +
+ * sessions, presence rosters, its rate-limit buckets, idempotency cached
+ * results, webhook dead-letter entries - resets this process's
+ * aggregates under their erasure policy, and resolves only after the
+ * durable store's purgeUser confirms (a store failure rejects with
+ * FORGET_STORE_FAILED so an incomplete erasure can be retried). The
+ * per-surface removal counts render as the erasure audit.
  *
  * App-owned storage is the app's half of the erasure: live.forget
- * cannot know about this demo's Redis list, so forgetMe deletes it
- * explicitly before running the framework cascade. Any real app has
- * the same split - the framework purges what the framework stored, the
- * app purges its own rows.
+ * cannot know about this demo's Redis keys, so forgetMe erases them
+ * itself. Any real app has the same split - the framework purges what
+ * the framework stored, the app purges its own rows.
+ *
+ * Contract: Forget me erases the identity, not one tenant's view of it.
+ * The session ends on every replica first, so the identity can never
+ * return under any tenant; its demo traces and framework state are then
+ * erased in every scope (no tenant, and each demo tenant), whichever
+ * tenant the calling session carries. The page lists what the cascade
+ * erases and what stays, with how long it stays.
  *
  * Security notes:
  *  - forgetMe erases the CALLER (ctx.user.id, never a wire-supplied
@@ -42,11 +48,32 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
+import { eraseIdentity } from '$lib/server/forget-cascade'
+import { eraseTraceLog, TRACE_TTL_SECONDS, traceLogKey } from '$lib/server/forget-traces'
 import { sessionRevocation } from '$lib/server/identity-session'
+import { forgetRoundContributor } from '$lib/server/privacy-round'
+import { DEMO_TENANTS } from '$lib/server/tenants'
 
-const LOG_TTL_SECONDS = 3600
 const FORGET_RPC = 'demos/forget/forgetMe'
-const logKey = (userId) => `demos:forget:log:${userId}`
+
+/** Every scope a session can carry: no tenant, then each demo tenant. */
+const FORGET_SCOPES = [null, ...DEMO_TENANTS]
+
+/**
+ * The app-owned families keyed by the visitor's id, each erased whole. Rows
+ * the visitor left inside shared collections have no index by id; the page
+ * names them with how long they stay.
+ * @type {Array<[string, (userId: string) => Promise<number>]>}
+ */
+const APP_FAMILIES = [
+	['appDemoLog', (userId) => eraseTraceLog(redis.redis, userId)],
+	['privacyRound', (userId) => forgetRoundContributor(redis.redis, userId, Date.now())]
+]
+
+/** PII-free by contract: the hook receives a hashed id. */
+function onForget({ userIdHash, tenantId, rowsAffected }) {
+	console.log('[demos:forget] erasure', { userIdHash, tenantId, rowsAffected })
+}
 
 /**
  * Idempotency trace: a cached RPC result keyed by the calling user
@@ -65,14 +92,14 @@ export const saveDraft = live.idempotent(
 
 /**
  * Write a small burst of app-owned traces: three entries in a Redis
- * list keyed by the calling user. Together with the surfaces the app
+ * list keyed by the calling identity (not by tenant). Together with the surfaces the app
  * already populates for every visitor (global presence from the WS
  * hooks, the push registration from the layout) and the saveDraft
  * idempotency entry the page triggers alongside, this is the "data
  * about you" that Forget me erases.
  */
 export const leaveTraces = live(async (ctx) => {
-	const key = logKey(ctx.user.id)
+	const key = traceLogKey(ctx.user.id)
 	const now = Date.now()
 	const entries = ['visited the gallery', 'opened a board', 'submitted a form'].map((action, i) => ({
 		id: crypto.randomUUID(),
@@ -81,7 +108,7 @@ export const leaveTraces = live(async (ctx) => {
 	}))
 	const pipeline = redis.redis.multi()
 	for (const e of entries) pipeline.rpush(key, JSON.stringify(e))
-	pipeline.expire(key, LOG_TTL_SECONDS)
+	pipeline.expire(key, TRACE_TTL_SECONDS)
 	await pipeline.exec()
 	const total = await redis.redis.llen(key)
 	return { ok: true, added: entries.length, total }
@@ -89,12 +116,13 @@ export const leaveTraces = live(async (ctx) => {
 
 /**
  * App-side audit: what can the app itself count? Only its own storage
- * (the demo log list). Framework-internal surfaces are deliberately
- * not enumerable from app code - the authoritative audit is the
- * surfaces map returned by live.forget itself.
+ * (the demo log list, the identity's total whatever tenant the session
+ * carries). Framework-internal surfaces are deliberately not enumerable
+ * from app code - the authoritative audit is the surfaces map returned
+ * by live.forget itself.
  */
 export const auditTraces = live(async (ctx) => {
-	const appLog = await redis.redis.llen(logKey(ctx.user.id))
+	const appLog = await redis.redis.llen(traceLogKey(ctx.user.id))
 	return { appLog }
 })
 
@@ -108,11 +136,13 @@ export const auditTraces = live(async (ctx) => {
  * This socket stays open, answering only this call, so a failed erasure can
  * be retried from the page; after a successful one it closes too.
  *
- * Then the app-owned half (the demo log) and the framework cascade.
- * live.forget resolves only after the durable store confirms; a durable
- * failure rejects, leaving the erasure retryable. The returned surfaces map
- * gets the app-owned count merged in under 'appDemoLog' so the page's audit
- * table shows both halves.
+ * Then the app-owned families and the framework cascade, once per scope
+ * (eraseIdentity). live.forget resolves only after the durable store
+ * confirms. Any part that fails leaves the erasure retryable: the answer
+ * is FORGET_INCOMPLETE with what was erased and what is left, and this
+ * socket stays open for the retry. The returned surfaces map carries the
+ * app-owned counts next to the framework's, so the page's audit table
+ * shows both halves.
  */
 export const forgetMe = live(async (ctx) => {
 	const socket = ctx.ws
@@ -123,23 +153,13 @@ export const forgetMe = live(async (ctx) => {
 		} catch {
 			throw new LiveError('FORGET_INCOMPLETE', 'Your access could not be revoked, so nothing was erased. Try again.')
 		}
-		const key = logKey(ctx.user.id)
-		const appDemoLog = await redis.redis.llen(key)
-		await redis.redis.del(key)
-		const res = await live.forget(ctx.user.id, {
-			tenantId: ctx.tenantId ?? null,
-			onForget: ({ userIdHash, rowsAffected }) => {
-				// PII-free by contract: the hook receives a hashed id.
-				console.log('[demos:forget] erasure', { userIdHash, rowsAffected })
-			}
+		const result = await eraseIdentity(ctx.user.id, {
+			families: APP_FAMILIES,
+			scopes: FORGET_SCOPES,
+			forget: (userId, tenantId) => live.forget(userId, { tenantId, onForget })
 		})
 		erased = true
-		return {
-			ok: res.ok,
-			at: res.at,
-			rowsAffected: res.rowsAffected + appDemoLog,
-			surfaces: { appDemoLog, ...res.surfaces }
-		}
+		return result
 	} finally {
 		// After an erasure the socket closes once the result is on its way; a
 		// failed one leaves it open to retry, still refusing everything else.

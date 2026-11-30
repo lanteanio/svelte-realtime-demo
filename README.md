@@ -79,7 +79,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `tenants` | Strict per-connection tenant isolation |
 | `flags` | Feature flags: flip once, everywhere |
 | `alarms` | Durable one-shot timers that survive restarts |
-| `forget` | Right to erasure: one call, every surface |
+| `forget` | Right to erasure in every tenant scope, with a per-surface audit |
 | `privacy` | k-anonymity + differential privacy aggregates |
 | `ops` | The introspection dashboard |
 | `outbound-webhooks` | Sign, retry, dead-letter, replay |

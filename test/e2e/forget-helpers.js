@@ -3,6 +3,7 @@ import { confirmAndClick, waitForWS } from './helpers.js'
 
 export const EXPECTED_SURFACES = [
 	'appDemoLog',
+	'privacyRound',
 	'push',
 	'presence',
 	'rateLimit',
@@ -101,6 +102,9 @@ export async function forget(page, expectedAppLog) {
 	// rows, so the framework deliberately leaves it out of rowsAffected.
 	const { ownerSuccessions: _announcements, ...rowCounts } = counts
 	expect(rowsAffected).toBe(Object.values(rowCounts).reduce((sum, count) => sum + count, 0))
+	// One framework erasure per scope a session can carry, each confirmed.
+	expect(await page.getByTestId('fg-scope-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-tenant'))))
+		.toEqual(['', 'acme', 'globex'])
 	return { counts, rowsAffected }
 }
 

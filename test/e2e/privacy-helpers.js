@@ -287,8 +287,8 @@ export const RETRIED_SEQUENCE_TIMEOUT = 300_000
  * goes green having never exercised the withholding the demo exists to show.
  * Waiting out the boundary makes those assertions unconditional.
  *
- * Time: the round is a wall-clock minute (`currentMinute()` in
- * `src/live/demos/privacy.js`), and EVERY round-scoped number resets when it
+ * Time: the round is a wall-clock minute (`roundOf()` in
+ * `src/lib/server/privacy-round.js`), and EVERY round-scoped number resets when it
  * tumbles - including the raw `n` that `submitMood` asserts must increase. A
  * caller handed a round with three seconds left straddles the boundary
  * mid-sequence and sees n go 4 -> 1, which reads as a lost submission and is

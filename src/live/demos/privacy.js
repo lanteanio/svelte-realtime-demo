@@ -44,11 +44,9 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
+import { ROUND_TTL_SECONDS, roundOf, roundSetKey } from '$lib/server/privacy-round'
 
 const K = 3
-
-const roundSetKey = (minute) => `demos:privacy:contributors:${minute}`
-const currentMinute = () => Math.floor(Date.now() / 60_000)
 
 /**
  * Has THIS process's protected aggregate ever actually published?
@@ -82,8 +80,8 @@ export const submitMood = live(async (ctx, score) => {
 	// Round-scoped distinct-contributor hint for the page, plus the post-add
 	// cardinality from the same atomic turn - SADD/EXPIRE/SCARD in one MULTI
 	// saves a round trip and cannot observe a torn count.
-	const key = roundSetKey(currentMinute())
-	const results = await redis.redis.multi().sadd(key, ctx.user.id).expire(key, 180).scard(key).exec()
+	const key = roundSetKey(roundOf(Date.now()))
+	const results = await redis.redis.multi().sadd(key, ctx.user.id).expire(key, ROUND_TTL_SECONDS).scard(key).exec()
 	const distinct = Number(results?.[2]?.[1] ?? 0)
 	ctx.publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: ctx.user.id, score: s })
 	// The protected aggregate publishes once a round reaches k, but the wire
@@ -117,7 +115,7 @@ export const submitMood = live(async (ctx, score) => {
  */
 export const roundInfo = live(async () => {
 	const now = Date.now()
-	const minute = Math.floor(now / 60_000)
+	const minute = roundOf(now)
 	const distinct = await redis.redis.scard(roundSetKey(minute))
 	return {
 		roundId: minute,
@@ -147,7 +145,7 @@ export const roundInfo = live(async () => {
  * mistaken for people, and the page labels the control as simulated.
  */
 export const inviteCompanions = live(async (ctx) => {
-	const minute = currentMinute()
+	const minute = roundOf(Date.now())
 	const key = roundSetKey(minute)
 	const companions = [
 		{ userId: `demo-companion-a:${minute}`, score: 4 },
@@ -155,7 +153,7 @@ export const inviteCompanions = live(async (ctx) => {
 	]
 	const tx = redis.redis.multi()
 	for (const c of companions) tx.sadd(key, c.userId)
-	tx.expire(key, 180)
+	tx.expire(key, ROUND_TTL_SECONDS)
 	tx.scard(key)
 	const results = await tx.exec()
 	const distinct = Number(results?.[results.length - 1]?.[1] ?? 0)

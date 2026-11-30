@@ -18,7 +18,9 @@
 
 	let traces = $state(/** @type {{ added: number, total: number, draftSavedAt: number | null } | null} */ (null))
 	let audit = $state(/** @type {{ appLog: number } | null} */ (null))
-	let forgetResult = $state(/** @type {{ ok: boolean, at: number, rowsAffected: number, surfaces: Record<string, number> } | null} */ (null))
+	let forgetResult = $state(/** @type {{ ok: boolean, at: number, rowsAffected: number, surfaces: Record<string, number>, scopes: Array<{ tenantId: string | null, rowsAffected: number }> } | null} */ (null))
+	// What an erasure that did not finish already erased, and what is left.
+	let incomplete = $state(/** @type {{ erased: { app: Record<string, number>, scopes: Array<{ tenantId: string | null, rowsAffected: number }> }, left: { app: string[], scopes: Array<{ tenantId: string | null, code: string }> } } | null} */ (null))
 	let lastError = $state('')
 	// Which step's handler produced lastError, so the message renders in
 	// the card that caused it instead of always in step 3.
@@ -31,6 +33,30 @@
 	let erasedHere = $state(false)
 	let cookieExpired = $state(/** @type {boolean | null} */ (null))
 	const sessionEnded = $derived(erasedHere || $revoked?.reason === 'session_revoked')
+	// After an erasure that did not finish, the socket answers only Forget me.
+	const onlyForget = $derived(sessionEnded || incomplete !== null)
+
+	/** @param {string | null} tenantId */
+	const scopeLabel = (tenantId) => tenantId ?? 'no tenant'
+
+	// Kept after Forget me, with how long. Rows inside shared lists carry a
+	// name or id but have no index by id, so the erasure cannot find them
+	// without scanning every list.
+	const kept = [
+		['Chat messages', 'name and id', 'the last 100 per room; a room expires 2 hours after its last message'],
+		['Board notes', 'display name', 'until the board is deleted after an hour without activity; the stress-test board is never deleted'],
+		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],
+		['Notifications you scheduled or received', 'name and id', 'until delivered, at most 2 minutes; the activity feed keeps names in its last 50 entries'],
+		['Auction lots and bids', 'name and id', 'until the lot settles (lots run at most 30 seconds); the results list keeps its last 30'],
+		['Flash-sale purchases and coupon holders', 'name and id', 'the last 30 purchases, and the holder list, until someone resets the sale'],
+		['Uploads', 'name and id', 'the last 30 files or 50 MB, until the upload sweep (every 5 minutes by default, skipped while an upload runs)'],
+		['Effect orders, the denials audit log, the tenants pad, the offline guestbook', 'name', 'their last 30, 200 per org, 20 per tenant and 50 entries'],
+		['The multiplayer headline', 'name', 'until someone posts a new one'],
+		['Cached results of chat posts, checkouts, guestbook entries and coupon claims', 'id or name', '30 seconds, 60 seconds, an hour and an hour'],
+		['The RPC rate-limit counter', 'id, no content', '70 seconds after your last call'],
+		['Mood totals on the other replicas', 'your score', 'until the round ends, within a minute'],
+		['Erasure markers', 'a hash of your id; your id', 'the revocation stream until 10,000 later revocations; the webhook dead-letter marker 10 minutes']
+	]
 
 	async function handleLeaveTraces() {
 		if (busyLeave) return
@@ -72,6 +98,7 @@
 		lastError = ''
 		try {
 			forgetResult = await forgetMe()
+			incomplete = null
 			traces = null
 			audit = null
 			erasedHere = true
@@ -85,6 +112,8 @@
 		} catch (err) {
 			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
 			errorStep = 'forget'
+			const details = err?.code === 'FORGET_INCOMPLETE' ? err.details : null
+			if (details?.erased && details?.left) incomplete = details
 		} finally {
 			busyForget = false
 		}
@@ -97,13 +126,13 @@
 	<header>
 		<h1 class="page-title mt-2">Right to erasure: <code>live.forget</code></h1>
 		<p class="text-sm opacity-70 mt-1">
-			One server call purges every trace of a user across the framework - push
-			registry and sessions, presence rosters, rate-limit buckets, idempotency
-			cached results, dead-letter entries, aggregate k-anonymity cohorts - and
-			resolves only after the durable store confirms. The result is a per-surface
-			audit: <code>&#123; ok, at, rowsAffected, surfaces &#125;</code>. This demo
-			erases <strong>you</strong> (the server uses <code>ctx.user.id</code>, never
-			a wire-supplied id).
+			One server call per tenant scope purges what the framework stores about a
+			user - push registry and sessions, presence rosters, rate-limit buckets,
+			idempotency cached results, dead-letter entries - resets aggregates under
+			their erasure policy, and resolves only after the durable store confirms.
+			The result is a per-surface audit: <code>&#123; ok, at, rowsAffected, surfaces &#125;</code>.
+			This demo erases <strong>you</strong> (the server uses <code>ctx.user.id</code>,
+			never a wire-supplied id).
 		</p>
 		{#if me}
 			<p class="text-xs opacity-50 mt-1">
@@ -121,13 +150,14 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">1. Leave traces</h2>
 			<p class="text-xs opacity-60">
-				Writes three entries to an app-owned Redis log keyed by your user id and
-				caches a cluster-shared idempotent RPC result keyed by you. Your presence entry and
+				Writes three entries to an app-owned Redis log keyed by your user id (one
+				log per identity, whatever tenant your session carries) and caches a
+				cluster-shared idempotent RPC result keyed by you. Your presence entry and
 				push registration already exist just from having this tab open.
 			</p>
 			<div>
 				<!-- Compact on fine pointers, 44px floor where taps land. -->
-				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={busyLeave || sessionEnded} data-testid="fg-leave-traces">
+				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={busyLeave || onlyForget} data-testid="fg-leave-traces">
 					{busyLeave ? 'Writing...' : 'Leave traces'}
 				</button>
 			</div>
@@ -154,12 +184,13 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">2. Audit (app-side)</h2>
 			<p class="text-xs opacity-60">
-				The app can only count its own storage. Framework-internal surfaces are
-				not enumerable from app code - the authoritative audit is the surfaces
-				map <code>live.forget</code> returns in step 3.
+				The app can only count its own storage: your log's total, from every
+				tenant your session has carried. Framework-internal surfaces are not
+				enumerable from app code - the authoritative audit is the surfaces map
+				<code>live.forget</code> returns in step 3.
 			</p>
 			<div class="flex items-center gap-3">
-				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={busyAudit || sessionEnded} data-testid="fg-audit">
+				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={busyAudit || onlyForget} data-testid="fg-audit">
 					{busyAudit ? 'Counting...' : 'Audit my traces'}
 				</button>
 				{#if audit}
@@ -179,11 +210,38 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">3. Forget me</h2>
 			<p class="text-sm opacity-70" data-testid="fg-consequence">
-				Your notes, presence traces, uploads, and log entries are permanently
-				erased from every shared surface on every replica. Your session ends
-				first: every tab that carries this identity is disconnected, and this
-				browser drops its cookie.
+				Forget me erases this identity, not one tenant's view of it. Your session
+				ends first: every tab that carries this identity is disconnected, and this
+				browser drops its cookie. Then, in every scope (no tenant, Acme and Globex)
+				whichever one your session carries now:
 			</p>
+			<ul class="text-xs opacity-70 list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
+				<li>your trace log from step 1</li>
+				<li>your entry in the privacy demo's round of contributors</li>
+				<li>
+					what the framework stores about you: push registrations, presence and
+					cursor entries, cached idempotent results such as the draft, webhook dead
+					letters, its own rate-limit buckets, and the durable copies of these
+				</li>
+				<li>the privacy demo's mood totals on the replica that runs the erasure</li>
+			</ul>
+			<details class="text-xs" data-testid="fg-kept">
+				<summary class="cursor-pointer opacity-70">What stays, and for how long</summary>
+				<table class="table table-xs mt-1">
+					<thead>
+						<tr><th>what</th><th>holds</th><th>kept</th></tr>
+					</thead>
+					<tbody>
+						{#each kept as [what, holds, until] (what)}
+							<tr data-testid="fg-kept-row"><td>{what}</td><td>{holds}</td><td>{until}</td></tr>
+						{/each}
+					</tbody>
+				</table>
+				<p class="opacity-60 mt-1">
+					Shared lists carry your name or id without an index by id, so the
+					erasure cannot find your rows without scanning every list.
+				</p>
+			</details>
 			<div>
 				<button class="btn btn-sm btn-outline btn-error pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleForget} disabled={busyForget || sessionEnded} data-testid="fg-forget">
 					{busyForget ? 'Erasing...' : 'Forget me'}
@@ -209,11 +267,31 @@
 							{/each}
 						</tbody>
 					</table>
+					<ul class="text-xs font-mono" data-testid="fg-scopes">
+						{#each forgetResult.scopes ?? [] as scope (scope.tenantId ?? '')}
+							<li data-testid="fg-scope-row" data-tenant={scope.tenantId ?? ''}>{scopeLabel(scope.tenantId)}: {scope.rowsAffected} rows</li>
+						{/each}
+					</ul>
 					<p class="text-xs opacity-60">
-						Presence, push sessions, rate-limit buckets, idempotency results, and
-						dead-letter entries were purged cluster-wide, and the promise resolved
-						only after the durable store confirmed. <code>appDemoLog</code> is the
-						app-owned half - the framework cannot know about your own Redis keys.
+						The framework rows are the sum over the three scopes; each scope's call
+						resolved only after the durable store confirmed. <code>appDemoLog</code>
+						and <code>privacyRound</code> are the app-owned half - the framework
+						cannot know about your own Redis keys. Aggregates belong to the process,
+						not to a tenant, so <code>aggregateCohorts</code> counts the holders
+						reset once, not once per scope.
+					</p>
+				</div>
+			{/if}
+			{#if incomplete}
+				<div class="alert alert-warning text-xs flex-col items-start" role="status" data-testid="fg-incomplete">
+					<p>
+						Not finished. Still to erase:
+						<span data-testid="fg-incomplete-left">{[...incomplete.left.app, ...incomplete.left.scopes.map((scope) => `framework state for ${scopeLabel(scope.tenantId)}`)].join(', ')}</span>.
+						Press Forget me again to finish.
+					</p>
+					<p data-testid="fg-incomplete-erased">
+						Already erased:
+						{[...Object.entries(incomplete.erased.app).map(([name, count]) => `${name} (${count})`), ...incomplete.erased.scopes.map((scope) => `framework state for ${scopeLabel(scope.tenantId)} (${scope.rowsAffected} rows)`)].join(', ') || 'nothing'}.
 					</p>
 				</div>
 			{/if}
@@ -234,8 +312,9 @@
 
 	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
 		<p>
-			Server: <code>const res = await live.forget(ctx.user.id, &#123; tenantId, onForget &#125;)</code>
-			inside a plain <code>live()</code> RPC. <code>live.forget</code> is a server action
+			Server: <code>await live.forget(ctx.user.id, &#123; tenantId, onForget &#125;)</code>
+			once for each scope a session can carry, inside a plain <code>live()</code> RPC.
+			<code>live.forget</code> is a server action
 			(not reachable from the wire), so the app owns the authorization at the call site -
 			here the caller may only erase themselves; an admin path erasing others would add
 			its own gate.
