@@ -833,17 +833,30 @@ and retention decision. Set `FIELD_PERFORMANCE_COLLECTION=1` at runtime; it
 enables both the endpoint and the browser collector. The browser
 uses native PerformanceObserver entries for LCP, INP and CLS and sends one
 sample on pagehide or the first hidden transition. Redis retains only aggregate
-counts and value distributions for 32 days. No visitor or metric IDs, content,
-URLs, raw IPs or per-visit timestamps are collected. Geography is always
-`unknown` until a trustworthy classification source is configured. Collection
-across replicas shares the same daily Redis aggregates.
+counts and bucketed value distributions, for 32 days after the UTC day they
+describe. No visitor or metric IDs, content, URLs, raw IPs or per-visit
+timestamps are collected. Geography is always `unknown` until a trustworthy
+classification source is configured. Collection across replicas shares the
+same daily Redis aggregates.
 
-`POST /api/field-performance` accepts bounded JSON samples. `GET
-/api/field-performance?date=YYYY-MM-DD` returns that UTC day's raw aggregate
-export and accepts the same `X-Scrape-Token` protection as `/metrics`. The
-existing offline validator summarizes either a downloaded export or a local
-fixture. Production collection must remain off until its deployment and
-retention are separately authorized.
+`POST /api/field-performance` accepts JSON samples of at most 16 KiB and reads
+no further than that, whatever length the request declares. Samples are
+anonymous and unauthenticated: anyone can submit one, so an export describes
+what was submitted, not what browsers measured. Values are counted in fixed
+server-side histogram buckets, so a segment stores the same finite set of
+counters however many distinct values arrive, and an export reads a fixed set
+of keys and fields. An exported distribution's `value` is the inclusive upper
+bound of its bucket. The good and poor thresholds for LCP (2500/4000 ms), INP
+(200/500 ms) and CLS (0.1/0.25) are bucket bounds, so a p75 read from the
+buckets rates a segment the same as the exact value would. All replicas share
+one budget of 120 samples per minute and 20,000 per UTC day; a sample past it
+is answered `429` with `Retry-After: 60` and is not counted.
+
+`GET /api/field-performance?date=YYYY-MM-DD` returns that UTC day's raw
+aggregate export and accepts the same `X-Scrape-Token` protection as
+`/metrics`. The existing offline validator summarizes either a downloaded
+export or a local fixture. Production collection must remain off until its
+deployment and retention are separately authorized.
 
 The schema has exactly these top-level fields:
 

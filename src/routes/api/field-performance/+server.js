@@ -1,6 +1,11 @@
 import { error } from '@sveltejs/kit'
 import { redis } from '$lib/server/redis'
-import { fieldPerformanceEnabled, readFieldPerformanceDay, recordFieldPerformanceSample } from '$lib/server/field-performance'
+import {
+	fieldPerformanceEnabled,
+	readFieldPerformanceBody,
+	readFieldPerformanceDay,
+	recordFieldPerformanceSample
+} from '$lib/server/field-performance'
 
 function enabled() {
 	if (!fieldPerformanceEnabled()) error(404, 'Not found')
@@ -9,17 +14,17 @@ function enabled() {
 export async function POST({ request }) {
 	enabled()
 	if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') error(415, 'Expected JSON')
-	if (Number(request.headers.get('content-length')) > 16_384) error(413, 'Sample too large')
-	let input
+	let admitted
 	try {
-		const text = await request.text()
-		if (text.length > 16_384) error(413, 'Sample too large')
-		input = JSON.parse(text)
-		await recordFieldPerformanceSample(redis.redis, input)
+		admitted = await recordFieldPerformanceSample(redis.redis, await readFieldPerformanceBody(request))
 	} catch (cause) {
-		if (cause?.status) throw cause
-		error(400, 'Invalid sample')
+		if (cause?.code === 'FIELD_PERFORMANCE_TOO_LARGE') error(413, 'Sample too large')
+		if (cause?.code === 'FIELD_PERFORMANCE_INVALID') error(400, 'Invalid sample')
+		error(503, 'Collection unavailable')
 	}
+	// The budget is shared by every sender, so a refusal says nothing about
+	// this one; a client that retries a minute later may be counted.
+	if (!admitted) return new Response(null, { status: 429, headers: { 'retry-after': '60' } })
 	return new Response(null, { status: 202 })
 }
 
@@ -30,7 +35,8 @@ export async function GET({ request, url }) {
 	const day = url.searchParams.get('date') ?? new Date().toISOString().slice(0, 10)
 	try {
 		return Response.json(await readFieldPerformanceDay(redis.redis, day))
-	} catch {
-		error(400, 'Invalid date')
+	} catch (cause) {
+		if (cause?.code === 'FIELD_PERFORMANCE_INVALID') error(400, 'Invalid date')
+		error(503, 'Export unavailable')
 	}
 }

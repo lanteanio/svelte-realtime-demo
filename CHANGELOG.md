@@ -459,6 +459,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `/demos/jobs` list stream carries only a failed task's error name, message and code. The task runner stores the thrown error with its stack, and the list is public, so every subscriber received the build's server chunk paths and the runner's internal call chain.
 
+- Field-performance collection stores each sample in fixed histogram buckets instead of one Redis field per submitted value, and all replicas share a budget of 120 samples per minute and 20,000 per UTC day, admitted in the same script that counts them; a sample past it is answered `429` and not counted. Samples are anonymous, so any sender could previously grow a day's aggregate by one field per distinct value and grow the export with it. The export now reads a fixed set of keys and fields, the request body is read no further than 16 KiB, and the README states that submitted samples are unverified. Exported distribution values are bucket upper bounds, and the collector version is now `2.0.0`. Collection stays off by default.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13

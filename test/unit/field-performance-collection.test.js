@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fieldPerformanceEnabled, parseFieldPerformanceSample, recordFieldPerformanceSample, readFieldPerformanceDay } from '../../src/lib/server/field-performance.js'
+import {
+	FIELD_PERFORMANCE_FIELDS,
+	RECORD_SAMPLE,
+	fieldPerformanceEnabled,
+	fieldPerformanceIncrements,
+	parseFieldPerformanceSample,
+	readFieldPerformanceBody,
+	readFieldPerformanceDay,
+	recordFieldPerformanceSample
+} from '../../src/lib/server/field-performance.js'
 import { summarizeFieldPerformance } from '../../scripts/field-performance.mjs'
 
 function sample() {
@@ -15,82 +24,143 @@ function sample() {
 	}
 }
 
-function redisWithTransaction() {
-	const commands = []
-	const transaction = {
-		hincrby(...args) { commands.push(['hincrby', ...args]); return transaction },
-		hset(...args) { commands.push(['hset', ...args]); return transaction },
-		expire(...args) { commands.push(['expire', ...args]); return transaction },
-		async exec() { commands.push(['exec']); return [] }
-	}
-	return { commands, multi: () => transaction }
+function redisWithEval(reply = 1) {
+	const calls = []
+	return { calls, async eval(...args) { calls.push(args); return reply } }
 }
 
-test('a navigation stores only aggregate counters, histograms and expiry', async () => {
-	const redis = redisWithTransaction()
-	await recordFieldPerformanceSample(redis, sample(), new Date('2026-10-28T12:00:00Z'))
-	const key = 'field-performance:2026-10-28:mobile:4g:unknown'
-	assert.deepEqual(redis.commands, [
-		['hincrby', key, 'navigationCount', 1],
-		['hset', key, 'collectorVersion', '1.0.0'],
-		['hincrby', key, 'lcp.eligibleCount', 1],
-		['hincrby', key, 'lcp.value:1200', 1],
-		['hincrby', key, 'cls.eligibleCount', 1],
-		['hincrby', key, 'cls.value:0.04', 1],
-		['expire', key, 2764800],
-		['exec']
+function redisWithRows(rowsByKey) {
+	const requested = []
+	return {
+		requested,
+		pipeline() {
+			const queued = []
+			return {
+				hmget(key, ...fields) {
+					requested.push(key)
+					queued.push(rowsByKey[key]
+						? fields.map((field) => rowsByKey[key][field] ?? null)
+						: fields.map(() => null))
+					return this
+				},
+				async exec() { return queued.map((row) => [null, row]) }
+			}
+		}
+	}
+}
+
+test('a navigation is admitted and counted by one script over fixed bucket fields', async () => {
+	const redis = redisWithEval()
+	assert.equal(await recordFieldPerformanceSample(redis, sample(), new Date('2026-10-28T12:00:30Z')), true)
+	const [[script, keyCount, ...args]] = redis.calls
+	assert.equal(script, RECORD_SAMPLE)
+	assert.equal(keyCount, 3)
+	const dayStart = Date.parse('2026-10-28T00:00:00Z') / 1000
+	assert.deepEqual(args, [
+		'field-performance:v2:2026-10-28:mobile:4g:unknown',
+		'field-performance:v2:budget:day:2026-10-28',
+		`field-performance:v2:budget:minute:${Math.floor(Date.parse('2026-10-28T12:00:30Z') / 60_000)}`,
+		'2.0.0', dayStart + 32 * 86_400, dayStart + 2 * 86_400, 20_000, 120,
+		// 1200 ms falls in the bucket bounded by 1250 ms, CLS 0.04 in the one bounded by 0.05.
+		'navigationCount', 'lcp.eligibleCount', 'lcp.bucket:16', 'cls.eligibleCount', 'cls.bucket:3'
 	])
-	assert.equal(JSON.stringify(redis.commands).includes('identity'), false)
+	assert.equal(JSON.stringify(redis.calls).includes('identity'), false)
 })
 
-test('samples reject private additions, invalid dimensions and inconsistent eligibility', () => {
+test('a spent budget reports the sample as not counted', async () => {
+	assert.equal(await recordFieldPerformanceSample(redisWithEval(0), sample()), false)
+})
+
+test('every accepted value maps onto the fixed field set', () => {
+	const fields = new Set()
+	for (let i = 0; i < 5000; i++) {
+		const value = sample()
+		value.metrics.lcp.value = Math.random() * 3_600_000
+		value.metrics.inp = { eligible: true, value: i === 0 ? 3_600_000 : Math.random() * 1000 }
+		value.metrics.cls.value = i === 0 ? 100 : Math.random() * 2
+		for (const field of fieldPerformanceIncrements(parseFieldPerformanceSample(value))) fields.add(field)
+	}
+	for (const field of fields) assert.ok(FIELD_PERFORMANCE_FIELDS.includes(field), field)
+	assert.ok(fields.has('lcp.bucket:35') && fields.has('cls.bucket:21'), 'the largest accepted values land in the last bucket')
+})
+
+test('samples reject private additions, invalid dimensions, out-of-range values and inconsistent eligibility', () => {
 	for (const mutate of [
 		value => { value.identity = 'visitor-id' },
 		value => { value.device = 'phone' },
 		value => { value.metrics.lcp.value = -1 },
+		value => { value.metrics.lcp.value = 3_600_001 },
+		value => { value.metrics.cls.value = 100.5 },
 		value => { value.metrics.inp.value = 20 },
 		value => { delete value.metrics.cls }
 	]) {
 		const value = sample()
 		mutate(value)
-		assert.throws(() => parseFieldPerformanceSample(value))
+		assert.throws(() => parseFieldPerformanceSample(value), { code: 'FIELD_PERFORMANCE_INVALID' })
 	}
 })
 
-test('daily exports aggregate sorted distributions and preserve missing coverage', async () => {
-	const key = 'field-performance:2026-10-28:mobile:4g:unknown'
-	const values = { navigationCount: '2', collectorVersion: '1.0.0' }
+test('the body reader stops at the cap whatever length is declared', async () => {
+	const chunk = new Uint8Array(4096).fill(0x20)
+	let pulled = 0
+	// Node needs duplex for a streamed request body; the DOM typings lack it.
+	const streamed = {
+		method: 'POST',
+		duplex: 'half',
+		body: new ReadableStream({ pull(controller) { pulled++; controller.enqueue(chunk) } })
+	}
+	const endless = new Request('http://localhost/', streamed)
+	await assert.rejects(readFieldPerformanceBody(endless), { code: 'FIELD_PERFORMANCE_TOO_LARGE' })
+	assert.ok(pulled < 64, `read ${pulled} chunks of an endless body`)
+
+	const declared = new Request('http://localhost/', { method: 'POST', body: '{}', headers: { 'content-length': '16385' } })
+	await assert.rejects(readFieldPerformanceBody(declared), { code: 'FIELD_PERFORMANCE_TOO_LARGE' })
+
+	const malformed = new Request('http://localhost/', { method: 'POST', body: new Uint8Array([0x7b, 0xff, 0x7d]) })
+	await assert.rejects(readFieldPerformanceBody(malformed), { code: 'FIELD_PERFORMANCE_INVALID' })
+
+	const valid = new Request('http://localhost/', { method: 'POST', body: JSON.stringify(sample()) })
+	assert.deepEqual(await readFieldPerformanceBody(valid), sample())
+})
+
+test('daily exports read the fixed keys and report bucket bounds with missing coverage', async () => {
+	const key = 'field-performance:v2:2026-10-28:mobile:4g:unknown'
+	const row = { collectorVersion: '2.0.0', navigationCount: '2' }
 	for (const name of ['lcp', 'inp', 'cls']) {
-		values[`${name}.eligibleCount`] = '2'
-		values[`${name}.missingCount`] = '1'
+		row[`${name}.eligibleCount`] = '2'
+		row[`${name}.missingCount`] = '1'
 	}
-	values['lcp.value:1400'] = '1'
-	values['inp.value:80'] = '1'
-	values['cls.value:0.02'] = '1'
-	const redis = {
-		async scan(cursor) { return cursor === '0' ? ['7', [key]] : ['0', []] },
-		async hgetall(requested) { assert.equal(requested, key); return values }
-	}
+	row['lcp.bucket:16'] = '1'
+	row['inp.bucket:6'] = '1'
+	row['cls.bucket:3'] = '1'
+	const redis = redisWithRows({ [key]: row })
 	const output = await readFieldPerformanceDay(redis, '2026-10-28')
+	assert.equal(redis.requested.length, 20)
 	assert.equal(output.segments.length, 1)
 	assert.deepEqual(output.window, { start: '2026-10-28', end: '2026-10-29' })
 	assert.deepEqual(output.coverage.geography, ['unknown'])
+	assert.deepEqual(output.segments[0].metrics.lcp.distribution, [{ value: 1250, count: 1 }])
+	assert.deepEqual(output.segments[0].metrics.inp.distribution, [{ value: 100, count: 1 }])
+	assert.deepEqual(output.segments[0].metrics.cls.distribution, [{ value: 0.05, count: 1 }])
 	const summary = summarizeFieldPerformance(output)
 	const mobile = summary.segments.find(segment => segment.device === 'mobile' && segment.connection === '4g' && segment.geography === 'unknown')
 	assert.equal(mobile.navigationCount, 2)
 	assert.equal(mobile.metrics.lcp.sampleCount, 1)
-	assert.equal(mobile.metrics.lcp.p75, null)
 	assert.equal(mobile.metrics.lcp.reason, 'insufficient-samples')
 	assert.equal(summary.segments.filter(segment => segment.navigationCount === null).length, 19)
 })
 
-test('daily reads reject invalid dates and corrupt stored counters', async () => {
-	const redis = {
-		async scan() { return ['0', ['field-performance:2026-10-28:desktop:unknown:unknown']] },
-		async hgetall() { return { navigationCount: 'not-a-count' } }
+test('daily reads reject invalid dates and corrupt or inconsistent stored counters', async () => {
+	const key = 'field-performance:v2:2026-10-28:desktop:unknown:unknown'
+	await assert.rejects(readFieldPerformanceDay(redisWithRows({}), '2026-02-30'), { code: 'FIELD_PERFORMANCE_INVALID' })
+	for (const row of [
+		{ collectorVersion: '2.0.0', navigationCount: 'not-a-count' },
+		{ collectorVersion: '1.0.0', navigationCount: '1' },
+		{ collectorVersion: '2.0.0', navigationCount: '1', 'lcp.eligibleCount': '1' },
+		{ collectorVersion: '2.0.0', navigationCount: '1', 'lcp.eligibleCount': '2', 'lcp.bucket:3': '2' }
+	]) {
+		await assert.rejects(readFieldPerformanceDay(redisWithRows({ [key]: row }), '2026-10-28'), /invalid stored sample/)
 	}
-	await assert.rejects(readFieldPerformanceDay(redis, '2026-02-30'))
-	await assert.rejects(readFieldPerformanceDay(redis, '2026-10-28'))
 })
 
 test('the collection flag is read from the runtime environment on every call', (t) => {
