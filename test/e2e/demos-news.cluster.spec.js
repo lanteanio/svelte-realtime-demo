@@ -106,6 +106,21 @@ test.describe('cluster: /demos/news cross-replica', () => {
 				// aggregate then puts the headline in B's sliding-30s leaderboard.
 				await expect(b.getByTestId('lb-news-last30s-name').filter({ hasText: headline }))
 					.toBeVisible({ timeout: 25_000 })
+				const headers = process.env.METRICS_SCRAPE_TOKEN ? { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN } : {}
+				const rejected = await a.request.post(INSTANCE_A + '/api/demos/news/webhook', { data: {} })
+				expect(rejected.status()).toBe(400)
+				for (const [page, origin] of [[a, INSTANCE_A], [b, INSTANCE_B]]) {
+					await expect.poll(async () => {
+						const response = await page.request.get(origin + '/metrics', { headers })
+						expect(response.status()).toBe(200)
+						const text = await response.text()
+						const sample = (name) => Number(text.split('\n').find(line => line.startsWith(name + ' '))?.split(' ').at(-1))
+						return sample('demo_news_story_rows') > 0 && sample('demo_news_story_rows') <= 24
+							&& sample('demo_news_cleanup_backlog') === 0 && sample('demo_news_cleanup_age_seconds') >= 0
+							&& sample('demo_news_lifetime_groups') > 0 && sample('demo_news_lifetime_groups') <= 64
+							&& (origin !== INSTANCE_A || sample('demo_news_webhook_requests_total{status="400"}') >= 1)
+					}, { timeout: 12_000 }).toBe(true)
+				}
 			} finally {
 				await setSpeed(a, 5)
 			}

@@ -9,13 +9,16 @@ import { NEWS_LIMITS, createNewsStories, signedRecently } from '../../src/lib/se
 // Evaluate the real module with its imports replaced. The story script runs
 // against real Redis in test/redis/news-stories.test.js; here it records
 // what the webhook asks of it.
-async function newsModule({ appended = [], trimmed = [] } = {}) {
+async function newsModule({ appended = [], trimmed = [], purged = { dropped: 1, kept: 1, visible: [JSON.stringify({ id: "old" })], revealed: [] } } = {}) {
 	const calls = { appended: [], published: [], direct: [], trimmed: 0, incrby: [] }
 	// Whether anyone in the cluster watches the trending lists, as the
 	// firehose gate is told. Watched unless a test says otherwise.
 	const firehose = { watched: true }
 	const store = {
-		append: async (story) => { calls.appended.push(story.id); return appended },
+		seed: async () => {},
+		snapshot: async () => [JSON.stringify({ id: 'story-a' }), JSON.stringify({ id: 'story-b' })],
+		purge: async () => purged,
+		append: async (story) => { calls.appended.push(story.id); return { status: appended === null ? 'duplicate' : 'appended', dropped: appended ?? [] } },
 		trim: async () => { calls.trimmed++; return trimmed }
 	}
 	const live = Object.assign((handler) => handler, {
@@ -23,6 +26,7 @@ async function newsModule({ appended = [], trimmed = [] } = {}) {
 		cron: (_schedule, _topic, handler) => handler,
 		derived: (_topics, fn) => fn,
 		webhook: (_topic, config) => config,
+		effect: (_topics, fn) => fn,
 		aggregate: (_topic, reducers, options) => ({ reducers, options })
 	})
 	// Direct list writes only exist so that a webhook bypassing the store
@@ -41,7 +45,7 @@ async function newsModule({ appended = [], trimmed = [] } = {}) {
 		publish: (...args) => calls.published.push(args),
 		TOPICS: { demoNewsStories: 'stories', demoNewsView: 'views', demoNewsControl: 'control', demoNewsTopkBase: 'topk' },
 		redis, readControl: async () => ({ value: null, revision: 0 }), writeControl: async () => 1,
-		NEWS_LIMITS, createNewsStories: () => store, signedRecently,
+		NEWS_LIMITS, newsStore: () => store, signedRecently, recordCleanup() {}, recordGroups() {},
 		newsFirehose: { hooks: { onSubscribe() {}, onUnsubscribe() {} }, observed: () => firehose.watched }
 	}
 	let source = readFileSync(new URL('../../src/live/demos/news.js', import.meta.url), 'utf8')
@@ -95,7 +99,7 @@ test('an accepted story announces each story the cap dropped, then is published 
 	assert.equal(mapped.data.id, fresh.id)
 	assert.deepEqual(calls.appended, [fresh.id])
 	assert.deepEqual(calls.direct, [])
-	assert.deepEqual(calls.published.map(([topic, event, data]) => [topic, event, data.id]), [['stories', 'deleted', 'old-1'], ['stories', 'deleted', 'old-2']])
+	assert.deepEqual(calls.published, [['stories', 'deleted', { id: 'old-1' }], ['stories', 'deleted', { id: 'old-2' }], ['views', 'retired', { ids: ['old-1', 'old-2'] }]])
 })
 
 test('the trending counts keep a bounded set of ids however many distinct stories are viewed', async () => {
@@ -117,12 +121,12 @@ test('an unwatched tick still trims the story list but views nothing; a watched 
 	const { module, calls, firehose } = await newsModule({ trimmed: [JSON.stringify({ id: 'over-cap' })] })
 	const published = []
 	const ctx = { publish: (...args) => published.push(args) }
-	const views = () => published.filter(([topic]) => topic === 'views').length
+	const views = () => published.filter(([topic, event]) => topic === 'views' && event === 'viewed').length
 
 	firehose.watched = false
 	await module.firehoseTick(ctx)
 	assert.equal(calls.trimmed, 1, 'the trim runs while nobody watches')
-	assert.deepEqual(published, [['stories', 'deleted', { id: 'over-cap' }]])
+	assert.deepEqual(published, [['stories', 'deleted', { id: 'over-cap' }], ['views', 'retired', { ids: ['over-cap'] }], ['views', 'retained', { ids: ['story-a', 'story-b'] }]])
 	assert.deepEqual(calls.incrby, [])
 
 	firehose.watched = true
@@ -130,4 +134,45 @@ test('an unwatched tick still trims the story list but views nothing; a watched 
 	assert.equal(calls.trimmed, 2)
 	assert.equal(views(), 5, 'the default speed of five views per tick')
 	assert.deepEqual(calls.incrby, [5])
+})
+
+test('purge drops a viewed id from lifetime counts and a later periodic membership snapshot repairs a late view', async () => {
+	const { module } = await newsModule()
+	const { reduce } = module.trending.reducers.counts
+	let state = { old: 4, kept: 2 }
+	const published = []
+	const purged = await module.purge({ publish: (...args) => published.push(args) })
+	assert.deepEqual(purged, { dropped: 1, kept: 1 })
+	for (const [topic, event, data] of published) if (topic === 'views') state = reduce(state, event, data)
+	assert.deepEqual(state, { kept: 2 })
+	state = reduce(state, 'viewed', { storyId: 'old' })
+	assert.deepEqual(reduce(state, 'retained', { ids: ['kept'] }), { kept: 2 })
+})
+
+test('purge updates established subscribers when formerly hidden seed rows become visible', async () => {
+	const old = [{ id: 'old-a' }, { id: 'old-b' }]
+	const seed = { id: 'seed-a', source: 'seed', headline: 'Original' }
+	const { module } = await newsModule({ purged: {
+		dropped: 2, kept: 1, visible: old.map(row => JSON.stringify(row)), revealed: [JSON.stringify(seed)]
+	} })
+	const subscriber = new Map(old.map(row => [row.id, row]))
+	await module.purge({ publish(topic, event, data) {
+		if (topic !== 'stories') return
+		if (event === 'deleted') subscriber.delete(data.id)
+		if (event === 'created') subscriber.set(data.id, data)
+	} })
+	assert.deepEqual([...subscriber.values()], [seed])
+})
+
+test('one publication failure still allows later deletions, restored seeds and aggregate retirement', async () => {
+	const { module } = await newsModule({ purged: {
+		dropped: 2, kept: 1, visible: ['{"id":"a"}', '{"id":"b"}'], revealed: ['{"id":"seed","source":"seed"}']
+	} })
+	const sent = []
+	await module.purge({ publish(topic, event, data) {
+		if (data.id === 'a') throw Error('subscriber unavailable')
+		sent.push([topic, event, data])
+	} })
+	assert.deepEqual(sent, [['stories', 'deleted', { id: 'b' }], ['stories', 'created', { id: 'seed', source: 'seed' }],
+		['views', 'retired', { ids: ['a', 'b'] }]])
 })

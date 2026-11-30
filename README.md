@@ -131,6 +131,16 @@ the same queue, so use a single replica or the maximum across replicas for
 these gauges. When Redis cannot answer the scrape in 250 ms, the response
 omits the three gauges. The rest of the metrics remain available.
 
+The newsroom admits 120 webhook requests per shared Redis minute before reading
+up to 4096 body bytes. Each worker allows 16 pending requests. The story
+list holds 24 rows of at most 2048 bytes.
+`demo_news_webhook_requests_total` counts HTTP responses by status.
+`demo_news_story_rows`, `demo_news_cleanup_backlog` and
+`demo_news_cleanup_age_seconds` report shared Redis state. A cleanup age of
+-1 means the first trim has yet to run. `demo_news_cleanup_seconds` measures
+the trimming worker's elapsed time and `demo_news_lifetime_groups` reports
+the last lifetime aggregate cardinality observed by each replica.
+
 Ordinary RPCs have a 100-call budget per 10 seconds. HTTP-issued identities
 keep separate budgets. Cookie-less WebSocket connections share an anonymous
 source-address budget across reconnects on each worker (IPv6 uses a /64).

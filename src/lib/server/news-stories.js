@@ -1,81 +1,163 @@
-/**
- * The /demos/news story list and the receipts that make each signed
- * webhook body count once.
- *
- * A signed body names a story id and the time it was signed. The webhook
- * accepts it only inside NEWS_LIMITS.windowMs of that time, and the append
- * script records the id as received in the same call that appends the
- * story, so a replay of the same body inside the window adds nothing and
- * one outside it fails verification. The same script trims the list to
- * NEWS_LIMITS.stories and returns what it dropped, so the list is never
- * over its cap, not even for a moment between two calls.
- *
- * No `$lib` imports: the Redis integration suite runs this module directly.
- */
-
+/** Redis-backed storage shared by the newsroom webhook, snapshot and leader cron. */
 export const NEWS_LIMITS = Object.freeze({
 	stories: 24,
-	/** How long after signing a webhook body is accepted. */
+	storyBytes: 2048,
+	trimBatch: 8,
+	httpPerMinute: 120,
+	httpInFlight: 16,
+	bodyBytes: 4096,
 	windowMs: 5 * 60 * 1000,
-	/** How far ahead of this clock a signing time may be. */
 	skewMs: 60 * 1000
 })
 
-// KEYS: stories list, receipts (ZSET id -> time received).
-// ARGV: now (ms), story id, story JSON, story cap, receipt lifetime (ms).
-// Returns nil for an id already received, else the stories the cap dropped.
-export const APPEND_STORY = `
-local now = tonumber(ARGV[1])
-redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now - tonumber(ARGV[5]))
-if redis.call('ZSCORE', KEYS[2], ARGV[2]) then return false end
-redis.call('ZADD', KEYS[2], now, ARGV[2])
-redis.call('PEXPIRE', KEYS[2], ARGV[5])
-redis.call('RPUSH', KEYS[1], ARGV[3])
-local dropped = {}
-while redis.call('LLEN', KEYS[1]) > tonumber(ARGV[4]) do
-	table.insert(dropped, redis.call('LPOP', KEYS[1]))
-end
-return dropped
-`
-
-// KEYS[1] stories list. ARGV: story cap. Returns what it dropped.
-export const TRIM_STORIES = `
-local dropped = {}
-while redis.call('LLEN', KEYS[1]) > tonumber(ARGV[1]) do
-	table.insert(dropped, redis.call('LPOP', KEYS[1]))
-end
-return dropped
-`
-
-/**
- * Whether a signing time is inside the acceptance window.
- * @param {unknown} signedAt  the body's ISO timestamp
- */
 export function signedRecently(signedAt, now = Date.now(), limits = NEWS_LIMITS) {
 	const at = typeof signedAt === 'string' ? Date.parse(signedAt) : Number.NaN
 	return Number.isFinite(at) && at <= now + limits.skewMs && now - at <= limits.windowMs
 }
 
-/**
- * @param {import('ioredis').Redis} client
- * @param {{ stories: string, receipts: string }} keys
- */
+// Keep one expiring counter for all ingress, including malformed and unsigned
+// requests. The first request opens the shared minute for every replica.
+const TAKE = `
+local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+if used >= tonumber(ARGV[1]) then return 0 end
+if redis.call('INCR', KEYS[1]) == 1 then redis.call('PEXPIRE', KEYS[1], 60000) end
+return 1
+`
+
+// A legacy writer put the id first. Keep replies small even when a row
+// exceeds the new byte limit. Normal rows retain their historical wire shape.
+const LIST = `
+local cap, bytes, batch = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+local dropped = {}
+local function report(raw)
+	if #raw <= bytes then table.insert(dropped, raw); return end
+	local id = string.match(string.sub(raw, 1, 128), '^{"id":"([%w%-]+)"')
+	if id then table.insert(dropped, cjson.encode({id=id})) end
+end
+local function limitRows(capacity)
+	local excess = math.max(0, redis.call('LLEN', KEYS[1]) - capacity)
+	local n = math.min(batch, excess)
+	for i = 1, n do report(redis.call('LPOP', KEYS[1])) end
+	if excess > n then return false end
+	-- At most one screen of rows remains. Retire oversized legacy entries
+	-- before allowing an append, sharing the same deletion budget.
+	local pos = 0
+	while pos < redis.call('LLEN', KEYS[1]) do
+		local raw = redis.call('LINDEX', KEYS[1], pos)
+		if #raw > bytes then
+			if n == batch then return false end
+			report(raw)
+			redis.call('LREM', KEYS[1], 1, raw)
+			n = n + 1
+		else pos = pos + 1 end
+	end
+	return true
+end
+`
+
+const APPEND = LIST + `
+local now, id, row, ttl = tonumber(ARGV[4]), ARGV[5], ARGV[6], tonumber(ARGV[7])
+if #row > bytes then return redis.error_reply('news story exceeds byte limit') end
+local cutoff = now - ttl
+local score = redis.call('ZSCORE', KEYS[2], id)
+if score and tonumber(score) > cutoff then return {'duplicate', dropped} end
+local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', cutoff, 'LIMIT', 0, batch)
+if #expired > 0 then redis.call('ZREM', KEYS[2], unpack(expired)) end
+if not limitRows(cap - 1) then return {'busy', dropped} end
+redis.call('ZADD', KEYS[2], now, id)
+redis.call('PEXPIRE', KEYS[2], ttl)
+redis.call('RPUSH', KEYS[1], row)
+return {'appended', dropped}
+`
+
+const TRIM = LIST + `
+limitRows(cap)
+local now = redis.call('TIME')
+redis.call('SET', KEYS[2], now[1])
+return dropped
+`
+
+const SNAPSHOT = `
+local result = {}
+for _, raw in ipairs(redis.call('LRANGE', KEYS[1], -tonumber(ARGV[1]), -1)) do
+	if #raw <= tonumber(ARGV[2]) then table.insert(result, raw) end
+end
+return result
+`
+
+// Original seeds were inserted together at the head. Only the capped tail
+// was visible in a snapshot. Rebuild the remaining seeds and unlink the
+// physical legacy backlog in one call, keeping synchronous work bounded.
+const PURGE = LIST + `
+local size = redis.call('LLEN', KEYS[1])
+local seeds, ids, seen, wasVisible = {}, {}, {}, {}
+local function keep(raw)
+	if #raw > bytes then return false end
+	local ok, row = pcall(cjson.decode, raw)
+	if not ok or type(row) ~= 'table' or row.source ~= 'seed' or type(row.id) ~= 'string' then return false end
+	if not seen[row.id] then
+		if #seeds >= cap then return false end
+		table.insert(seeds, raw); table.insert(ids, row.id); seen[row.id] = true
+	end
+	return row.id
+end
+for _, raw in ipairs(redis.call('LRANGE', KEYS[1], 0, cap - 1)) do keep(raw) end
+for _, raw in ipairs(redis.call('LRANGE', KEYS[1], -cap, -1)) do
+	local id = keep(raw)
+	if id then wasVisible[id] = true else report(raw) end
+end
+local revealed = {}
+for i, id in ipairs(ids) do
+	if not wasVisible[id] then table.insert(revealed, seeds[i]) end
+end
+redis.call('UNLINK', KEYS[1])
+if #seeds > 0 then redis.call('RPUSH', KEYS[1], unpack(seeds)) end
+return {size - #seeds, #seeds, dropped, revealed}
+`
+
+const SEED = `
+if redis.call('EXISTS', KEYS[1]) == 0 and redis.call('EXISTS', KEYS[2]) == 0 then
+	redis.call('RPUSH', KEYS[1], unpack(ARGV))
+end
+redis.call('SET', KEYS[2], '1')
+`
+
+const STATS = `
+local rows = redis.call('LLEN', KEYS[1])
+local last = redis.call('GET', KEYS[2])
+local age = last and math.max(0, tonumber(redis.call('TIME')[1]) - tonumber(last)) or -1
+return {rows, math.max(0, rows - tonumber(ARGV[1])), age}
+`
+
 export function createNewsStories(client, keys, limits = NEWS_LIMITS) {
-	// A receipt has to outlive the window plus the skew, or a body signed
-	// slightly ahead could be replayed once its receipt had gone.
+	const common = [limits.stories, limits.storyBytes, limits.trimBatch]
 	const receiptMs = limits.windowMs + 2 * limits.skewMs
+	const lastCleanup = keys.stories + ':last-cleanup'
 	return {
-		/**
-		 * Append a story once per id. Resolves null when the id was already
-		 * received, else the serialized stories the cap dropped.
-		 */
-		async append(story, now = Date.now()) {
-			return /** @type {string[] | null} */ (await client.eval(APPEND_STORY, 2, keys.stories, keys.receipts,
-				now, story.id, JSON.stringify(story), limits.stories, receiptMs))
+		async take() {
+			return (await client.eval(TAKE, 1, keys.stories + ':ingress', limits.httpPerMinute)) === 1
 		},
-		/** Trim the list to the cap; resolves the serialized stories dropped. */
+		async seed(guard, stories) {
+			await client.eval(SEED, 2, keys.stories, guard, ...stories.map(story => JSON.stringify(story)))
+		},
+		async snapshot() {
+			return client.eval(SNAPSHOT, 1, keys.stories, limits.stories, limits.storyBytes)
+		},
+		async append(story, now = Date.now()) {
+			const [status, dropped] = await client.eval(APPEND, 2, keys.stories, keys.receipts,
+				...common, now, story.id, JSON.stringify(story), receiptMs)
+			return { status, dropped }
+		},
 		async trim() {
-			return /** @type {string[]} */ (await client.eval(TRIM_STORIES, 1, keys.stories, limits.stories))
+			return client.eval(TRIM, 2, keys.stories, lastCleanup, ...common)
+		},
+		async purge() {
+			const [dropped, kept, visible, revealed] = await client.eval(PURGE, 1, keys.stories, ...common)
+			return { dropped, kept, visible, revealed }
+		},
+		async stats() {
+			const [rows, backlog, cleanupAge] = await client.eval(STATS, 2, keys.stories, lastCleanup, limits.stories)
+			return { rows, backlog, cleanupAge }
 		}
 	}
 }

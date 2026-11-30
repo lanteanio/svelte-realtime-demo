@@ -1,3 +1,5 @@
+import { readBoundedText } from './bounded-request-text.js'
+
 // Anonymous field-performance aggregates in Redis.
 //
 // Samples are unauthenticated and stay untrusted: anyone can post one, and
@@ -87,30 +89,12 @@ export function fieldPerformanceEnabled() {
  * chunked body cannot make the server buffer more than one sample's worth.
  */
 export async function readFieldPerformanceBody(request) {
-	const tooLarge = () => Object.assign(new Error('sample too large'), { code: 'FIELD_PERFORMANCE_TOO_LARGE' })
-	if (Number(request.headers.get('content-length')) > FIELD_PERFORMANCE_BODY_BYTES) throw tooLarge()
-	const reader = request.body?.getReader()
-	if (!reader) throw invalid()
-	const bytes = new Uint8Array(FIELD_PERFORMANCE_BODY_BYTES)
-	let length = 0
 	try {
-		for (;;) {
-			const { value, done } = await reader.read()
-			if (done) break
-			if (length + value.byteLength > bytes.length) {
-				await reader.cancel().catch(() => {})
-				throw tooLarge()
-			}
-			bytes.set(value, length)
-			length += value.byteLength
-		}
-	} finally {
-		reader.releaseLock()
-	}
-	try {
-		return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)))
-	} catch {
-		throw invalid()
+		return JSON.parse(await readBoundedText(request, FIELD_PERFORMANCE_BODY_BYTES))
+	} catch (cause) {
+		if (cause instanceof RangeError) throw Object.assign(new Error('sample too large'), { code: 'FIELD_PERFORMANCE_TOO_LARGE' })
+		if (cause instanceof SyntaxError) throw invalid()
+		throw cause
 	}
 }
 

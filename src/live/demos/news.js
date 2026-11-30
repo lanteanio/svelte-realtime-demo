@@ -56,7 +56,8 @@ import { live, LiveError, combineCounts, publish } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { readControl, writeControl } from '$lib/server/versioned-control'
-import { NEWS_LIMITS, createNewsStories, signedRecently } from '$lib/server/news-stories'
+import { NEWS_LIMITS, signedRecently } from '$lib/server/news-stories'
+import { newsStore, recordCleanup, recordGroups } from '$lib/server/news-metrics'
 import { newsFirehose } from '$lib/server/firehoses'
 
 const STORY_CAP = NEWS_LIMITS.stories
@@ -65,27 +66,31 @@ const MAX_HEADLINE_LEN = 80
 const MAX_SUMMARY_LEN = 200
 const DEFAULT_SPEED = 5
 
-const STORIES_KEY = 'demos:news:stories'
 const SEEDED_KEY = 'demos:news:seeded'
 const SPEED_KEY = 'demos:news:speed'
 const TOTAL_VIEWS_KEY = 'demos:news:totalViews'
-const RECEIPTS_KEY = 'demos:news:received'
-
-let storyList = null
-function storyStore() {
-	storyList ??= createNewsStories(redis.redis, { stories: STORIES_KEY, receipts: RECEIPTS_KEY })
-	return storyList
-}
-
-/** Publish a 'deleted' for each serialized story a trim dropped. */
-function announceDropped(publishDeleted, raws) {
-	for (const raw of raws) {
-		try {
-			publishDeleted({ id: JSON.parse(raw).id })
-		} catch { /* unreadable entry or failed publish: the story is gone either way */ }
+// The aggregate and CRUD stream both need the evicted identities. A
+// bounded periodic reconciliation also repairs missed or late publications.
+function announceChanges(send, removed, revealed = []) {
+	function emit(topic, event, data) {
+		try { send(topic, event, data) }
+		catch (error) { console.error('[news] retention publication failed', error?.name) }
 	}
+	const ids = []
+	for (const raw of removed) {
+		let row
+		try { row = JSON.parse(raw) } catch { continue }
+		if (typeof row?.id !== 'string') continue
+		ids.push(row.id)
+		emit(TOPICS.demoNewsStories, 'deleted', { id: row.id })
+	}
+	for (const raw of revealed) {
+		let seed
+		try { seed = JSON.parse(raw) } catch { continue }
+		emit(TOPICS.demoNewsStories, 'created', seed)
+	}
+	if (ids.length) emit(TOPICS.demoNewsView, 'retired', { ids })
 }
-
 
 /**
  * HMAC secret. Real deployments must override with DEMO_NEWS_WEBHOOK_SECRET.
@@ -124,30 +129,11 @@ function nowIso() {
 	return new Date().toISOString()
 }
 
-/**
- * One-shot cluster-wide seed. SETNX wins on exactly one worker across
- * the cluster; the winner replaces any existing list (defensive: a
- * crashed-mid-seed run would otherwise leave a partial list) and RPUSHes
- * all seeds. EX matches the boards' cleanup TTL so a fully idle deploy
- * lets Redis reclaim the key; the next boot re-seeds.
- */
-async function seedIfNeeded() {
-	try {
-		const ok = await redis.redis.set(SEEDED_KEY, '1', 'NX', 'EX', 3600)
-		if (ok !== 'OK') return
-		const ts = Date.now()
-		const pipeline = redis.redis.multi()
-		pipeline.del(STORIES_KEY)
-		for (const s of SEED_STORIES) {
-			pipeline.rpush(STORIES_KEY, JSON.stringify({ ...s, source: 'seed', publishedAt: ts }))
-		}
-		await pipeline.exec()
-	} catch {
-		// Best-effort: Redis blip during boot just defers seeding to the
-		// next worker. The demo can render with an empty list.
-	}
-}
-seedIfNeeded()
+// Adopt existing stories across rolling upgrades. The original seed guard
+// remains set even after a purge intentionally empties the list.
+const bootTime = Date.now()
+Promise.resolve().then(() => newsStore().seed(SEEDED_KEY,
+	SEED_STORIES.map(story => ({ ...story, source: 'seed', publishedAt: bootTime })))).catch(() => {})
 
 async function readSpeed() {
 	const { value, revision } = await readControl(redis.redis, SPEED_KEY)
@@ -170,7 +156,7 @@ async function getTotalViews() {
 
 /** Read all stories in chronological order (newest at the END). */
 async function getStories() {
-	const raw = await redis.redis.lrange(STORIES_KEY, 0, -1)
+	const raw = await newsStore().snapshot()
 	const out = []
 	for (const s of raw) {
 		try { out.push(JSON.parse(s)) } catch { /* skip corrupt entry */ }
@@ -185,7 +171,10 @@ async function getStories() {
  * returns are one script.
  */
 async function gcStories(ctx) {
-	announceDropped((data) => ctx.publish(TOPICS.demoNewsStories, 'deleted', data), await storyStore().trim())
+	const started = performance.now()
+	try {
+		announceChanges((...args) => ctx.publish(...args), await newsStore().trim())
+	} finally { recordCleanup((performance.now() - started) / 1000) }
 }
 
 /**
@@ -221,7 +210,7 @@ function pickStoryId(stories) {
 export const myNewsState = live(async () => {
 	const [speed, len] = await Promise.all([
 		getSpeed(),
-		redis.redis.llen(STORIES_KEY)
+		getStories().then(stories => stories.length)
 	])
 	return {
 		speed,
@@ -232,33 +221,10 @@ export const myNewsState = live(async () => {
 	}
 })
 
-/**
- * Drop every webhook-sourced story. Seeded entries are kept (they are
- * not user content). The aggregate's per-story counts are left alone:
- * those decay out of the sliding (30s) and tumbling (1min) windows
- * naturally, and every window keeps counts for at most 64 story ids, so a
- * purged story's count is replaced once newer stories are viewed.
- *
- * LREM removes by exact-value match. JSON.stringify is deterministic
- * for the same property order, so the raw LRANGE strings round-trip
- * back to identical removals. Race-safe against concurrent webhook
- * RPUSHes: a story that lands between our read and the LREM survives,
- * which is the expected purge semantics.
- */
+/** Retain seed stories and retire the visible webhook stories from both streams. */
 export async function purge(ctx) {
-	const raws = await redis.redis.lrange(STORIES_KEY, 0, -1)
-	let dropped = 0
-	let kept = 0
-	for (const raw of raws) {
-		let entry
-		try { entry = JSON.parse(raw) } catch { continue }
-		if (entry.source === 'seed') { kept++; continue }
-		const removed = await redis.redis.lrem(STORIES_KEY, 1, raw)
-		if (removed > 0) {
-			ctx.publish(TOPICS.demoNewsStories, 'deleted', { id: entry.id })
-			dropped++
-		}
-	}
+	const { dropped, kept, visible, revealed } = await newsStore().purge()
+	announceChanges((...args) => ctx.publish(...args), visible, revealed)
 	return { dropped, kept }
 }
 
@@ -344,12 +310,19 @@ export const newsStories = live.stream(
  * The story trim runs every tick. The synthetic views only feed the
  * trending windows, so they stop while nobody on any replica watches those.
  */
+let nextReconcile = 0
 export const firehoseTick = live.cron('* * * * * *', TOPICS.demoNewsView, async (ctx) => {
 	await gcStories(ctx)
+	let stories
+	if (Date.now() >= nextReconcile) {
+		stories = await getStories()
+		ctx.publish(TOPICS.demoNewsView, 'retained', { ids: stories.map(story => story.id) })
+		nextReconcile = Date.now() + 30_000
+	}
 	if (!newsFirehose.observed(ctx)) return
 	const speed = await getSpeed()
 	if (speed <= 0) return
-	const stories = await getStories()
+	stories ??= await getStories()
 	if (stories.length === 0) return
 	const ts = Date.now()
 	let viewed = 0
@@ -381,6 +354,10 @@ export const trending = live.aggregate(TOPICS.demoNewsView, {
 		// past the limit replaces the least-viewed one and starts from its
 		// count plus one, so the top entries stay right.
 		reduce: (acc, event, data) => {
+			if ((event === 'retired' || event === 'retained') && Array.isArray(data?.ids)) {
+				const ids = new Set(data.ids)
+				return Object.fromEntries(Object.entries(acc).filter(([id]) => event === 'retained' ? ids.has(id) : !ids.has(id)))
+			}
 			if (event !== 'viewed' || typeof data?.storyId !== 'string') return acc
 			const id = data.storyId
 			if (Object.hasOwn(acc, id) || Object.keys(acc).length < 64) return { ...acc, [id]: (acc[id] ?? 0) + 1 }
@@ -421,6 +398,12 @@ export const trending = live.aggregate(TOPICS.demoNewsView, {
 	}
 })
 
+// Observe the actual lifetime output on this worker. Sliding windows may
+// still contain history from previous hop buckets until their natural expiry.
+export const observeNewsGroups = live.effect([TOPICS.demoNewsTopkBase + ':lifetime'], (_event, data) => {
+	if (data?.counts) recordGroups(Object.keys(data.counts).length)
+})
+
 /**
  * Derived stats strip. Recomputes when the lifetime aggregate publishes
  * (1Hz under the default firehose) or when a new story arrives. Reads
@@ -455,8 +438,7 @@ export const newsStats = live.derived(
  * framework publishes to TOPICS.demoNewsStories.
  *
  * Verify failures throw - the framework returns 400 in that case.
- * Returning null from transform would silently ignore an event; we
- * never want that here so we always return a `created` shape.
+ * A duplicate receipt returns null to acknowledge the delivery without publishing.
  */
 export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
 	verify({ body, headers }) {
@@ -468,7 +450,7 @@ export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
 		// timingSafeEqual requires equal-length buffers; mismatch on length
 		// is itself a signature failure so we short-circuit before the
 		// constant-time compare.
-		if (sig.length !== expected.length) throw new Error('invalid signature')
+		if (!/^[a-f0-9]{64}$/.test(sig)) throw new Error('invalid signature')
 		const a = Buffer.from(sig, 'utf8')
 		const b = Buffer.from(expected, 'utf8')
 		if (!timingSafeEqual(a, b)) throw new Error('invalid signature')
@@ -489,12 +471,10 @@ export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
 			throw new Error('headline required')
 		}
 		const story = { id, headline, summary, source: 'webhook', publishedAt: Date.parse(publishedAt) || Date.now() }
-		// One script records the id, appends and trims to the cap. A replay
-		// gets null back and is answered 200 Ignored with nothing published.
-		const dropped = await storyStore().append(story)
-		if (dropped === null) return null
-		// The transform has no ctx; publish() reaches the same subscribers.
-		announceDropped((data) => publish(TOPICS.demoNewsStories, 'deleted', data), dropped)
+		const { status, dropped } = await newsStore().append(story)
+		announceChanges(publish, dropped)
+		if (status === 'duplicate') return null
+		if (status === 'busy') throw new Error('Newsroom retention cleanup in progress')
 		return { event: 'created', data: story }
 	}
 })
