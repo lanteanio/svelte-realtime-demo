@@ -310,10 +310,15 @@ test.describe('/demos/flags', () => {
 			await page.getByTestId(up ? 'fl-rollout-inc' : 'fl-rollout-dec').tap()
 			const stepped = before + (up ? 1 : -1)
 			await expect(value).toHaveText(`${stepped}%`)
-			await expect(page.getByText(`rollout: ${stepped}%`)).toBeVisible()
+			// The echo is read from the checkout tile, which renders the flag
+			// as the server pushed it. The stepper's own label shows the
+			// draft, so a match on the text "rollout: N%" is satisfied before
+			// anything came back, and finds two elements once it has.
+			const live = page.getByTestId('fl-live-rollout')
+			await expect(live).toHaveText(`${stepped}%`)
 			await page.getByTestId(up ? 'fl-rollout-dec' : 'fl-rollout-inc').tap()
 			await expect(value).toHaveText(`${before}%`)
-			await expect(page.getByText(`rollout: ${before}%`)).toBeVisible()
+			await expect(live).toHaveText(`${before}%`)
 		} finally {
 			await context.close()
 		}

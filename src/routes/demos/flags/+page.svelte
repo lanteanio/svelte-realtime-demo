@@ -236,7 +236,7 @@
 				</div>
 				<div class="text-right text-xs opacity-50">
 					<div class="whitespace-nowrap">your bucket: <span class="font-mono" data-testid="fl-bucket">{bucket}</span> (of 0-99)</div>
-					<div class="whitespace-nowrap">rollout: <span class="font-mono">{$darkLaunch?.rolloutPct ?? 0}%</span> {$darkLaunch?.enabled ? '' : '(off)'}</div>
+					<div class="whitespace-nowrap">rollout: <span class="font-mono" data-testid="fl-live-rollout">{$darkLaunch?.rolloutPct ?? 0}%</span> {$darkLaunch?.enabled ? '' : '(off)'}</div>
 				</div>
 			</div>
 			<p class="text-xs opacity-50">

@@ -175,6 +175,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `/demos/flags` stepper test reads the rollout the server pushed back from the checkout tile's own element. Its text match also found the stepper's draft label, so it passed before any echo arrived and failed on two matches when the echo was quick.
+
 - The cross-replica multiplayer cursor test scrolls the canvas into view before pointing at it, and fails with the off-screen coordinates if a target would still land outside the viewport. Typing into the headline below the canvas had left the first target above the window, so the pointer stopped at its last on-screen step and the test read that as a cursor arriving short.
 
 - `/demos/news` trending panels set each subtitle under its title on phones and in the three-column grid, and beside it only where a panel spans the full row on a tablet. All three panels take the same shape in every system font.
