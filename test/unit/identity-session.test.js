@@ -87,6 +87,7 @@ const upgrade = runInNewContext(`(${upgradeSource.replace('export ', '')})`, {
 	attachSession,
 	env: {},
 	evaluateUpgradeOrigin: () => ({ allowed: true }),
+	upgradeRefusals: { inc() {} },
 	upgradeOriginPolicy: () => ({})
 })
 
@@ -127,4 +128,25 @@ test('an upgrade with an HTTP-issued session retains its stored identity', async
 		assert.equal(sessionOf(upgraded), session.sessionId, 'the socket keeps the session it was read from')
 	}
 	assert.deepEqual(hashes, before)
+})
+
+test('an uncertain stored bearer is preserved by HTTP and cannot upgrade as a different visitor', async () => {
+	const session = await sessions.createSession(profile)
+	const layoutText = readFileSync(new URL('../../src/routes/+layout.server.js', import.meta.url), 'utf8')
+	const loadSource = layoutText.match(/export async function load\([^]*?^}/m)?.[0]
+	assert.ok(loadSource)
+	const layout = runInNewContext('(' + loadSource.replace('export ', '') + ')', {
+		...sessions, fieldPerformanceEnabled: () => false,
+		createSession: () => assert.fail('an uncertain existing session must not be replaced')
+	})
+	const cookies = { get: () => session.sessionId, set: () => assert.fail('the existing bearer must survive a read failure') }
+	availability.failed = true
+	try {
+		const rendered = await layout({ cookies })
+		assert.notEqual(rendered.identity.id, session.identity.id)
+		assert.equal(await upgrade({ headers: {}, cookies: { identity: session.sessionId } }), false)
+	} finally { availability.failed = false }
+	const recovered = await upgrade({ headers: {}, cookies: { identity: session.sessionId } })
+	assert.equal(recovered.id, session.identity.id)
+	assert.equal(sessionOf(recovered), session.sessionId)
 })

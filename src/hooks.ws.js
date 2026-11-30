@@ -251,8 +251,14 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 
 	// Fast path: session exists in Redis. The socket keeps which session it
 	// was read from, so revoking this identity can delete that session.
-	const existing = await lookupSession(raw)
-	if (existing) return attachSession(existing, raw)
+	try {
+		const existing = await lookupSession(raw)
+		if (existing) return attachSession(existing, raw)
+	} catch {
+		// A temporary read failure does not establish that the cookie expired.
+		upgradeRefusals.inc({ reason: 'session_unavailable' })
+		return false
+	}
 
 	// An upgrade cannot issue a cookie. Keep fresh identities on this socket;
 	// only HTTP creates persistent sessions. Legacy values are profile hints.

@@ -106,26 +106,22 @@ function validate(hash) {
 
 /**
  * Look up an existing session by id. Refreshes the TTL on a hit so active
- * sessions roll their expiry forward. Returns null on miss, malformed id,
- * or Redis breaker-tripped.
+ * sessions roll their expiry forward. Returns null for a definitive miss or invalid id.
+ * A store failure propagates so callers preserve a potentially live bearer.
  *
  * @param {string | undefined | null} sessionId
  * @returns {Promise<{ id: string, name: string, color: string, org: string | null, tenant: string | null } | null>}
  */
 export async function lookupSession(sessionId) {
 	if (!sessionId || typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId)) return null
-	try {
-		const values = await withSessionStore((client) => client.eval(
-			REFRESH_SESSION, 2, fullKey(sessionId), redis.key('identity-session-slots'), SESSION_TTL_SEC, sessionId, SESSION_CAPACITY
-		))
-		const hash = Object.fromEntries(Array.from({ length: values.length / 2 }, (_, i) => [values[i * 2], values[i * 2 + 1]]))
-		if (!hash || Object.keys(hash).length === 0) return null
-		const identity = validate(hash)
-		if (!identity) return null
-		return identity
-	} catch {
-		return null
-	}
+	const values = await withSessionStore((client) => client.eval(
+		REFRESH_SESSION, 2, fullKey(sessionId), redis.key('identity-session-slots'), SESSION_TTL_SEC, sessionId, SESSION_CAPACITY
+	))
+	const hash = Object.fromEntries(Array.from({ length: values.length / 2 }, (_, i) => [values[i * 2], values[i * 2 + 1]]))
+	if (!hash || Object.keys(hash).length === 0) return null
+	const identity = validate(hash)
+	if (!identity) return null
+	return identity
 }
 
 /**
@@ -209,8 +205,7 @@ export async function updateSessionField(sessionId, field, value) {
 }
 
 /**
- * Whether a session exists, without refreshing it. Unlike lookupSession,
- * a store failure throws instead of reading as "no session".
+ * Whether a session exists, without refreshing it. A store failure propagates.
  *
  * @param {string} sessionId
  * @returns {Promise<boolean>}

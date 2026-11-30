@@ -22,13 +22,15 @@ redis.call('EXPIRE', KEYS[2], ARGV[3])
 return 1
 `
 
+// A valid legacy hash can still identify its visitor when the slot index is
+// full. It keeps its original expiry until there is capacity to adopt it.
 export const REFRESH_SESSION = `
 local values = redis.call('HGETALL', KEYS[1])
 if #values == 0 then return values end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
-if not redis.call('ZSCORE', KEYS[2], ARGV[2]) and redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[3]) then return {} end
+if not redis.call('ZSCORE', KEYS[2], ARGV[2]) and redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[3]) then return values end
 redis.call('EXPIRE', KEYS[1], ARGV[1])
 redis.call('ZADD', KEYS[2], now + tonumber(ARGV[1]) * 1000, ARGV[2])
 redis.call('EXPIRE', KEYS[2], ARGV[1])

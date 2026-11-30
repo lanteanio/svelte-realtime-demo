@@ -15,6 +15,7 @@ import { dev } from '$app/environment'
 import {
 	lookupSession,
 	createSession,
+	createEphemeralIdentity,
 	tryParseLegacyJsonCookie,
 	SESSION_COOKIE_MAX_AGE
 } from '$lib/server/identity-session'
@@ -33,8 +34,13 @@ export async function load({ cookies }) {
 	const raw = cookies.get('identity')
 
 	// Fast path: cookie holds a valid session-id and the session exists.
-	const existing = await lookupSession(raw)
-	if (existing) return { identity: existing, fieldPerformance }
+	try {
+		const existing = await lookupSession(raw)
+		if (existing) return { identity: existing, fieldPerformance }
+	} catch {
+		// Render during a store outage without overwriting a visitor's bearer.
+		return { identity: createEphemeralIdentity(), fieldPerformance }
+	}
 
 	// Legacy cookies supply display-profile hints only. Mint a fresh
 	// server-owned identity, then use its opaque session on later requests.
