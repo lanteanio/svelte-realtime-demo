@@ -288,8 +288,8 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
  * shape is forward-compatible.
  */
 export async function init({ platform }) {
-	// Migrations run as an explicit pre-traffic deployment step. Refuse to
-	// accept realtime traffic if the versioned jobs schema is missing.
+	// A jobs schema difference leaves only the jobs demo unavailable; it never
+	// rejects boot.
 	await activateTaskInfrastructure()
 	activateRedisInfrastructure()
 	await startLocalHealthServer()

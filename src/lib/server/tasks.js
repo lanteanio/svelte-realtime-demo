@@ -26,6 +26,11 @@
  * the second fence source. Without PostgreSQL, `tasks` stays null and the demo
  * page gracefully shows a "Postgres required" placeholder.
  *
+ * The runner and the idempotency store exist only while the job tables match
+ * what the installed extension expects (src/lib/server/task-schema.js). On a
+ * difference `tasks` is null, the demo answers unavailable, and the rest of
+ * the site keeps serving.
+ *
  * Runtime init registers `simulate-work` before any RPC is accepted. The
  * handler honors AbortSignal so a heartbeat-detected fence loss bails
  * immediately.
@@ -39,7 +44,7 @@ import { env } from '$env/dynamic/private'
 import { databasePool } from '$lib/server/db'
 import { redis } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
-import { TASKS_IDEMPOTENCY_TABLE, TASKS_TABLE, validateTaskSchema } from '$lib/server/task-schema'
+import { TASKS_IDEMPOTENCY_TABLE, TASKS_TABLE, createTaskSchemaWatch, validateTaskSchema } from '$lib/server/task-schema'
 
 export { TASKS_IDEMPOTENCY_TABLE, TASKS_TABLE }
 
@@ -51,6 +56,13 @@ export let pgClient = null
 export let tasks = null
 let idempotency = null
 let activationPromise = null
+let schemaWatch = null
+
+// The forget composer in hooks.ws.js captures this object once at init, while
+// the store behind it is created and destroyed with the runner.
+const idempotencyForget = {
+	purgeUser: (tenantId, userId) => idempotency ? idempotency.purgeUser(tenantId, userId) : 0
+}
 
 /**
  * Demo task handler. Sleeps in 200ms ticks so an aborted fence (force-
@@ -90,69 +102,95 @@ async function simulateWork(ctx) {
 	}
 }
 
+function startTasks() {
+	if (tasks) return
+	const fence = env.REDIS_URL ? createRedisFence(redis) : null
+	idempotency = createIdempotencyStore(pgClient, {
+		table: TASKS_IDEMPOTENCY_TABLE,
+		autoMigrate: false,
+		ttl: 60 * 60,
+		cleanupInterval: 5 * 60 * 1000
+	})
+
+	// Time scales tuned for the demo: fence loss + recovery happen within
+	// seconds so force-takeover is visible.
+	tasks = createTaskRunner(pgClient, {
+		table: TASKS_TABLE,
+		autoMigrate: false,
+		idempotency,
+		fence,
+		fenceTtl: 10,
+		heartbeatInterval: 1500,
+		recoveryInterval: 2000,
+		recoveryBatchSize: 5,
+		dispatchInterval: 1000,
+		dispatchBatchSize: 5,
+		cleanupInterval: 5 * 60 * 1000,
+		rowTtl: 10 * 60,
+		metrics
+	})
+	tasks.register('simulate-work', simulateWork, {
+		retry: {
+			maxAttempts: 3,
+			backoff: (attempt) => 250 * attempt
+		}
+	})
+}
+
+function stopTasks() {
+	tasks?.destroy()
+	idempotency?.destroy()
+	tasks = null
+	idempotency = null
+}
+
 /**
  * Construct timer-owning task primitives only from the adapter runtime init
  * hook. This keeps Vite's build analysis free of PostgreSQL connections and
- * background sweeps. The schema check is DDL-free and fails startup if a
- * deployment skipped a versioned migration the installed runner needs.
+ * background sweeps.
+ *
+ * Resolves once the job tables have been compared, whatever the outcome: the
+ * runner starts only on a match, and a difference or a comparison that could
+ * not run leaves it stopped without rejecting startup. The comparison then
+ * repeats in the background (see createTaskSchemaWatch).
  */
 export function activateTaskInfrastructure() {
 	if (!env.DATABASE_URL) return Promise.resolve()
 	if (activationPromise) return activationPromise
 
-	activationPromise = (async () => {
-		pgClient = createPgClient({ pool: databasePool, connectionString: env.DATABASE_URL })
-		// Before any sweep starts: a table that exists but lacks what the
-		// installed runner queries fails here, once, instead of every tick.
-		await validateTaskSchema(pgClient)
-
-		const fence = env.REDIS_URL ? createRedisFence(redis) : null
-		idempotency = createIdempotencyStore(pgClient, {
-			table: TASKS_IDEMPOTENCY_TABLE,
-			autoMigrate: false,
-			ttl: 60 * 60,
-			cleanupInterval: 5 * 60 * 1000
-		})
-
-		// Time scales tuned for the demo: fence loss + recovery happen within
-		// seconds so force-takeover is visible.
-		tasks = createTaskRunner(pgClient, {
-			table: TASKS_TABLE,
-			autoMigrate: false,
-			idempotency,
-			fence,
-			fenceTtl: 10,
-			heartbeatInterval: 1500,
-			recoveryInterval: 2000,
-			recoveryBatchSize: 5,
-			dispatchInterval: 1000,
-			dispatchBatchSize: 5,
-			cleanupInterval: 5 * 60 * 1000,
-			rowTtl: 10 * 60,
-			metrics
-		})
-		tasks.register('simulate-work', simulateWork, {
-			retry: {
-				maxAttempts: 3,
-				backoff: (attempt) => 250 * attempt
-			}
-		})
-	})()
-
+	pgClient = createPgClient({ pool: databasePool, connectionString: env.DATABASE_URL })
+	schemaWatch = createTaskSchemaWatch({
+		check: () => validateTaskSchema(pgClient),
+		start: startTasks,
+		stop: stopTasks
+	})
+	activationPromise = schemaWatch.activate()
 	return activationPromise
 }
 
 /**
- * The active idempotency store, or null before activation / without
- * Postgres. Composed into the forget-store so live.forget can purge a
- * user's cached RPC results.
+ * The jobs component of the health detail: `ok`, `schema-mismatch` (with the
+ * first differing table), `checking` before a comparison has completed, or
+ * `disabled` without PostgreSQL.
+ *
+ * @returns {{ status: 'ok' | 'schema-mismatch' | 'checking' | 'disabled', table: string | null }}
  */
-export function idempotencyStore() {
-	return idempotency
+export function jobsStatus() {
+	if (!env.DATABASE_URL) return { status: 'disabled', table: null }
+	return /** @type {any} */ (schemaWatch?.status() ?? { status: 'checking', table: null })
 }
 
-/** Stop every timer owned by the task and idempotency primitives. */
+/**
+ * The idempotency store's erasure hook, or null without Postgres. Composed
+ * into the forget-store so live.forget can purge a user's cached RPC
+ * results; it purges nothing while the runner is stopped.
+ */
+export function idempotencyStore() {
+	return env.DATABASE_URL ? idempotencyForget : null
+}
+
+/** Stop the schema re-checks and every timer owned by the task and idempotency primitives. */
 export function destroyTaskInfrastructure() {
-	tasks?.destroy()
-	idempotency?.destroy()
+	if (schemaWatch) schemaWatch.destroy()
+	else stopTasks()
 }

@@ -9,6 +9,7 @@ import { databasePool } from '$lib/server/db'
 import { breaker, redis } from '$lib/server/redis'
 import { boundedIntEnv } from '$lib/server/env-int'
 import { REQUIRED_MIGRATIONS } from '$lib/server/required-migrations'
+import { jobsStatus } from '$lib/server/tasks'
 
 const DEFAULT_TIMEOUT_MS = 2500
 const READINESS_TIMEOUT_MS = boundedIntEnv(process.env.READINESS_TIMEOUT_MS, { min: 250, max: 10_000, fallback: DEFAULT_TIMEOUT_MS })
@@ -73,12 +74,18 @@ async function checkRedis() {
 	}
 }
 
+/**
+ * `checks.jobs` reports whether the job tables match the installed task
+ * runner, but never makes the process not-ready: a rollback runs an older
+ * image against a newer schema, and a health check that failed on that would
+ * roll the deployment back into the same state. Only /demos/jobs is degraded.
+ */
 export async function checkReadiness() {
 	const [postgres, redisCheck] = await Promise.all([checkPostgres(), checkRedis()])
 	const acceptable = new Set(['ok', 'disabled'])
 	const ok = acceptable.has(postgres.status) && acceptable.has(redisCheck.status)
 	return {
 		status: ok ? 'ok' : 'not-ready',
-		checks: { postgres, redis: redisCheck }
+		checks: { postgres, redis: redisCheck, jobs: jobsStatus() }
 	}
 }

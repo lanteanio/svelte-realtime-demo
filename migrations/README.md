@@ -38,10 +38,21 @@ serving while it is applied and after a rollback: the demo's task runner sets
 no erasure identity, so every task row stays unstamped. The integration suite
 checks the migrated tables with the extension's schema validator.
 
-Workers run that validator on both job tables at startup, before any task
-sweep begins, and refuse to start when a column, index, check or the receipts
-table the installed extension expects is missing. An extension upgrade that
-needs a schema change therefore needs its migration in the same release.
+Workers run that validator on both job tables before the task runner starts
+and again every 30 seconds. It compares columns (type, nullability and
+default), primary keys, indexes, check constraints, table privileges, the
+receipts table and the extension's migration ledger, and it tolerates extra
+columns that are nullable without a default and extra non-unique indexes. A
+difference in either direction, a table behind the installed extension or one
+ahead of it after a rollback, stops only the task runner: `/demos/jobs`
+answers unavailable and names the table, `/healthz` keeps answering 200 and
+reports the difference as `checks.jobs`, and the log names the table and what
+differs. A comparison that cannot run (no connection, a timeout) changes
+nothing. `scripts/deploy.sh` runs the same comparison with the new image
+(`node scripts/check-jobs-schema.mjs`, read-only) after migrating and before
+replacing any replica, and stops the deploy on a difference. An extension
+upgrade that needs a schema change therefore needs its migration in the same
+release.
 
 Deletion undo uses `004_note_deletion_undo.sql`. The note deletion and its visitor-owned snapshot commit in one statement; restoring consumes the receipt and inserts the note in one statement. An existing note wins over the snapshot. Expired receipts are removed once a minute.
 

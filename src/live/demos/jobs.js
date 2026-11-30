@@ -47,7 +47,7 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
-import { tasks, pgClient, TASKS_TABLE } from '$lib/server/tasks'
+import { tasks, pgClient, TASKS_TABLE, jobsStatus } from '$lib/server/tasks'
 
 const VALID_MODES = new Set(['succeed', 'fail-once', 'fail-always'])
 const TASK_NAME = 'simulate-work'
@@ -58,12 +58,36 @@ function postgresAvailable() {
 }
 
 /**
+ * Why the demo cannot run right now, or null when it can. A schema
+ * difference names the table, so the refusal says what is wrong; the
+ * validator's own text stays in the server log.
+ */
+function unavailable() {
+	if (postgresAvailable()) return null
+	const { status, table } = jobsStatus()
+	if (status === 'schema-mismatch') {
+		return { reason: 'schema', message: `Jobs are unavailable: the ${table} table does not match what this release's task runner expects.` }
+	}
+	if (status === 'checking') {
+		return { reason: 'checking', message: 'Jobs are unavailable until the job tables have been compared with the task runner.' }
+	}
+	return { reason: 'postgres', message: 'Postgres required for /demos/jobs' }
+}
+
+function requireAvailable() {
+	const blocked = unavailable()
+	if (blocked) throw new LiveError('UNAVAILABLE', blocked.message)
+}
+
+/**
  * Page-load probe. The page reads `available` to decide whether to
- * render the demo or a "Postgres required" placeholder. Shape mirrors
- * the other demos' my{Foo}State convention.
+ * render the demo, a "Postgres required" placeholder, or the reason the
+ * job runner is stopped. Shape mirrors the other demos' my{Foo}State
+ * convention.
  */
 export const myJobsState = live(async () => ({
 	available: postgresAvailable(),
+	unavailable: unavailable(),
 	fenceEnabled: postgresAvailable() && Boolean(process.env.REDIS_URL),
 	modes: Array.from(VALID_MODES),
 	listLimit: LIST_LIMIT
@@ -130,7 +154,7 @@ async function readStats() {
  * status transitions.
  */
 export const enqueueJob = live(async (ctx, args) => {
-	if (!tasks) throw new LiveError('UNAVAILABLE', 'Postgres required for /demos/jobs')
+	requireAvailable()
 	const durationMs = Math.max(200, Math.min(15_000, Math.round(Number(args?.durationMs) || 1000)))
 	const mode = VALID_MODES.has(args?.mode) ? args.mode : 'succeed'
 	const idempotencyKey = typeof args?.idempotencyKey === 'string' && args.idempotencyKey.length > 0
@@ -161,7 +185,7 @@ export const enqueueJob = live(async (ctx, args) => {
  * is a no-op rather than a 4xx.
  */
 export const forceTakeover = live(async (ctx, taskId) => {
-	if (!tasks) throw new LiveError('UNAVAILABLE', 'Postgres required')
+	requireAvailable()
 	if (typeof taskId !== 'string' || taskId.length === 0) {
 		throw new LiveError('VALIDATION', 'taskId required')
 	}
@@ -179,7 +203,7 @@ export const forceTakeover = live(async (ctx, taskId) => {
  * today, but the table is shared if more demos ever land) stay put.
  */
 export const clearJobs = live(async (ctx) => {
-	if (!pgClient) throw new LiveError('UNAVAILABLE', 'Postgres required')
+	requireAvailable()
 	await pgClient.query(`DELETE FROM ${TASKS_TABLE} WHERE name = $1`, [TASK_NAME])
 	ctx.publish(TOPICS.demoJobsList, 'set', [])
 	ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
 const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash'
@@ -11,7 +12,7 @@ const record = `printf '%s\\t' "$@" >> "$PWD/commands.log"
 printf '\\n' >> "$PWD/commands.log"
 `
 
-for (const mode of ['success', 'smoke failure', 'health timeout']) {
+for (const mode of ['success', 'smoke failure', 'health timeout', 'jobs schema refused']) {
 	test(`deployment selects checked Compose files through ${mode}`, async () => {
 		const fixture = await mkdtemp(join(tmpdir(), 'deploy-compose-'))
 		try {
@@ -30,6 +31,7 @@ if [ "$1" = rev-parse ]; then echo new-revision; fi
 ${record}
 if [ "$1" = compose ]; then
   case " $* " in *" ps "*) echo app-container;; esac
+  case " $* " in *" scripts/check-jobs-schema.mjs "*) if [ "$FAIL_JOBS_SCHEMA" = 1 ]; then exit 1; fi;; esac
 elif [ "$1" = inspect ]; then
   case "$3" in
     *Config.Image*) echo previous-image;;
@@ -48,12 +50,30 @@ fi
 `, { mode: 0o755 })
 			const run = spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; test "$(command -v docker)" = "$PWD/bin/docker" && test "$(command -v git)" = "$PWD/bin/git" && test "$(command -v node)" = "$PWD/bin/node" && exec bash scripts/deploy.sh'], {
 				cwd: fixture, encoding: 'utf8', timeout: 15_000,
-				env: { ...process.env, COMPOSE_FILE: 'ambient.yml', DEPLOY_BASE_URL: 'https://example.test', APP_REPLICAS: '1', DEPLOY_TIMEOUT_SECONDS: mode === 'health timeout' ? '0' : '3', FAIL_SMOKE: mode === 'smoke failure' ? '1' : '0' }
+				env: {
+					...process.env, COMPOSE_FILE: 'ambient.yml', DEPLOY_BASE_URL: 'https://example.test', APP_REPLICAS: '1',
+					DEPLOY_TIMEOUT_SECONDS: mode === 'health timeout' ? '0' : '3',
+					FAIL_SMOKE: mode === 'smoke failure' ? '1' : '0',
+					FAIL_JOBS_SCHEMA: mode === 'jobs schema refused' ? '1' : '0'
+				}
 			})
 			assert.equal(run.error, undefined)
 			assert.equal(run.status, mode === 'success' ? 0 : 1, run.stdout + run.stderr)
 			const calls = (await readFile(join(fixture, 'commands.log'), 'utf8')).trim().split('\n').map(line => line.trim().split('\t'))
 			const compose = calls.filter(args => args[0] === 'compose')
+			// The jobs schema check runs with the new image after the migrations
+			// and before any replica is recreated.
+			const migrate = compose.findIndex(args => args.includes('migrate'))
+			const schemaCheck = compose.findIndex(args => args.includes('run') && args.includes('scripts/check-jobs-schema.mjs'))
+			const firstUp = compose.findIndex(args => args.includes('up'))
+			assert.ok(migrate >= 0 && schemaCheck > migrate, 'the jobs schema check follows the migrations')
+			if (mode === 'jobs schema refused') {
+				assert.equal(firstUp, -1, 'no replica is recreated after a refused jobs schema')
+				assert.equal(compose.some(args => args.includes('docker-compose.rollback.yml')), false, 'nothing to roll back')
+				assert.equal(calls.some(args => args[0] !== 'compose' && args.some(arg => arg.includes('deployment-smoke'))), false)
+				return
+			}
+			assert.ok(firstUp > schemaCheck, 'replicas are recreated only after the jobs schema check')
 			assert.ok(compose.length >= 5, 'deployment must reach rollout and its checks')
 			let rollouts = 0
 			for (const args of compose) {
@@ -79,3 +99,32 @@ fi
 		}
 	})
 }
+
+test('the runtime image carries the jobs schema check and what it imports', async () => {
+	const root = new URL('../../', import.meta.url)
+	const dockerfile = (await readFile(new URL('Dockerfile', root), 'utf8')).replaceAll('\r\n', '\n')
+	const runtime = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '))
+	// Every plain `COPY <sources> <directory>/` of the runtime stage, laid out
+	// as the image has it, with the installed node_modules beside it.
+	const image = await mkdtemp(join(tmpdir(), 'jobs-check-image-'))
+	try {
+		for (const [, sources, target] of runtime.matchAll(/^COPY ((?:[\w./-]+ )+)\.\/([\w./-]*\/)$/gm)) {
+			await mkdir(join(image, target), { recursive: true })
+			for (const source of sources.trim().split(/\s+/)) {
+				// A directory source copies its contents, a file lands under its own name.
+				const into = (await stat(new URL(source, root))).isDirectory() ? join(image, target) : join(image, target, source.split('/').at(-1))
+				await cp(new URL(source, root), into, { recursive: true })
+			}
+		}
+		await symlink(fileURLToPath(new URL('node_modules', root)), join(image, 'node_modules'), 'junction')
+		const env = { ...process.env }
+		delete env.DATABASE_URL
+		const run = spawnSync(process.execPath, ['scripts/check-jobs-schema.mjs'], { cwd: image, encoding: 'utf8', timeout: 15_000, env })
+		// Exit 2 is the script's own refusal to run without DATABASE_URL: every
+		// import resolved inside the packaged layout.
+		assert.equal(run.status, 2, run.stdout + run.stderr)
+		assert.match(run.stderr, /DATABASE_URL is required/)
+	} finally {
+		await rm(image, { recursive: true, force: true })
+	}
+})

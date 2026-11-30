@@ -207,4 +207,32 @@ test.describe('/demos/jobs', () => {
 		// And the message belongs to the list card that owns the control.
 		await expect(page.getByTestId('jobs-list').getByTestId('jobs-clear-error')).toBeVisible()
 	})
+
+	test('a stopped job runner shows the server\'s reason, not the Postgres placeholder', async ({ page }) => {
+		// The e2e database always matches, so the page-load probe's answer is
+		// played back as a server with a differing job table would send it.
+		const reason = 'Jobs are unavailable: the demos_jobs_tasks table does not match what this release\'s task runner expects.'
+		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			const server = ws.connectToServer()
+			ws.onMessage((frame) => {
+				let request
+				try { request = JSON.parse(String(frame)) } catch { request = null }
+				const entries = Array.isArray(request?.batch) ? request.batch : request?.rpc ? [request] : []
+				const probe = entries.find((entry) => entry.rpc === 'demos/jobs/myJobsState')
+				if (!probe) return server.send(frame)
+				ws.send(JSON.stringify({ topic: '__rpc', event: probe.id, data: { ok: true, data: {
+					available: false, unavailable: { reason: 'schema', message: reason },
+					fenceEnabled: false, modes: ['succeed', 'fail-once', 'fail-always'], listLimit: 30
+				} } }))
+				const rest = entries.filter((entry) => entry !== probe)
+				if (rest.length > 0) server.send(JSON.stringify(Array.isArray(request.batch) ? { ...request, batch: rest } : rest[0]))
+			})
+			server.onMessage((frame) => ws.send(frame))
+		})
+		await page.goto('/demos/jobs')
+		await waitForWS(page)
+		await expect(page.getByTestId('jobs-stopped-reason')).toHaveText(reason)
+		await expect(page.getByTestId('jobs-unavailable')).toHaveCount(0)
+		await expect(page.getByTestId('jobs-enqueue-form')).toHaveCount(0)
+	})
 })

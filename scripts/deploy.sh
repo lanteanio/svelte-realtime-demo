@@ -113,6 +113,13 @@ echo "Applying versioned database migrations..."
 APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \
 	docker compose -f docker-compose.yml run --rm --no-deps app npm run migrate
 
+# The new image's task runner against the migrated tables, read-only. A
+# difference stops here, before any replica is replaced, so there is nothing
+# to roll back.
+echo "Checking the jobs tables against the new image's task runner..."
+APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \
+	docker compose -f docker-compose.yml run --rm --no-deps app node scripts/check-jobs-schema.mjs
+
 echo "Starting $APP_REPLICAS app replicas..."
 rolled_out=1
 APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \

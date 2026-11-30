@@ -29,6 +29,9 @@
 	} from '$live/demos/jobs'
 
 	let available = $state(true)
+	// Why the job runner is stopped when Postgres itself is there: the server
+	// names the job table that does not match its task runner.
+	let stoppedReason = $state('')
 	let fenceEnabled = $state(false)
 	let modes = $state(['succeed', 'fail-once', 'fail-always'])
 
@@ -68,6 +71,7 @@
 	onMount(async () => {
 		const s = await myJobsState()
 		available = Boolean(s?.available)
+		stoppedReason = s?.unavailable && s.unavailable.reason !== 'postgres' ? String(s.unavailable.message ?? '') : ''
 		fenceEnabled = Boolean(s?.fenceEnabled)
 		modes = Array.isArray(s?.modes) ? s.modes : modes
 	})
@@ -149,7 +153,14 @@
 		</p>
 	</header>
 
-	{#if !available}
+	{#if !available && stoppedReason}
+		<div class="alert alert-warning" data-testid="jobs-stopped">
+			<div>
+				<h2 class="section-title">Jobs unavailable</h2>
+				<p class="text-xs opacity-80" data-testid="jobs-stopped-reason">{stoppedReason}</p>
+			</div>
+		</div>
+	{:else if !available}
 		<div class="alert alert-warning" data-testid="jobs-unavailable">
 			<div>
 				<h2 class="section-title">Postgres required</h2>
