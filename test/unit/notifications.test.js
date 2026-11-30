@@ -20,6 +20,8 @@ async function handlers() {
 		purge: async () => purged,
 		list: async () => []
 	}
+	let activityError = new Error('activity write failed')
+	let activityGate
 	let pushResult = { ack: 'ok' }
 	let pushError
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
@@ -47,7 +49,8 @@ async function handlers() {
 				const pipeline = new Proxy({}, {
 					get: (_target, name) => name === 'exec'
 						? async () => {
-							if (failedActivityWrites > 0) { failedActivityWrites--; throw new Error('activity write failed') }
+							if (activityGate) await activityGate
+							if (failedActivityWrites > 0) { failedActivityWrites--; throw activityError }
 							return queued.map((command) => [null, command === 'lrange' ? [] : 1])
 						}
 						: (...args) => {
@@ -77,7 +80,8 @@ async function handlers() {
 		due: entries => { dueEntries = entries },
 		cancelReturns: entry => { cancelled = entry },
 		purgeReturns: entries => { purged = entries },
-		failActivityWrites: n => { failedActivityWrites = n },
+		delayActivity: gate => { activityGate = gate },
+		failActivityWrites: (n, error = activityError) => { failedActivityWrites = n; activityError = error },
 		dismiss: () => { pushResult = { ack: 'dismiss' } },
 		ctx: { user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, publish: (...args) => calls.published.push(args) },
 		args: { recipientId: 'b2222222-2222-4222-8222-222222222222', recipientName: 'Recipient', text: 'Hello', scheduleSec: 0 }
@@ -232,4 +236,36 @@ test('cancel and purge announce what the queue removed', async () => {
 	assert.equal((await p.module.purge(p.ctx)).scheduled, 2)
 	assert.deepEqual(p.calls.published.filter(([topic]) => topic === 'scheduled').map(([, event, data]) => [event, data.id]),
 		[['deleted', 'c5555555-5555-4555-8555-555555555555'], ['deleted', 'c6666666-6666-4666-8666-666666666666']])
+})
+
+test('a slow activity write does not delay the other due pushes', async () => {
+	const h = await handlers()
+	const entries = Array.from({ length: 3 }, () => scheduled(crypto.randomUUID()))
+	h.due(entries)
+	let release = () => {}
+	h.delayActivity(new Promise(resolve => { release = () => resolve(undefined) }))
+	const ticking = h.module.tickScheduler(h.ctx)
+	try {
+		await new Promise(resolve => setImmediate(resolve))
+		assert.equal(h.calls.pushes.length, entries.length)
+		assert.deepEqual(h.calls.activity.map(row => row.kind), ['fired', 'fired', 'fired'])
+		assert.deepEqual(h.calls.published.filter(([topic]) => topic === 'scheduled').map(([, , data]) => data.id), entries.map(item => item.id))
+	} finally {
+		release()
+		await ticking
+	}
+	await new Promise(resolve => setImmediate(resolve))
+	assert.equal(h.calls.activity.filter(row => row.kind === 'delivered').length, entries.length)
+})
+
+test('activity-write diagnostics omit notification text and Redis command arguments', async (t) => {
+	const h = await handlers()
+	const marker = 'private text from the Redis command'
+	const failed = Object.assign(new Error(marker), { command: { name: 'lpush', args: [marker] } })
+	const logged = t.mock.method(console, 'error', () => {})
+	h.due([scheduled(crypto.randomUUID())])
+	h.failActivityWrites(1, failed)
+	await h.module.tickScheduler(h.ctx)
+	assert.equal(logged.mock.callCount(), 1)
+	assert.deepEqual(logged.mock.calls[0].arguments, ['[notifications] Could not record a fired notification'])
 })

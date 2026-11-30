@@ -193,7 +193,7 @@ async function deliveryPath(toUserId) {
  * Returns a flat object the sender's RPC can render in its outcome
  * banner without re-throwing.
  */
-async function deliverPush(entry, ctx) {
+async function deliverPush(entry, ctx, recordOutcome = appendActivity) {
 	const { id, fromUserName, fromUserColor, toUserId, toUserName, text } = entry
 	const path = await deliveryPath(toUserId)
 	try {
@@ -204,7 +204,7 @@ async function deliverPush(entry, ctx) {
 			{ timeoutMs: PUSH_TIMEOUT_MS }
 		)
 		const ack = reply?.ack === 'dismiss' ? 'dismiss' : 'ok'
-		await appendActivity({
+		await recordOutcome({
 			id: crypto.randomUUID(),
 			ts: Date.now(),
 			kind: ack === 'dismiss' ? 'dismissed' : 'delivered',
@@ -219,7 +219,7 @@ async function deliverPush(entry, ctx) {
 	} catch (err) {
 		const failure = publicFailure(err)
 		deliveryFailures.inc({ outcome: failure.kind })
-		await appendActivity({
+		await recordOutcome({
 			id: crypto.randomUUID(),
 			ts: Date.now(),
 			kind: failure.kind,
@@ -246,8 +246,8 @@ async function deliverPush(entry, ctx) {
 export async function purge(ctx) {
 	// The purge returns exactly the listed entries it removed, so a 'deleted'
 	// goes out for each of them and for nothing that arrived meanwhile.
-	// Entries outside the due index are dropped too; no page lists them, so
-	// they need no 'deleted'.
+	// An older replica can publish an unindexed entry to an open page. Its
+	// row stays until the page reloads and reads the indexed list.
 	const scheduled = await scheduledQueue().purge()
 	const transaction = redis.redis.multi()
 	transaction.lrange(ACTIVITY_KEY, 0, -1)
@@ -397,9 +397,10 @@ export const recentActivity = live.stream(
  * itself does NOT await individual deliveries, so a recipient with the
  * inbox closed can't block the next tick.
  *
- * The due entries have already left the queue when the loop starts, so a
- * failure while announcing one entry is logged and the loop carries on:
- * that entry's push still goes out, and so does every later entry's.
+ * Taking is at most once. If Redis runs the take but its reply is lost,
+ * or the worker stops before announcing the entries, as many as one batch
+ * can disappear without a push or deletion event. Reloading the page
+ * reconciles it with the shared queue.
  *
  * Single-flight; cluster-singleton via configureCron({ leader }) wired
  * in src/hooks.ws.js init.
@@ -408,21 +409,29 @@ export const tickScheduler = live.cron('* * * * * *', TOPICS.demoNotificationsSc
 	// An entry a concurrent cancel removed first is not returned here, so
 	// its 'deleted' is the cancel's to publish.
 	const due = await scheduledQueue().takeDue(Date.now())
-	for (const entry of due) {
+	await Promise.all(due.map(async (entry) => {
 		try {
 			ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
-			await appendActivity({
-				id: crypto.randomUUID(),
-				ts: Date.now(),
-				kind: 'fired',
-				pushId: entry.id,
-				fromUserName: entry.fromUserName,
-				toUserName: entry.toUserName,
-				text: entry.text
-			}, ctx)
-		} catch (err) {
-			console.error(`[notifications] announcing fired notification ${entry.id} failed:`, err)
+		} catch {
+			console.error('[notifications] Could not announce a fired notification')
 		}
-		deliverPush(entry, ctx).catch(() => {})
-	}
+		const announced = appendActivity({
+			id: crypto.randomUUID(),
+			ts: Date.now(),
+			kind: 'fired',
+			pushId: entry.id,
+			fromUserName: entry.fromUserName,
+			toUserName: entry.toUserName,
+			text: entry.text
+		}, ctx).catch(() => {
+			// Redis errors can include the command arguments and notification text.
+			console.error('[notifications] Could not record a fired notification')
+		})
+		// Start the push now. Its outcome belongs after this entry's fired row.
+		deliverPush(entry, ctx, async (outcome, context) => {
+			await announced
+			await appendActivity(outcome, context)
+		}).catch(() => {})
+		await announced
+	}))
 })

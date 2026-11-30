@@ -106,6 +106,18 @@ if #ids == 0 then return {} end
 return redis.call('HMGET', KEYS[1], unpack(ids))
 `
 
+// Sample the shared queue on a metrics scrape. HSTRLEN returns each indexed
+// payload's byte length without bringing the payload into Lua or the worker.
+// Even an older oversized hash costs at most one lookup per admitted slot.
+const STATS = `
+local indexed = redis.call('ZRANGE', KEYS[2], 0, tonumber(ARGV[1]) - 1, 'WITHSCORES')
+local bytes = 0
+for i = 1, #indexed, 2 do
+	bytes = bytes + redis.call('HSTRLEN', KEYS[1], indexed[i])
+end
+return {#indexed / 2, bytes, indexed[2] or ''}
+`
+
 function parseAll(raws) {
 	const out = []
 	for (const raw of raws ?? []) {
@@ -137,6 +149,12 @@ export function createNotificationQueue(client, prefix = 'demos:notifications:sc
 		/** Remove and return up to `limit` entries whose fireAt has passed. */
 		async takeDue(now = Date.now(), limit = limits.batch) {
 			return parseAll(await run(TAKE_DUE, now, limit))
+		},
+		/** Pending slots, serialized payload bytes and time past the earliest deadline. */
+		async stats(now = Date.now()) {
+			const [pending, bytes, earliest] = /** @type {[number, number, string]} */ (await run(STATS, limits.entries))
+			const overdueMs = earliest === '' ? 0 : Math.max(0, now - Number(earliest))
+			return { pending, bytes, oldestOverdueSeconds: overdueMs / 1000 }
 		},
 		/** Remove one entry; resolves it, or null when it was not queued. */
 		async cancel(id) {

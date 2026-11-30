@@ -123,6 +123,14 @@ The local E2E harness uses a separate build under `build-runs/` with higher fini
 limits for its synthetic load. Those settings are not used by `npm run build` or
 the production image.
 
+On the notifications demo, `demo_notification_queue_entries` counts indexed
+pending slots and `demo_notification_queue_bytes` sums their serialized
+payload bytes in Redis. `demo_notification_queue_oldest_overdue_seconds`
+reports how far the first pending deadline is past due. Each replica reads
+the same queue, so use a single replica or the maximum across replicas for
+these gauges. When Redis cannot answer the scrape in 250 ms, the response
+omits the three gauges. The rest of the metrics remain available.
+
 Ordinary RPCs have a 100-call budget per 10 seconds. HTTP-issued identities
 keep separate budgets. Cookie-less WebSocket connections share an anonymous
 source-address budget across reconnects on each worker (IPv6 uses a /64).

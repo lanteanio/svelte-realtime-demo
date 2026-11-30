@@ -147,3 +147,77 @@ test('a hash written before the due index existed is dropped once nothing indexe
 	assert.deepEqual(await a.takeDue(), [])
 	assert.equal(await replicaA.exists(prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`), 0)
 })
+
+test('queue samples report indexed payload bytes, depth and the oldest overdue entry', async () => {
+	const { prefix, a, b } = queues()
+	const now = 100_000
+	const first = { ...entry(randomUUID(), now + 30), text: 'a\u{1f642}' }
+	const second = entry(randomUUID(), now + 3000)
+	const bytes = (item) => Buffer.byteLength(JSON.stringify(item))
+	const empty = { pending: 0, bytes: 0, oldestOverdueSeconds: 0 }
+	assert.deepEqual(await a.stats(now), empty)
+	assert.equal(await a.enqueue(first), 'OK')
+	assert.equal(await b.enqueue(second), 'OK')
+	await replicaA.hset(prefix, 'unindexed', 'old')
+	assert.deepEqual(await b.stats(now), { pending: 2, bytes: bytes(first) + bytes(second), oldestOverdueSeconds: 0 })
+	assert.deepEqual(await a.stats(now + 1280), { pending: 2, bytes: bytes(first) + bytes(second), oldestOverdueSeconds: 1.25 })
+	assert.equal((await b.takeDue(now + 1280))[0].id, first.id)
+	assert.deepEqual(await b.stats(now + 1280), { pending: 1, bytes: bytes(second), oldestOverdueSeconds: 0 })
+	assert.equal((await a.cancel(second.id)).id, second.id)
+	assert.deepEqual(await b.stats(now + 4000), empty)
+})
+
+test('taking and cancelling the same due entries returns each once', async () => {
+	const { prefix, a, b } = queues()
+	const entries = Array.from({ length: 10 }, () => entry(randomUUID(), 100))
+	for (const item of entries) assert.equal(await a.enqueue(item), 'OK')
+	const [first, taken, ...rest] = await Promise.all([
+		b.cancel(entries[0].id), a.takeDue(100), ...entries.slice(1).map(item => b.cancel(item.id))
+	])
+	const returned = [first, ...taken, ...rest].filter(Boolean).map(item => item.id).sort()
+	assert.deepEqual(returned, entries.map(item => item.id).sort())
+	assert.equal(await replicaA.exists(prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`), 0)
+})
+
+test('empty takes and purges clear stray queue bookkeeping', async () => {
+	for (const action of ['takeDue', 'purge']) {
+		const { prefix, a } = queues()
+		await replicaA.hset(`${prefix}:senders`, 'old-sender', 1)
+		await replicaA.hset(`${prefix}:owners`, 'old-id', 'old-sender')
+		if (action === 'purge') {
+			// More indexed ids than a single purge returns, as on a reduced cap.
+			await replicaA.zadd(`${prefix}:due`, 10, 'first', 20, 'second')
+			await createNotificationQueue(replicaA, prefix, { ...NOTIFICATION_QUEUE_LIMITS, entries: 1 }).purge()
+		} else await a.takeDue()
+		assert.equal(await replicaA.exists(`${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`), 0)
+	}
+})
+
+test('an expired queue releases its sender slots without a scheduler tick', async () => {
+	const { prefix } = queues()
+	const queue = createNotificationQueue(replicaA, prefix, { ...NOTIFICATION_QUEUE_LIMITS, perSender: 1, ttlSeconds: 1 })
+	const sender = randomUUID()
+	assert.equal(await queue.enqueue(entry(sender)), 'OK')
+	assert.equal(await queue.enqueue(entry(sender)), 'SENDER_FULL')
+	const end = Date.now() + 5000
+	while (await replicaA.exists(prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`)) {
+		assert.ok(Date.now() < end, 'all queue keys expire')
+		await new Promise(resolve => setTimeout(resolve, 50))
+	}
+	assert.equal(await queue.enqueue(entry(sender)), 'OK')
+})
+
+test('a take whose Redis reply is lost consumes the batch once', async () => {
+	const { prefix, a } = queues()
+	for (let i = 0; i < 3; i++) assert.equal(await a.enqueue(entry(randomUUID(), 100)), 'OK')
+	// Lose the reply after Redis has executed the command. A timeout alone
+	// cannot tell the caller which side of that boundary it happened on.
+	const lostReply = { eval: async (...args) => {
+		const reply = await replicaB.eval(...args)
+		assert.equal(reply.length, 3)
+		throw new Error('reply lost')
+	} }
+	await assert.rejects(createNotificationQueue(lostReply, prefix).takeDue(100), /reply lost/)
+	assert.deepEqual(await a.takeDue(100), [])
+	assert.equal(await replicaA.zcard(`${prefix}:due`), 0)
+})

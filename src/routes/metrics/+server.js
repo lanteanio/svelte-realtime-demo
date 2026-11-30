@@ -11,13 +11,20 @@
 import { error } from '@sveltejs/kit'
 import { metrics } from '$lib/server/metrics'
 
-export function GET({ request }) {
+import { redis } from '$lib/server/redis'
+import { createNotificationQueue } from '$lib/server/notification-queue'
+import { createNotificationQueueMetrics } from '$lib/server/notification-queue-metrics'
+
+const notificationQueueMetrics = createNotificationQueueMetrics(() => createNotificationQueue(redis.redis).stats())
+
+export async function GET({ request }) {
 	const expected = process.env.METRICS_SCRAPE_TOKEN
 	if (expected) {
 		const provided = request.headers.get('x-scrape-token')
 		if (provided !== expected) error(401, 'Unauthorized')
 	}
-	return new Response(metrics.serialize(), {
+	const notifications = await notificationQueueMetrics()
+	return new Response(metrics.serialize() + notifications, {
 		headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' }
 	})
 }

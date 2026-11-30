@@ -120,6 +120,47 @@ test.describe('cluster: /demos/notifications cross-replica', () => {
 		}
 	})
 
+	test('either replica reports a schedule in its queue metrics until cancellation', async ({ browser, request }) => {
+		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
+		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const a = await ctxA.newPage()
+		const b = await ctxB.newPage()
+		const headers = process.env.METRICS_SCRAPE_TOKEN ? { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN } : {}
+		async function sample(origin) {
+			const response = await request.get(origin + '/metrics', { headers })
+			expect(response.ok()).toBe(true)
+			const body = await response.text()
+			function value(name) {
+				const line = body.split('\n').find(line => line.startsWith('demo_notification_queue_' + name + ' '))
+				return line === undefined ? NaN : Number(line.split(' ')[1])
+			}
+			return { pending: value('entries'), bytes: value('bytes'), late: value('oldest_overdue_seconds') }
+		}
+		try {
+			await openAt(a, INSTANCE_A)
+			await openAt(b, INSTANCE_B)
+			await selectRecipient(a, await getMyId(b))
+			const empty = { pending: 0, bytes: 0, late: 0 }
+			await expect.poll(() => sample(INSTANCE_B)).toEqual(empty)
+			const text = 'metrics-' + RUN
+			await a.getByTestId('text-input').fill(text)
+			await a.getByTestId('schedule-input').fill('30')
+			await a.getByTestId('send-button').click()
+			const row = a.getByTestId('scheduled-item').filter({ hasText: text })
+			await expect(row).toBeVisible()
+			for (const origin of [INSTANCE_A, INSTANCE_B]) {
+				await expect.poll(async () => {
+					const { pending, bytes, late } = await sample(origin)
+					return pending === 1 && bytes > Buffer.byteLength(text) && late === 0
+				}).toBe(true)
+			}
+			await row.getByRole('button', { name: /cancel/i }).click()
+			await expect.poll(() => sample(INSTANCE_B)).toEqual(empty)
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxB.close()])
+		}
+	})
+
 	test('a schedule on replica A is drained by the cluster-singleton cron and fired into B', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
