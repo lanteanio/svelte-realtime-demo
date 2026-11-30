@@ -23,6 +23,7 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { DEMO_ORGS, isDemoOrg } from '$lib/server/orgs'
 import { topicDenial } from '$lib/server/subscribe-hooks'
 import { redis } from '$lib/server/redis'
 
@@ -91,7 +92,7 @@ async function pushEntry(orgSlug, entry) {
  */
 export async function purge(ctx) {
 	const counts = {}
-	for (const orgSlug of Object.keys(SEED_DATA)) {
+	for (const orgSlug of DEMO_ORGS) {
 		const raws = await redis.redis.lrange(auditKey(orgSlug), 0, -1)
 		await redis.redis.del(auditKey(orgSlug))
 		counts[orgSlug] = raws.length
@@ -105,18 +106,25 @@ export async function purge(ctx) {
 	return counts
 }
 
+function requireAuditAccess(ctx, orgSlug) {
+	if (!ctx.user?.org) throw new LiveError('UNAUTHENTICATED', 'No org set')
+	if (!isDemoOrg(orgSlug)) throw new LiveError('FORBIDDEN', 'Unknown organization')
+	if (topicDenial(TOPICS.demoAuditLog(orgSlug), ctx.user)) throw new LiveError('FORBIDDEN', `Not a ${orgSlug} employee`)
+}
+
 export const auditLog = live.stream(
 	(ctx, orgSlug) => TOPICS.demoAuditLog(orgSlug),
-	async (ctx, orgSlug) => getLog(orgSlug),
+	async (ctx, orgSlug) => {
+		requireAuditAccess(ctx, orgSlug)
+		return getLog(orgSlug)
+	},
 	{ merge: 'crud', key: 'id' }
 )
 
 export const myOrg = live(async (ctx) => ({ org: ctx.user?.org ?? null, name: ctx.user?.name ?? null }))
 
 export const appendEntry = live(async (ctx, orgSlug, action) => {
-	if (!ctx.user?.org) throw new LiveError('UNAUTHENTICATED', 'No org set')
-	// The same question the subscribe gate asks of the log's topic.
-	if (topicDenial(TOPICS.demoAuditLog(orgSlug), ctx.user)) throw new LiveError('FORBIDDEN', `Not a ${orgSlug} employee`)
+	requireAuditAccess(ctx, orgSlug)
 	const trimmed = String(action ?? '').trim().slice(0, 200)
 	if (!trimmed) throw new LiveError('VALIDATION', 'Action required')
 	const entry = {

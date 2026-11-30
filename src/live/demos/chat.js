@@ -96,6 +96,7 @@ export const chat = live.room({
 	// room that is not admitted never gets any of them.
 	guard: async (ctx, roomId) => {
 		requireRoomId(roomId)
+		if (topicDenial(TOPICS.demoChatRoom(roomId), ctx.user)) throw new LiveError('FORBIDDEN', 'Members only')
 		if (!(await chatRooms().admit(roomId))) throw roomsFull()
 	},
 	presence: (ctx) => ({ name: ctx.user.name, color: ctx.user.color })

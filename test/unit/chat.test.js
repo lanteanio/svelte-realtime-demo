@@ -113,3 +113,9 @@ test('purge empties exactly the indexed rooms, each in one call, without walking
 	assert.deepEqual(calls.published.map(([topic, , data]) => [topic, data.id]),
 		calls.emptied.map((roomId) => [`demos:chat:${roomId}`, `${roomId}-1`]))
 })
+
+test('members-only chat refuses the room guard before recording membership', async () => {
+	const { module, calls, ctx } = await chatModule()
+	await assert.rejects(module.chat.guard(ctx, 'private'), { code: 'FORBIDDEN' })
+	assert.deepEqual(calls.admits, [])
+})
