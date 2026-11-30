@@ -118,9 +118,19 @@ export function cursorFor(page, name) {
 
 export async function moveCursor(page, x, y) {
 	const canvas = page.getByTestId('mp-canvas')
+	// The headline input sits below the canvas, so a test that typed into it
+	// leaves the canvas partly scrolled out of the viewport. A pointer aimed at
+	// an off-screen point never reaches the page: the gesture stops at its last
+	// on-screen step, and that is what a peer shows.
+	await canvas.scrollIntoViewIfNeeded()
 	const box = await canvas.boundingBox()
 	if (!box) throw new Error('multiplayer canvas has no bounding box')
-	await page.mouse.move(box.x + box.width * x, box.y + box.height * y, { steps: 8 })
+	const target = { x: box.x + box.width * x, y: box.y + box.height * y }
+	const viewport = page.viewportSize()
+	if (viewport && (target.x < 0 || target.y < 0 || target.x >= viewport.width || target.y >= viewport.height)) {
+		throw new Error(`cursor target (${x}, ${y}) lands outside the viewport at (${target.x}, ${target.y})`)
+	}
+	await page.mouse.move(target.x, target.y, { steps: 8 })
 }
 
 export async function expectNoMultiplayerErrors(...pages) {
