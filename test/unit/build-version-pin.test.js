@@ -1274,13 +1274,13 @@ test('a version hash spelled like one of kit\'s other names still counts as a ha
 // launches node without options. It still uses an import hook, with
 // svelte-adapter-uws resolved to a stub that reads `out` when it is called and
 // defaults it as the real adapter does. The real adapter keeps it to itself.
-function adapterOutUnder(env) {
+function adapterOptionsUnder(env) {
 	const dir = mkdtempSync(join(tmpdir(), 'srd-adapter-out-'))
 	try {
 		const stub = join(dir, 'stub-adapter.mjs')
 		const hooks = join(dir, 'hooks.mjs')
 		const register = join(dir, 'register.mjs')
-		writeFileSync(stub, 'export default (opts = {}) => {\n\tconst { out = \'build\' } = opts\n\treturn { name: \'stub-adapter\', out }\n}\n')
+		writeFileSync(stub, 'export default (opts = {}) => {\n\tconst { out = \'build\' } = opts\n\treturn { name: \'stub-adapter\', out, websocket: opts.websocket }\n}\n')
 		writeFileSync(hooks, 'export async function resolve(specifier, context, next) {\n'
 			+ `\tif (specifier === 'svelte-adapter-uws') return { url: ${JSON.stringify(pathToFileURL(stub).href)}, shortCircuit: true }\n`
 			+ '\treturn next(specifier, context)\n}\n')
@@ -1290,7 +1290,7 @@ function adapterOutUnder(env) {
 		const probe = `process.argv = [process.execPath, ${JSON.stringify(fileURLToPath(new URL('../../node_modules/vite/bin/vite.js', import.meta.url)))}, 'build']\n`
 			+ 'process.execArgv.length = 0\n'
 			+ `const config = (await import(${JSON.stringify(configHref)})).default\n`
-			+ 'console.log(JSON.stringify({ stub: config.kit.adapter?.name === \'stub-adapter\', out: config.kit.adapter?.out ?? null }))'
+			+ 'console.log(JSON.stringify({ stub: config.kit.adapter?.name === \'stub-adapter\', out: config.kit.adapter?.out ?? null, websocket: config.kit.adapter?.websocket }))'
 		/** @type {NodeJS.ProcessEnv} */
 		const childEnv = buildEnvironment({ ...parentEnv, ...env, npm_lifecycle_event: 'build' })
 		childEnv.NODE_ENV ||= 'production'
@@ -1302,7 +1302,7 @@ function adapterOutUnder(env) {
 		assert.equal(result.status, 0, `evaluating svelte.config.js failed: ${result.stderr}`)
 		const seen = JSON.parse(result.stdout.trim().split('\n').at(-1))
 		assert.ok(seen.stub, 'svelte-adapter-uws must resolve to the stub, or the adapter\'s options cannot be read')
-		return seen.out
+		return seen
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
 	}
@@ -1321,11 +1321,17 @@ test('svelte.config.js hands the adapter the directory buildOutDir names', QUICK
 	// a config importing a named export of svelte-adapter-uws, which the stub
 	// does not have (the test then fails on the import).
 	for (const env of [{}, { BUILD_OUT_DIR: '' }, { BUILD_OUT_DIR: join('build-runs', 'x') }]) {
-		assert.equal(adapterOutUnder(env), buildOutDir(env), `under ${JSON.stringify(env)} the adapter must write where the check reads`)
+		assert.equal(adapterOptionsUnder(env).out, buildOutDir(env), `under ${JSON.stringify(env)} the adapter must write where the check reads`)
 	}
 	assert.equal(buildOutDir({}), 'build')
 	assert.equal(buildOutDir({ BUILD_OUT_DIR: '' }), 'build')
 	assert.equal(buildOutDir({ BUILD_OUT_DIR: 'build-runs/x' }), 'build-runs/x')
+})
+
+test('the production build passes finite upgrade and live connection limits to the adapter', QUICK, () => {
+	const { websocket } = adapterOptionsUnder({ BUILD_OUT_DIR: 'build', SRD_LOCAL_LOAD_TEST: '1' })
+	assert.equal(websocket.upgradeRateLimit, 100)
+	assert.equal(websocket.upgradeAdmission.maxConnections, 2000)
 })
 
 test('an empty version is replaced, not passed through', QUICK, async () => {
