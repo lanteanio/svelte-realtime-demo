@@ -8,6 +8,7 @@
  * The adapter calls them automatically - you just export the right names.
  */
 
+import { registerDiagnosticSocket, reportSocketDiagnostic } from '$lib/server/socket-diagnostics'
 import v8 from 'node:v8'
 import path from 'node:path'
 import os from 'node:os'
@@ -66,18 +67,7 @@ process.on('SIGUSR2', () => {
 	}
 })
 
-const _asyncWarningAt = new Map()
 let stopPressureTicker = () => {}
-
-function reportAsyncFailure(label, error) {
-	const now = Date.now()
-	if (now - (_asyncWarningAt.get(label) ?? 0) < 5000) return
-	_asyncWarningAt.set(label, now)
-	console.warn(`[realtime] ${label} degraded`, {
-		name: error?.name,
-		code: error?.code
-	})
-}
 
 /**
  * Run an extension hook from an adapter hook that is synchronous. Hooks that
@@ -85,14 +75,14 @@ function reportAsyncFailure(label, error) {
  * allocation-free; the Promise wrapper and .catch are attached only when a hook
  * actually returns a thenable, so a real async rejection is still observed.
  */
-function bestEffort(label, operation) {
+function bestEffort(label, operation, ws) {
 	try {
 		const result = operation()
 		if (result && typeof result.then === 'function') {
-			result.catch((error) => reportAsyncFailure(label, error))
+			result.catch((error) => reportSocketDiagnostic(label, ws, error))
 		}
 	} catch (error) {
-		reportAsyncFailure(label, error)
+		reportSocketDiagnostic(label, ws, error)
 	}
 }
 
@@ -100,7 +90,7 @@ async function awaitBestEffort(label, operation) {
 	try {
 		return await operation()
 	} catch (error) {
-		reportAsyncFailure(label, error)
+		reportSocketDiagnostic(label, null, error)
 	}
 }
 
@@ -453,19 +443,20 @@ export function open(ws, ctx) {
 	// closed here and joins nothing.
 	if (!sessionRevocation.track(ws)) return
 	const { platform } = ctx
+	registerDiagnosticSocket(ws, platform)
 	// Put the connection into the pub/sub bus's `systemChannel`
 	// subscriber set via `platform.subscribe` (which bypasses the
 	// wire-level `__`-deny gate). Without this, the bus publishes
 	// degraded / recovered events into an empty set and the layout's
 	// `{#if $health === 'degraded'}` banner is silently dead. Required
 	// as of `svelte-adapter-uws-extensions@0.5.0-next.13`.
-	bestEffort('Redis bus open hook', () => bus.hooks.open(ws, ctx))
-	bestEffort('global presence join', () => presence.join(ws, 'global', platform))
+	bestEffort('Redis bus open hook', () => bus.hooks.open(ws, ctx), ws)
+	bestEffort('global presence join', () => presence.join(ws, 'global', platform), ws)
 	// Register the connection in realtime's local push registry (so
 	// live.push routes via platform.request) and in the cluster registry
 	// (so cross-instance pushes find this user via Redis).
 	pushHooks.open(ws, ctx)
-	bestEffort('connection registry open hook', () => registry.hooks.open(ws, ctx))
+	bestEffort('connection registry open hook', () => registry.hooks.open(ws, ctx), ws)
 }
 
 /**
@@ -510,8 +501,8 @@ function joinPlugins(ws, wireTopic, ctx, label) {
 	// must not delegate to a plugin subscribe hook and turn an observer into a
 	// participant. The shared helper also recognizes the managed role topics.
 	if (usesExplicitBoardPresenceLifecycle(wireTopic)) return
-	bestEffort(`presence ${label} hook`, () => presence.hooks.subscribe(ws, wireTopic, ctx))
-	bestEffort(`cursor ${label} hook`, () => cursor.hooks.subscribe(ws, wireTopic, ctx))
+	bestEffort(`presence ${label} hook`, () => presence.hooks.subscribe(ws, wireTopic, ctx), ws)
+	bestEffort(`cursor ${label} hook`, () => cursor.hooks.subscribe(ws, wireTopic, ctx), ws)
 }
 
 /**
@@ -568,9 +559,9 @@ export function unsubscribe(ws, topic, ctx) {
 	// The app owns this adapter hook, so it must explicitly chain realtime's
 	// managed-topic drain (room presence, enumeration, and owner succession).
 	// Extension presence cleanup is separate and remains topic-specific below.
-	bestEffort('realtime unsubscribe hook', () => realtimeUnsubscribe(ws, topic, ctx))
+	bestEffort('realtime unsubscribe hook', () => realtimeUnsubscribe(ws, topic, ctx), ws)
 	if (usesExplicitBoardPresenceLifecycle(topic)) return
-	bestEffort('presence unsubscribe hook', () => presence.hooks.unsubscribe(ws, topic, ctx))
+	bestEffort('presence unsubscribe hook', () => presence.hooks.unsubscribe(ws, topic, ctx), ws)
 }
 
 /**
@@ -588,8 +579,8 @@ export function unsubscribe(ws, topic, ctx) {
  */
 export const close = connectionMetricsHook(metrics, (ws, ctx) => {
 	sessionRevocation.untrack(ws)
-	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx))
-	bestEffort('cursor close hook', () => cursor.hooks.close(ws, ctx))
+	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx), ws)
+	bestEffort('cursor close hook', () => cursor.hooks.close(ws, ctx), ws)
 	// Pass ctx so pushHooks.close routes through the realtime close
 	// that drains stream-subscription bookkeeping (silent-topic
 	// watchdogs, _topicWsCounts, __onUnsubscribe callbacks). Without
@@ -597,7 +588,7 @@ export const close = connectionMetricsHook(metrics, (ws, ctx) => {
 	// push-only and the silent-topic watchdog never disarms when test
 	// pages close, producing 30s-delayed warning floods.
 	pushHooks.close(ws, ctx)
-	bestEffort('connection registry close hook', () => registry.hooks.close(ws, ctx))
+	bestEffort('connection registry close hook', () => registry.hooks.close(ws, ctx), ws)
 	// Per-demo cleanup that needs WS context (most demos use Redis
 	// for state and don't need a close hook; chaos.js keeps a
 	// per-user state Map in-process that would orphan on disconnect).
@@ -661,14 +652,18 @@ export const message = createMessage({
 		let parsed
 		try { parsed = JSON.parse(_unhandledDecoder.decode(data)) } catch { return }
 		if (!parsed || typeof parsed !== 'object') return
+		if (typeof parsed.type !== 'string') {
+			reportSocketDiagnostic('extension message', ws, null, true)
+			return
+		}
 		if (parsed.type === 'cursor-snapshot' && typeof parsed.topic === 'string') {
 			// The installed cursor hook starts this Promise without returning it;
 			// dispatch directly so an outage cannot become an unhandled rejection.
-			bestEffort('cursor snapshot hook', () => cursor.snapshot(ws, parsed.topic, platform))
+			bestEffort('cursor snapshot hook', () => cursor.snapshot(ws, parsed.topic, platform), ws)
 		} else {
-			bestEffort('cursor message hook', () => cursor.hooks.message(ws, { data: parsed, platform }))
+			bestEffort('cursor message hook', () => cursor.hooks.message(ws, { data: parsed, platform }), ws)
 		}
-		bestEffort('presence message hook', () => presence.hooks.message(ws, { data: parsed, platform }))
+		bestEffort('presence message hook', () => presence.hooks.message(ws, { data: parsed, platform }), ws)
 	}
 })
 
