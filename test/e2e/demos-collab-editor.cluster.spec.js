@@ -28,7 +28,7 @@ async function selectRange(locator, start, end) {
 test.describe('cluster: /demos/collab-editor cross-replica', () => {
 	test.skip(!process.env.INSTANCE_B, 'requires INSTANCE_B (two instances on shared Redis/Postgres)')
 
-	test('the shared document and character counts converge in both directions', async ({ browser }) => {
+	test('edits converge in both directions and a late visitor hydrates the final document', async ({ browser }) => {
 		test.setTimeout(90_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
@@ -56,13 +56,24 @@ test.describe('cluster: /demos/collab-editor cross-replica', () => {
 			}
 
 			// Reverse direction proves B is not merely rendering A's local echo.
-			const prefixed = `PREFIX ${initial}`
+			const prefixed = `PREFIX ${Date.now()} ${initial}`
 			await b.getByTestId('collab-offset-textarea').fill(prefixed)
 			for (const page of [a, b]) {
 				await expect(page.getByTestId('collab-offset-textarea')).toHaveValue(prefixed, { timeout: 10_000 })
 				await expect(page.getByTestId('collab-crdt-textarea')).toHaveValue(prefixed, { timeout: 10_000 })
 				await expect(page.getByTestId('collab-doc-length')).toHaveText(`${prefixed.length} chars`, { timeout: 10_000 })
 			}
+			// A new visitor on A must hydrate B's last edit without another edit
+			// or a browser cache from either of the connected participants.
+			const lateContext = await browser.newContext({ baseURL: INSTANCE_A })
+			try {
+				const late = await lateContext.newPage()
+				await openAt(late, INSTANCE_A)
+				await expect(late.getByTestId('collab-offset-textarea')).toHaveValue(prefixed)
+				await expect(late.getByTestId('collab-crdt-textarea')).toHaveValue(prefixed)
+				await expect(late.getByTestId('collab-doc-length')).toHaveText(`${prefixed.length} chars`)
+				await expect(late.getByTestId('collab-error')).toHaveCount(0)
+			} finally { await lateContext.close() }
 			await expect(a.getByTestId('collab-error')).toHaveCount(0)
 			await expect(b.getByTestId('collab-error')).toHaveCount(0)
 		} finally {
