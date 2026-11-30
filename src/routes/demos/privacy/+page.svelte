@@ -104,38 +104,14 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Aggregate privacy: k-anonymity + differential privacy</h1>
-		<p class="text-sm opacity-70 mt-1" data-testid="pv-lede">
-			Pick a mood below. The raw card moves at once; the protected one
-			stays put until three distinct people have submitted this round,
-			then publishes with noise added.
-		</p>
-		<details class="text-sm opacity-70 mt-1">
-			<!-- The spec text used to be nine lines of prose above the only
-			     control, so on every phone rung the page opened with a wall of
-			     text and no visible action. The one-line lede leads; the
-			     mechanism is one tap away for whoever wants it. -->
-			<summary class="cursor-pointer" data-testid="pv-mechanism-toggle">How the two aggregates differ</summary>
-			<p class="mt-1">
-			One "team mood" source topic, two <code>live.aggregate</code> exports with
-			identical reducers. The raw one publishes exact values on every submission.
-			The protected one declares <code>privacy: &#123; k: 3, epsilon: 1.0, noise:
-			'laplace', strategy: 'hybrid' &#125;</code>: below 3 distinct contributors in
-			the current one-minute round it simply <strong>does not move</strong> - the
-			last published value is held, never replaced with a null or a marker, because
-			the drop below k is itself the signal k-anonymity hides. At k it publishes
-			with calibrated Laplace noise.
-			</p>
-		</details>
-		{#if me}
-			<p class="text-xs opacity-50 mt-1">
-				Submitting as
-				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
-				<strong>{me.name}</strong>
-			</p>
-		{/if}
 	</header>
 
-	<!-- Mood picker -->
+	<!-- Mood picker. It follows the title directly, ahead of all prose, so
+	     the only text above the page's one action is the title and this
+	     card's heading. That holds the first button on the first screen of
+	     a 390px-tall landscape phone, where a wide system font runs the
+	     title to two lines and leaves no room for a paragraph between the
+	     two. The identity line sits under the buttons for the same reason. -->
 	<section class="card bg-base-200" data-testid="pv-picker-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">How is your day?</h2>
@@ -161,6 +137,13 @@
 				{/each}
 			</div>
 			<p class="text-xs opacity-70">Each submission feeds both aggregates.</p>
+			{#if me}
+				<p class="text-xs opacity-50">
+					Submitting as
+					<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
+					<strong>{me.name}</strong>
+				</p>
+			{/if}
 			{#if submittedScore !== null}
 				<p class="text-xs opacity-60" data-testid="pv-submit-note">
 					Submitted {submittedScore}/5. Submit again anytime - every event counts,
@@ -192,6 +175,29 @@
 			{/if}
 		</div>
 	</section>
+
+	<!-- What the two cards below will do, read after the action rather than
+	     before it. The mechanism stays one tap away for whoever wants it. -->
+	<div>
+		<p class="text-sm opacity-70" data-testid="pv-lede">
+			Pick a mood above. The raw card moves at once; the protected one
+			stays put until three distinct people have submitted this round,
+			then publishes with noise added.
+		</p>
+		<details class="text-sm opacity-70 mt-1">
+			<summary class="cursor-pointer" data-testid="pv-mechanism-toggle">How the two aggregates differ</summary>
+			<p class="mt-1">
+			One "team mood" source topic, two <code>live.aggregate</code> exports with
+			identical reducers. The raw one publishes exact values on every submission.
+			The protected one declares <code>privacy: &#123; k: 3, epsilon: 1.0, noise:
+			'laplace', strategy: 'hybrid' &#125;</code>: below 3 distinct contributors in
+			the current one-minute round it simply <strong>does not move</strong> - the
+			last published value is held, never replaced with a null or a marker, because
+			the drop below k is itself the signal k-anonymity hides. At k it publishes
+			with calibrated Laplace noise.
+			</p>
+		</details>
+	</div>
 
 	<!-- Raw vs protected -->
 	<div class="grid grid-cols-1 @2xl:grid-cols-2 gap-4">

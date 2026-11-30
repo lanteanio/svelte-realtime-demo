@@ -55,8 +55,9 @@ test.describe('/demos/privacy', () => {
 			await expect(page.getByTestId(`pv-mood-label-${score}`)).toHaveText(label)
 			await expect(button).toHaveAttribute('aria-label', `${label} - ${score} of 5`)
 		}
-		// The action leads on a phone; the spec prose is one tap away.
-		await expect(page.getByTestId('pv-lede')).toContainText('Pick a mood below')
+		// The action leads, with the lede under it pointing back up; the spec
+		// prose is one tap away.
+		await expect(page.getByTestId('pv-lede')).toContainText('Pick a mood above')
 		await expect(page.getByTestId('pv-mechanism-toggle')).toBeVisible()
 		await expect(page.getByTestId('pv-invite')).toBeEnabled()
 		await expect(page.getByTestId('pv-raw-card')).toContainText('exact, every event')
@@ -262,6 +263,20 @@ test.describe('/demos/privacy', () => {
 					page.getByTestId('pv-submit-1'),
 					`the first mood button is not fully inside the first viewport at ${width}x${height}`
 				).toBeInViewport({ ratio: 1 })
+				// The button's place comes from the order, not from the prose
+				// happening to be short: the lede and the mechanism toggle are
+				// drawn after the picker. A narrow system font fits a paragraph
+				// above the picker inside this viewport as well, so the button's
+				// position alone does not notice one placed there, while a wide
+				// font puts the button under the fold.
+				const picker = await page.getByTestId('pv-picker-section').boundingBox()
+				for (const testid of ['pv-lede', 'pv-mechanism-toggle']) {
+					const prose = await page.getByTestId(testid).boundingBox()
+					expect(
+						prose.y,
+						`${testid} is not below the picker at ${width}x${height}`
+					).toBeGreaterThanOrEqual(picker.y + picker.height)
+				}
 			} finally {
 				await context.close()
 			}
