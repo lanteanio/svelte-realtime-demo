@@ -24,9 +24,14 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { metrics } from '$lib/server/metrics'
 import { redis } from '$lib/server/redis'
 import { createTodosStore } from '$lib/server/todos-store'
 import { FORCED_FAIL_DELAY_MS } from './todos-rollback.shared.js'
+
+const full = metrics.counter('demo_todos_capacity_refusals_total', 'New todos refused at capacity.')
+const purged = metrics.counter('demo_todos_purged_rows_total', 'Rows removed by todo purges.')
+const missed = metrics.counter('demo_todos_deletion_publish_failures_total', 'Todo deletion notices that could not be published.')
 
 const TODOS_KEY = 'demos:todos'
 
@@ -53,16 +58,7 @@ async function forcedRejection() {
 	throw new LiveError('FORCED', 'Force-fail is on')
 }
 
-async function listTodos() {
-	const raws = await redis.redis.hvals(TODOS_KEY)
-	const out = []
-	for (const raw of raws) {
-		try { out.push(JSON.parse(raw)) } catch { /* skip corrupt */ }
-	}
-	return out
-}
-
-export const todosStream = live.stream(TOPICS.demoTodos, async () => listTodos(), {
+export const todosStream = live.stream(TOPICS.demoTodos, () => todos().list(), {
 	merge: 'crud',
 	key: 'id'
 })
@@ -75,7 +71,12 @@ export const addTodo = live(async (ctx, { id, text, forceFail }) => {
 		throw new LiveError('VALIDATION', 'Invalid id')
 	}
 	const todo = { id, text: trimmed, done: false, ts: Date.now() }
-	if (await todos().add(todo) === 'FULL') throw new LiveError('FULL', 'Todos list full')
+	const result = await todos().add(todo)
+	if (result === 'FULL') {
+		full.inc()
+		throw new LiveError('FULL', 'Todos list full')
+	}
+	if (result === 'EXISTS') throw new LiveError('CONFLICT', 'Todo id already exists')
 	ctx.publish(TOPICS.demoTodos, 'created', todo)
 	return todo
 })
@@ -83,6 +84,7 @@ export const addTodo = live(async (ctx, { id, text, forceFail }) => {
 export const toggleTodo = live(async (ctx, { id, forceFail }) => {
 	if (forceFail) await forcedRejection()
 	const todo = typeof id === 'string' ? await todos().toggle(id) : null
+	if (todo === false) throw new LiveError('CONFLICT', 'Todo changed. Try again.')
 	if (!todo) throw new LiveError('NOT_FOUND', 'Todo not found')
 	ctx.publish(TOPICS.demoTodos, 'updated', todo)
 	return todo
@@ -91,23 +93,29 @@ export const toggleTodo = live(async (ctx, { id, forceFail }) => {
 export const removeTodo = live(async (ctx, { id, forceFail }) => {
 	if (forceFail) await forcedRejection()
 	const todo = typeof id === 'string' ? await todos().remove(id) : null
+	if (todo === false) throw new LiveError('CONFLICT', 'Todo changed. Try again.')
 	if (!todo) throw new LiveError('NOT_FOUND', 'Todo not found')
 	ctx.publish(TOPICS.demoTodos, 'deleted', todo)
 	return todo
 })
 
-/**
- * Wipe the todos hash. The read and the delete are one script, so a
- * 'deleted' goes out for exactly the todos that were removed: an add
- * racing the purge is either removed and announced, or stays.
- */
-export async function purge(ctx) {
-	const removed = await todos().purge()
-	for (const todo of removed) ctx.publish(TOPICS.demoTodos, 'deleted', todo)
-	return { todos: removed.length }
+/** Clear one bounded batch, including rows left by older versions. */
+async function clearBatch(ctx) {
+	const { removed, remaining } = await todos().purge()
+	let failures = 0
+	for (const todo of removed) {
+		try { await ctx.publish(TOPICS.demoTodos, 'deleted', todo) }
+		catch { failures++ }
+	}
+	if (removed.length) purged.inc({}, removed.length)
+	if (failures) missed.inc({}, failures)
+	return { cleared: removed.length, remaining, failedAnnouncements: failures }
 }
 
-export const clearAll = live(async (ctx) => {
-	const result = await purge(ctx)
-	return { cleared: result.todos }
-})
+// Keep the row count in the shared purge summary's existing shape.
+export async function purge(ctx) {
+	const { cleared } = await clearBatch(ctx)
+	return { todos: cleared }
+}
+
+export const clearAll = live((ctx) => clearBatch(ctx))

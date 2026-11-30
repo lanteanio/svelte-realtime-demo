@@ -57,6 +57,7 @@
 	// `toasts.find(...)`, so it is already the proxy and compares equal. Only a
 	// lone toast - one error, never repeated - was stranded.
 	let toasts = $state([])
+	let remainingAfterClear = $state(0)
 	const dropToast = (id) => { toasts = toasts.filter((t) => t.id !== id) }
 	function pushToast(label, cause) {
 		const existing = toasts.find((t) => t.cause === cause)
@@ -131,7 +132,11 @@
 
 	async function handleClear() {
 		if (!confirmDestructive('Clear the shared todo list?')) return
-		await tryMutate('Clear all', () => clearAll())
+		await tryMutate('Clear all', async () => {
+			const result = await clearAll()
+			remainingAfterClear = result.remaining ?? 0
+			if (result.failedAnnouncements) pushToast('Clear all', 'Some changes could not be sent. Reload to refresh the list.')
+		})
 	}
 </script>
 
@@ -201,12 +206,15 @@
 		<div class="card-body py-3">
 			<div class="flex justify-between items-center">
 				<h2 class="section-title card-title">Todos ({todos.length})</h2>
-				{#if todos.length > 0}
+				{#if todos.length > 0 || remainingAfterClear > 0}
 					<button class="btn btn-outline btn-error btn-xs" onclick={handleClear} data-testid="clear-button">
 						Clear all
 					</button>
 				{/if}
 			</div>
+			{#if remainingAfterClear > 0}
+				<p class="text-sm" role="status">{remainingAfterClear} todos remained after the last clear. Clear again to continue.</p>
+			{/if}
 			<ul class="space-y-1 text-sm" data-testid="todos" data-hydrated={hydrated}>
 				{#each todos as todo (todo.id)}
 					<li class="flex items-center gap-2">

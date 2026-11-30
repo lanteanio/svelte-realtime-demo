@@ -6,14 +6,14 @@ import { parseAst } from 'vite'
 // Evaluate the real module with its imports replaced. The store's scripts
 // run against real Redis in test/redis/todos-store.test.js; here they
 // record what the handlers ask of them.
-async function todosModule({ addOutcome = 'OK', toggled = null, removed = null, purged = [] } = {}) {
-	const calls = { store: [], direct: [], published: [] }
+async function todosModule({ addOutcome = 'OK', toggled = null, removed = null, purged = [], remaining = 0 } = {}) {
+	const calls = { store: [], direct: [], published: [], metrics: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const store = {
 		add: async (todo) => { calls.store.push(['add', todo.id]); return addOutcome },
 		toggle: async (id) => { calls.store.push(['toggle', id]); return toggled },
 		remove: async (id) => { calls.store.push(['remove', id]); return removed },
-		purge: async () => { calls.store.push(['purge']); return purged }
+		purge: async () => { calls.store.push(['purge']); return { removed: purged, remaining } }
 	}
 	// Direct hash commands only exist so that a handler bypassing the store
 	// still runs and fails on its outcome rather than here.
@@ -26,6 +26,7 @@ async function todosModule({ addOutcome = 'OK', toggled = null, removed = null, 
 		}
 	}
 	const deps = {
+		metrics: { counter(name) { return { inc: (_labels, count = 1) => calls.metrics.push([name, count]) } } },
 		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader }),
 		LiveError,
 		TOPICS: { demoTodos: 'todos' },
@@ -51,6 +52,7 @@ test('an add the store finds over the cap is refused and announces nothing', asy
 	const { module, calls, ctx } = await todosModule({ addOutcome: 'FULL' })
 	await assert.rejects(module.addTodo(ctx, { id: 'todo-1', text: 'buy milk' }), { code: 'FULL' })
 	assert.deepEqual(calls.store, [['add', 'todo-1']])
+	assert.deepEqual(calls.metrics, [['demo_todos_capacity_refusals_total', 1]])
 	assert.deepEqual(calls.direct, [])
 	assert.deepEqual(calls.published, [])
 })
@@ -88,4 +90,23 @@ test('purge announces exactly what the store removed', async () => {
 	assert.deepEqual(await module.purge(ctx), { todos: 2 })
 	assert.deepEqual(calls.direct, [])
 	assert.deepEqual(calls.published.map(([, event, data]) => [event, data.id]), [['deleted', 'a'], ['deleted', 'b']])
+})
+
+test('adding a duplicate ID leaves the existing item alone and publishes nothing', async () => {
+	const { module, calls, ctx } = await todosModule({ addOutcome: 'EXISTS' })
+	await assert.rejects(module.addTodo(ctx, { id: 'existing', text: 'different' }), { code: 'CONFLICT' })
+	assert.deepEqual(calls.published, [])
+	assert.deepEqual(calls.metrics, [])
+})
+
+test('purge continues publishing after a delivery failure and exposes the result', async () => {
+	const { module, calls } = await todosModule({ purged: [{ id: 'a' }, { id: 'b' }], remaining: 2 })
+	const attempts = []
+	const ctx = { async publish(_topic, _event, item) {
+		attempts.push(item.id)
+		if (item.id === 'a') throw Error('injected delivery failure')
+	} }
+	assert.deepEqual(await module.clearAll(ctx), { cleared: 2, remaining: 2, failedAnnouncements: 1 })
+	assert.deepEqual(attempts, ['a', 'b'])
+	assert.deepEqual(calls.metrics, [['demo_todos_purged_rows_total', 2], ['demo_todos_deletion_publish_failures_total', 1]])
 })

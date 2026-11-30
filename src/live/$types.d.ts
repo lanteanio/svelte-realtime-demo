@@ -404,7 +404,7 @@ declare module "$live/demos/todos-rollback" {
   export const toggleTodo: (...args: any[]) => Promise<any>;
   export const removeTodo: (...args: any[]) => Promise<any>;
   export const clearAll: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "FORCED" | "FULL" | "NOT_FOUND" | "VALIDATION";
+  export type ErrorCode = "CONFLICT" | "FORCED" | "FULL" | "NOT_FOUND" | "VALIDATION";
   export const todosStream: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const empty: CurrentReadable<undefined>;
 }

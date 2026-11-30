@@ -174,9 +174,27 @@ test.describe('/demos/todos-rollback', () => {
 		await expect(li).toHaveCount(0, { timeout: 10_000 })
 	})
 
-	test('Clear all empties the list', async ({ page }) => {
+	test('Clear all empties the list and reports its confirmed result', async ({ page, request }) => {
+		let clearReply
+		page.on('websocket', (socket) => socket.on('framereceived', ({ payload }) => {
+			let frame
+			try { frame = JSON.parse(String(payload)) } catch { return }
+			if (frame.topic !== '__rpc') return
+			for (const reply of frame.data?.batch ?? [frame.data]) {
+				if (reply?.ok && reply.data?.cleared === 2) clearReply = reply.data
+			}
+		}))
 		await open(page)
 		await clearAll(page)
+		async function purgedRows() {
+			const headers = process.env.METRICS_SCRAPE_TOKEN ? { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN } : {}
+			const response = await request.get('/metrics', { headers })
+			expect(response.ok()).toBe(true)
+			const match = (await response.text()).match(/^demo_todos_purged_rows_total (\d+)$/m)
+			return match ? Number(match[1]) : 0
+		}
+		const before = await purgedRows()
+		clearReply = undefined
 		for (const t of [uniq('clear-a'), uniq('clear-b')]) {
 			await page.getByTestId('todo-input').fill(t)
 			await page.getByTestId('add-button').click()
@@ -184,6 +202,8 @@ test.describe('/demos/todos-rollback', () => {
 		}
 		await confirmAndClick(page.getByTestId('clear-button'))
 		await expect(page.getByTestId('todos')).toContainText(/No todos yet/i, { timeout: 10_000 })
+		await expect.poll(() => clearReply).toEqual({ cleared: 2, remaining: 0, failedAnnouncements: 0 })
+		await expect.poll(purgedRows).toBe(before + 2)
 	})
 
 	test('a forced add rolls back and surfaces a FORCED error toast', async ({ page }) => {

@@ -1,58 +1,42 @@
-/**
- * The shared todo list behind /demos/todos-rollback: one Redis hash keyed
- * by todo id.
- *
- * Each operation is one script. The cap is checked by the same call that
- * inserts, so replicas racing for the last slot cannot both take it; a
- * toggle only rewrites a todo that still exists, so it cannot bring back
- * one a concurrent remove or purge deleted; and remove and purge return
- * exactly what they deleted, so the 'deleted' events match the store.
- *
- * No `$lib` imports: the Redis integration suite runs this module directly.
- */
-
+/** Shared Redis hash for /demos/todos-rollback. */
 export const TODOS_LIMITS = Object.freeze({ todos: 200 })
 
-// KEYS[1] todos. ARGV: id, todo JSON, cap. Re-adding an existing id
-// replaces it without counting against the cap.
-export const ADD_TODO = `
-if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[3]) then
-	return 'FULL'
-end
+const ADD_TODO = `
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) ~= 0 then return 'EXISTS' end
+if redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[3]) then return 'FULL' end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 return 'OK'
 `
 
-// ARGV: id. Returns the updated todo, or nil when it no longer exists.
-export const TOGGLE_TODO = `
-local raw = redis.call('HGET', KEYS[1], ARGV[1])
-if not raw then return nil end
-local ok, todo = pcall(cjson.decode, raw)
-if not ok or type(todo) ~= 'table' then return nil end
-todo.done = not todo.done
-local updated = cjson.encode(todo)
-redis.call('HSET', KEYS[1], ARGV[1], updated)
-return updated
+// JavaScript can read all JSON previously written by this demo, including
+// escaped lone surrogates. Commit the edit only to the exact value it read.
+const CHANGE_TODO = `
+if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+if ARGV[3] then redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+else redis.call('HDEL', KEYS[1], ARGV[1]) end
+return 1
 `
 
-// ARGV: id. Returns the removed todo, or nil.
-export const REMOVE_TODO = `
-local raw = redis.call('HGET', KEYS[1], ARGV[1])
-if not raw then return nil end
-redis.call('HDEL', KEYS[1], ARGV[1])
-return raw
+// An old release could exceed the cap. Even then, each loader and cleanup
+// receives at most one batch. A normal clear removes the whole current hash.
+const READ_ROWS = `
+local size = redis.call('HLEN', KEYS[1])
+local cap = tonumber(ARGV[1])
+local rows
+if size > cap then rows = redis.call('HRANDFIELD', KEYS[1], cap, 'WITHVALUES')
+else rows = redis.call('HGETALL', KEYS[1]) end
 `
 
-// Returns every removed todo.
-export const PURGE_TODOS = `
-local raws = redis.call('HVALS', KEYS[1])
-redis.call('DEL', KEYS[1])
-return raws
+const PURGE_TODOS = READ_ROWS + `
+for i = 1, #rows, 2 do redis.call('HDEL', KEYS[1], rows[i]) end
+return {rows, size - #rows / 2}
 `
 
 function parse(raw) {
-	if (typeof raw !== 'string') return null
-	try { return JSON.parse(raw) } catch { return null }
+	try {
+		const todo = JSON.parse(raw)
+		return typeof todo?.id === 'string' ? todo : null
+	} catch { return null }
 }
 
 /**
@@ -60,23 +44,41 @@ function parse(raw) {
  * @param {string} key
  */
 export function createTodosStore(client, key, limits = TODOS_LIMITS) {
+	async function change(id, remove) {
+		for (let attempt = 0; attempt < 16; attempt++) {
+			const raw = await client.hget(key, id)
+			if (raw === null) return null
+			const todo = parse(raw)
+			// Old hash fields containing lone surrogates were UTF-8 encoded
+			// by the Redis client. Match the logical id in the stored value.
+			if (todo && todo.id !== id) return null
+			if (!todo && !remove) return null
+			const next = remove ? todo ?? { id } : { ...todo, done: !todo.done }
+			const args = remove ? [id, raw] : [id, raw, JSON.stringify(next)]
+			if (await client.eval(CHANGE_TODO, 1, key, ...args)) return next
+		}
+		return false
+	}
 	return {
-		/** Resolves 'OK', or 'FULL' when the list is at its cap. */
+		async list() {
+			const rows = /** @type {string[]} */ (await client.eval(READ_ROWS + 'return rows', 1, key, limits.todos))
+			const todos = []
+			for (let i = 1; i < rows.length; i += 2) {
+				const todo = parse(rows[i])
+				if (todo) todos.push(todo)
+			}
+			return todos
+		},
 		async add(todo) {
-			return /** @type {'OK' | 'FULL'} */ (await client.eval(ADD_TODO, 1, key, todo.id, JSON.stringify(todo), limits.todos))
+			return /** @type {'OK' | 'EXISTS' | 'FULL'} */ (await client.eval(ADD_TODO, 1, key, todo.id, JSON.stringify(todo), limits.todos))
 		},
-		/** Flip `done`; resolves the updated todo, or null when it is gone. */
-		async toggle(id) {
-			return parse(await client.eval(TOGGLE_TODO, 1, key, id))
-		},
-		/** Resolves the removed todo, or null when it was not there. */
-		async remove(id) {
-			return parse(await client.eval(REMOVE_TODO, 1, key, id))
-		},
-		/** Remove every todo; resolves the removed todos. */
+		toggle(id) { return change(id, false) },
+		remove(id) { return change(id, true) },
 		async purge() {
-			const raws = /** @type {string[]} */ (await client.eval(PURGE_TODOS, 1, key))
-			return raws.map(parse).filter((todo) => todo !== null)
+			const [rows, remaining] = /** @type {[string[], number]} */ (await client.eval(PURGE_TODOS, 1, key, limits.todos))
+			const removed = []
+			for (let i = 0; i < rows.length; i += 2) removed.push(parse(rows[i + 1]) ?? { id: rows[i] })
+			return { removed, remaining }
 		}
 	}
 }
