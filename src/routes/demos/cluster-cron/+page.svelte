@@ -63,11 +63,11 @@
 		if (!ts) return ''
 		const d = new Date(ts)
 		if (Number.isNaN(d.getTime())) return ''
-		// The tick log renders times into a fixed 80px column. A bare
+		// The tick log's time column is laid out for eight characters. A bare
 		// toLocaleTimeString() is 8 chars in 24h locales but "9:56:31 PM" in
-		// 12-hour ones, which overflows the column; forcing two-digit h23
-		// fields keeps the visitor's separator while bounding every locale's
-		// output to the column's capacity.
+		// 12-hour ones; forcing two-digit h23 fields keeps the visitor's
+		// separator while giving every locale the same eight, so the column
+		// has one width wherever the page is read.
 		return d.toLocaleTimeString(undefined, {
 			hourCycle: 'h23',
 			hour: '2-digit',
@@ -148,16 +148,28 @@
 					     exact label that clipped at 320px. The mapping is stated once
 					     in the legend below instead. -->
 					<p class="text-xs opacity-60" data-testid="tick-legend">Highlighted badge = this instance.</p>
-					<ul class="space-y-1 max-h-96 overflow-y-auto pr-1" data-testid="cluster-cron-ticks-list">
+					<!-- The log is one grid and every row a subgrid of it, so the
+					     columns are tracks sized by what they hold instead of fixed
+					     widths squeezed until the row fits. The sequence number is a
+					     counter that never resets, so its track grows with it, and
+					     the badge is set in the system font, whose width the page
+					     does not choose. Below the 28rem rung the badge takes the
+					     row's second line: a phone column is too narrow for an
+					     eight-digit sequence, the time and the badge side by side in
+					     a wide font, and each line on its own fits with room to
+					     spare. From that rung up the three share a line, with the
+					     first two tracks no narrower than 3rem and 5rem so short
+					     values keep their columns. -->
+					<ul class="grid grid-cols-[auto_1fr] @md:grid-cols-[minmax(3rem,auto)_minmax(5rem,auto)_1fr] gap-x-2 gap-y-1 max-h-96 overflow-y-auto pr-1" data-testid="cluster-cron-ticks-list">
 						{#each sortedTicks as tick (tick.id)}
 							<li
-								class="flex items-center gap-2 text-xs border-b border-base-200 last:border-0 pb-1"
+								class="grid grid-cols-subgrid col-span-2 @md:col-span-3 items-center gap-y-1 text-xs border-b border-base-200 last:border-0 pb-1"
 								data-testid="cluster-cron-tick-row"
 								data-instance-id={tick.instanceId ?? ''}
 							>
-								<span class="font-mono opacity-50 w-12 text-right" data-testid="tick-seq">#{tick.seq ?? ''}</span>
-								<span class="font-mono opacity-70 w-20" data-testid="tick-time">{fmtTime(tick.ts)}</span>
-								<span class="badge badge-sm" class:badge-primary={tick.instanceId === myInstanceId} class:badge-ghost={tick.instanceId !== myInstanceId} data-testid="tick-instance-id">
+								<span class="font-mono opacity-50 text-right" data-testid="tick-seq">#{tick.seq ?? ''}</span>
+								<span class="font-mono opacity-70" data-testid="tick-time">{fmtTime(tick.ts)}</span>
+								<span class="badge badge-sm col-span-2 @md:col-span-1" class:badge-primary={tick.instanceId === myInstanceId} class:badge-ghost={tick.instanceId !== myInstanceId} data-testid="tick-instance-id">
 									{shortId(tick.instanceId)}
 								</span>
 							</li>

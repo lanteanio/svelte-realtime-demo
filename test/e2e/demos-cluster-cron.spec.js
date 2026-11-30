@@ -224,33 +224,60 @@ test.describe('/demos/cluster-cron', () => {
 			expect(text, 'tick row repeats the ownership annotation').not.toMatch(/this instance/i)
 		}
 
-		const layout = await page.getByTestId('cluster-cron-ticks').evaluate((card) => {
+		// With `stagedSeq` every row's sequence number is rewritten before the
+		// measurement, in the same task, so no tick can land between the two.
+		const measure = (stagedSeq) => page.getByTestId('cluster-cron-ticks').evaluate((card, stagedSeq) => {
 			const rows = [...card.querySelectorAll('[data-testid="cluster-cron-tick-row"]')]
+			if (stagedSeq) {
+				for (const row of rows) row.querySelector('[data-testid="tick-seq"]').textContent = stagedSeq
+			}
 			return {
 				card: { client: card.clientWidth, scroll: card.scrollWidth },
 				rows: rows.map((row) => {
 					const badge = row.querySelector('[data-testid="tick-instance-id"]')
+					const seq = row.querySelector('[data-testid="tick-seq"]')
 					return {
 						client: row.clientWidth,
 						scroll: row.scrollWidth,
-						badge: badge ? { client: badge.clientWidth, scroll: badge.scrollWidth } : null
+						badge: badge ? { client: badge.clientWidth, scroll: badge.scrollWidth } : null,
+						seq: seq ? { client: seq.clientWidth, scroll: seq.scrollWidth, text: seq.textContent } : null
 					}
 				})
 			}
-		})
+		}, stagedSeq)
 
-		// Non-vacuity: these are block and inline-flex boxes, so the widths are
-		// real numbers. A zero would mean the measurement never landed on a laid
-		// out element and every comparison below would pass on nothing.
-		expect(layout.card.client).toBeGreaterThan(0)
-		expect(layout.rows.length).toBeGreaterThan(0)
-		expect(layout.card.scroll).toBeLessThanOrEqual(layout.card.client)
-		for (const row of layout.rows) {
-			expect(row.client).toBeGreaterThan(0)
-			expect(row.scroll, 'tick row overflows its column at 320px').toBeLessThanOrEqual(row.client)
-			expect(row.badge?.client ?? 0).toBeGreaterThan(0)
-			expect(row.badge.scroll, 'instance badge clips at 320px').toBeLessThanOrEqual(row.badge.client)
+		const expectFit = (layout, when) => {
+			// Non-vacuity: these are grid and inline-flex boxes, so the widths
+			// are real numbers. A zero would mean the measurement never landed
+			// on a laid out element and every comparison below would pass on
+			// nothing.
+			expect(layout.card.client).toBeGreaterThan(0)
+			expect(layout.rows.length).toBeGreaterThan(0)
+			expect(layout.card.scroll, `tick card overflows at 320px ${when}`).toBeLessThanOrEqual(layout.card.client)
+			for (const row of layout.rows) {
+				expect(row.client).toBeGreaterThan(0)
+				expect(row.scroll, `tick row overflows its column at 320px ${when}`).toBeLessThanOrEqual(row.client)
+				expect(row.badge?.client ?? 0).toBeGreaterThan(0)
+				expect(row.badge.scroll, `instance badge clips at 320px ${when}`).toBeLessThanOrEqual(row.badge.client)
+				// A number wider than its cell runs over the gap and the time
+				// beside it without widening the row, so the row's own scroll
+				// width cannot see it. Measured on the cell instead.
+				expect(row.seq?.client ?? 0).toBeGreaterThan(0)
+				expect(row.seq.scroll, `sequence number spills out of its cell at 320px ${when}`).toBeLessThanOrEqual(row.seq.client)
+			}
 		}
+
+		expectFit(await measure(), 'with the sequence as served')
+
+		// The sequence is a counter that never resets: one tick a second is
+		// eight digits within four months, and a fresh test stack serves
+		// four at most. The same rows are measured again at that length,
+		// because a row that fits only while the number is short overflows
+		// on any deployment that has been up for a while, in every system
+		// font.
+		const staged = await measure('#12345678')
+		for (const row of staged.rows) expect(row.seq.text).toBe('#12345678')
+		expectFit(staged, 'with an eight-digit sequence')
 	})
 
 	test('the takeover recipe is a base surface while the accent stays in the live log', async ({ page }) => {
