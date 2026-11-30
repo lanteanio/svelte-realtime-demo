@@ -59,7 +59,7 @@
 	// name or id but have no index by id, so the erasure cannot find them
 	// without scanning every list.
 	const kept = [
-		['Chat messages', 'name and id', 'the last 100 per room; a room expires 2 hours after its last message'],
+		['Chat messages', 'name and id', 'the last 100 per room; messages expire 2 hours after the last post, including in an occupied room'],
 		['Board notes', 'display name', 'until the board is deleted after an hour without activity; the stress-test board is never deleted'],
 		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],
 		['Notifications you scheduled or received', 'name and id', 'until delivered, at most 2 minutes; the activity feed keeps names in its last 50 entries'],
@@ -241,6 +241,7 @@
 				<li>your trace log from step 1</li>
 				<li>your entry in the privacy demo's round of contributors</li>
 				<li>your flash-sale coupon holder record, active auction seller index and board storage ownership stamps</li>
+				<li>the link between your identity and retained chat storage reservations</li>
 				<li>your RPC rate-limit counter and cached results of chat posts, checkouts, guestbook entries and coupon claims</li>
 				<li>
 					what the framework stores about you: push registrations, presence and

@@ -5,6 +5,7 @@ export const EXPECTED_SURFACES = [
 	'appDemoLog',
 	'auctionSeller',
 	'boardCapacityOwner',
+	'chatBudgetOwner',
 	'flashCouponHolder',
 	'privacyRound',
 	'push',

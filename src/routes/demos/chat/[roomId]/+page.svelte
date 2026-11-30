@@ -35,7 +35,8 @@
 	const denied = $derived(error?.code === 'FORBIDDEN')
 	// The server keeps a bounded number of rooms open and accepts only plain
 	// room names; either refusal arrives on the join or on a send.
-	const unavailable = $derived([error, sendError].find((e) => e?.code === 'FULL' || e?.code === 'VALIDATION')?.code ?? null)
+	const refusalCodes = ['FULL', 'VALIDATION', 'UNAVAILABLE', 'UNAUTHENTICATED']
+	const unavailable = $derived([error, sendError].find((e) => refusalCodes.includes(e?.code))?.code ?? null)
 	const blocked = $derived(denied || unavailable !== null)
 
 	// Explicit .subscribe() in $effect: lets the same code handle a
@@ -64,7 +65,7 @@
 			await sendMessage.with({ idempotencyKey })(roomId, draft)
 			draft = ''
 		} catch (err) {
-			if (err?.code !== 'FULL' && err?.code !== 'VALIDATION') throw err
+			if (!refusalCodes.includes(err?.code)) throw err
 			sendError = err
 		} finally {
 			sending = false
@@ -84,7 +85,7 @@
 			await Promise.all(calls)
 			draft = ''
 		} catch (err) {
-			if (err?.code !== 'FULL' && err?.code !== 'VALIDATION') throw err
+			if (!refusalCodes.includes(err?.code)) throw err
 			sendError = err
 		} finally {
 			sending = false
@@ -118,13 +119,19 @@
 	{:else if unavailable === 'FULL'}
 		<div class="alert alert-warning" data-testid="room-full-banner">
 			<div>
-				<div class="font-semibold">Too many rooms are open</div>
+				<div class="font-semibold">Chat capacity reached</div>
 				<div class="text-xs opacity-80">
-					The demo keeps at most 200 rooms open at once, and a room closes two
-					hours after its last message or visit. The rooms on the
-					<a href="/demos/chat" class="link">room list</a> always have space.
+					Room or message capacity is unavailable while storage is full or being checked. Reload to try again.
+					The <a href="/demos/chat" class="link">room list</a> includes General and Random,
+					which are always available to join when chat storage is online.
 				</div>
 			</div>
+		</div>
+	{:else if unavailable === 'UNAUTHENTICATED'}
+		<div class="alert alert-warning" data-testid="room-session-banner">Your session has ended. Reload to join as a new visitor.</div>
+	{:else if unavailable === 'UNAVAILABLE'}
+		<div class="alert alert-warning" data-testid="room-storage-banner">
+			Chat storage is temporarily unavailable. Reload to reconnect.
 		</div>
 	{:else if unavailable === 'VALIDATION'}
 		<div class="alert alert-warning" data-testid="room-name-banner">
@@ -145,7 +152,7 @@
 		</div>
 	{/if}
 
-	{#if !denied}
+	{#if !blocked}
 		<div class="card bg-base-200 shadow">
 			<div class="card-body py-3">
 				<h2 class="section-title card-title">Online</h2>
@@ -176,7 +183,7 @@
 					</li>
 				{:else}
 					<li class="opacity-40 text-center py-4">
-						{denied ? 'No access.' : 'No messages yet. Be the first.'}
+						{denied ? 'No access.' : blocked ? 'Messages unavailable.' : 'No messages yet. Be the first.'}
 					</li>
 				{/each}
 			</ul>

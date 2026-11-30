@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run qualify -- <candidates.json>` tests packed tarballs of `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` together before they are published. It checks each tarball against the sha512, sha1, name and version the candidates file lists, installs the three by path into a disposable copy of the demo at its current commit, runs the unit, integration, CRUD, presence, cursor and four-replica cluster scenarios there, and writes a JSON report with a result per scenario and the integrities it ran against. The report names the commit that was copied: its id is read once, and the copy is exported by that id.
 
 - Chat room cards show live occupancy as members join and leave.
+- Custom chat rooms reserve shared creator and cluster capacity. Workers renew occupied rooms, and each scheduled purge removes up to eight messages from each of four rooms. The private metrics endpoint reports chat occupancy, retained bytes, refusals and purge backlog. Forget me removes the visitor's chat budget association.
 
 - Board client tests cover acknowledged topic use and cursor suppression before participation is ready.
 

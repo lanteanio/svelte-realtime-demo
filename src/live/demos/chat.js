@@ -15,7 +15,7 @@
  *   for the `private` room surfaces as a typed FORBIDDEN error on
  *   the data stream. The client renders a banner.
  *
- * Replay is intentionally NOT wired on chat: the in-memory store
+ * Replay is intentionally NOT wired on chat: the bounded Redis list
  * rehydrates on init rerun after reconnect, which is sufficient for
  * a small bounded message list. /demos/counter-resume is the showcase
  * for replay buffer + session resume.
@@ -32,12 +32,16 @@
  * The rooms the page lists are always admitted.
  */
 
-import { live, LiveError } from 'svelte-realtime/server'
+import { live, LiveError, publish } from 'svelte-realtime/server'
 import { chatIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
 import { TOPICS } from '$lib/server/topics'
+import { DEMO_TENANTS } from '$lib/server/tenants'
 import { topicDenial } from '$lib/server/subscribe-hooks'
+import { recordChatPurge } from '$lib/server/chat-metrics'
 import { redis } from '$lib/server/redis'
-import { chatRoomKey, createChatRooms, validRoomId } from '$lib/server/chat-rooms'
+import { identitySessionKey, sessionRevocation } from '$lib/server/identity-session'
+import { sessionOf } from '$lib/server/session-revocation'
+import { ChatIdentityRevokedError, chatRoomKey, createChatRooms, validRoomId } from '$lib/server/chat-rooms'
 
 // Each room list expires two hours after its last message (the room index
 // uses the same window). The demo-purge cron (src/live/_purge.js) is the
@@ -55,12 +59,24 @@ function requireRoomId(roomId) {
 	if (!validRoomId(roomId)) throw new LiveError('VALIDATION', 'Room names use letters, digits, - and _, up to 64 characters')
 }
 
-function roomsFull() {
-	return new LiveError('FULL', 'Too many chat rooms are open right now')
+function requireRoomCapacity(admitted) {
+	if (!admitted) throw new LiveError('FULL', 'The chat room or message allowance is full')
+}
+
+function chatAuthorization(ctx) {
+	const visitor = ctx.ws?.getUserData?.()
+	const session = sessionOf(visitor)
+	if (!session && visitor?.anonymous !== true) throw new ChatIdentityRevokedError()
+	return { sessionKey: session && identitySessionKey(session), isCurrent: () => !sessionRevocation.refuses(ctx.ws) }
+}
+
+function throwChatStorageError(error) {
+	if (error instanceof ChatIdentityRevokedError) throw new LiveError('UNAUTHENTICATED', 'Your session has ended')
+	throw new LiveError('UNAVAILABLE', 'Chat storage is temporarily unavailable')
 }
 
 async function loadMessages(roomId) {
-	const raws = await redis.redis.lrange(chatRoomKey(roomId), 0, -1)
+	const raws = await redis.redis.lrange(chatRoomKey(roomId), -100, -1)
 	const out = []
 	for (const raw of raws) {
 		try { out.push(JSON.parse(raw)) } catch { /* skip corrupt */ }
@@ -74,18 +90,43 @@ async function loadMessages(roomId) {
  * event per evicted id rather than a silent disappearance.
  */
 async function pushMessage(roomId, msg, ctx) {
-	const { admitted, evicted } = await chatRooms().push(roomId, JSON.stringify(msg))
-	if (!admitted) throw roomsFull()
-	for (const evictedRaw of evicted) {
-		try {
-			const dropped = JSON.parse(evictedRaw)
-			ctx.publish(TOPICS.demoChatRoom(roomId), 'deleted', { id: dropped.id })
-		} catch { /* corrupt entry already evicted */ }
+	let result
+	try { result = await chatRooms().push(roomId, JSON.stringify(msg), ctx.user.id, chatAuthorization(ctx)) }
+	catch (error) { throwChatStorageError(error) }
+	const { admitted, evicted } = result
+	requireRoomCapacity(admitted)
+	publishRemovedMessages(ctx, roomId, evicted)
+}
+
+// All admitted scopes load the same stored room list. Send only retired IDs
+// across those scopes. New message content stays on its usual handler scope.
+function publishRemovedMessages(ctx, roomId, rows) {
+	if (!rows.length) return 0
+	const topic = TOPICS.demoChatRoom(roomId)
+	// A scoped RPC's ctx.publish would send the bare copy back to its own
+	// tenant. The framework's server publish uses the configured cluster bus.
+	const audiences = [{ publish }, ...DEMO_TENANTS.map(tenantId => ctx.tenant(tenantId))]
+	let messages = 0
+	let failed = 0
+	for (const raw of rows) {
+		let message
+		try { message = JSON.parse(raw) } catch { continue }
+		if (typeof message?.id !== 'string') continue
+		messages++
+		for (const audience of audiences) {
+			try { audience.publish(topic, 'deleted', { id: message.id }) }
+			catch { failed++ }
+		}
 	}
+	if (failed) console.warn('[chat] message removal delivery failed', { failed })
+	return messages
 }
 
 export const chat = live.room({
-	topic: (ctx, roomId) => TOPICS.demoChatRoom(roomId),
+	topic: (ctx, roomId) => {
+		requireRoomId(roomId)
+		return TOPICS.demoChatRoom(roomId)
+	},
 	init: async (ctx, roomId) => loadMessages(roomId),
 	meta: (roomId) => ({
 		label: roomId === 'private' ? 'Private' : roomId === 'random' ? 'Random' : 'General',
@@ -97,34 +138,33 @@ export const chat = live.room({
 	guard: async (ctx, roomId) => {
 		requireRoomId(roomId)
 		if (topicDenial(TOPICS.demoChatRoom(roomId), ctx.user)) throw new LiveError('FORBIDDEN', 'Members only')
-		if (!(await chatRooms().admit(roomId))) throw roomsFull()
+		let admitted
+		try { admitted = await chatRooms().admit(roomId, ctx.user.id, chatAuthorization(ctx)) }
+		catch (error) { throwChatStorageError(error) }
+		requireRoomCapacity(admitted)
 	},
 	presence: (ctx) => ({ name: ctx.user.name, color: ctx.user.color })
 })
 
 /**
- * Wipe every room's message log. The room index bounds the walk (the
- * capped admitted rooms plus the offered ones), and each room is read,
- * deleted and dropped from the index in one script, so a 'deleted' goes
- * out for exactly the messages that were removed. Idempotency cache keys
- * for sendMessage retries are NOT touched; their 30s TTL handles itself.
+ * Remove a bounded batch of old messages on each scheduled tick. Occupied
+ * rooms keep their admission reservations. The store also expires idle data.
  */
 export async function purge(ctx) {
-	const roomIds = await chatRooms().rooms()
-	let messageCount = 0
-	let emptied = 0
-	for (const roomId of roomIds) {
-		const raws = await chatRooms().empty(roomId)
-		if (raws.length > 0) emptied++
-		for (const raw of raws) {
-			try {
-				const msg = JSON.parse(raw)
-				ctx.publish(TOPICS.demoChatRoom(roomId), 'deleted', { id: msg.id })
-				messageCount++
-			} catch { /* corrupt entry already gone */ }
+	const started = performance.now()
+	try {
+		const roomIds = await chatRooms().takePurgeRooms()
+		let messageCount = 0
+		let emptied = 0
+		for (const roomId of roomIds) {
+			const raws = await chatRooms().empty(roomId)
+			if (raws.length > 0) emptied++
+			messageCount += publishRemovedMessages(ctx, roomId, raws)
 		}
+		return { rooms: emptied, messages: messageCount }
+	} finally {
+		recordChatPurge((performance.now() - started) / 1000)
 	}
-	return { rooms: emptied, messages: messageCount }
 }
 
 export const sendMessage = live.idempotent(
@@ -132,8 +172,12 @@ export const sendMessage = live.idempotent(
 	async (ctx, roomId, text) => {
 		// A room the subscribe gate keeps a visitor out of takes no messages
 		// from them either.
-		const denial = topicDenial(TOPICS.demoChatRoom(roomId), ctx.user)
-		if (denial) throw new LiveError(denial, 'Members only')
+		// Older route arguments could wrap a room in a one-element array. Preserve
+		// its privacy denial without interpolating arbitrary input into a topic.
+		const candidate = Array.isArray(roomId) && roomId.length === 1 ? roomId[0] : roomId
+		if (typeof candidate === 'string' && candidate.length <= 64 && topicDenial(TOPICS.demoChatRoom(candidate), ctx.user)) {
+			throw new LiveError('FORBIDDEN', 'Members only')
+		}
 		requireRoomId(roomId)
 		const trimmed = String(text ?? '').trim().slice(0, 500)
 		if (!trimmed) return null

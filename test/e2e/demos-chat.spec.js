@@ -79,6 +79,7 @@ test.describe('/demos/chat picker', () => {
 		const otherMember = await ctxC.newPage()
 		try {
 			await lobby.goto('/demos/chat')
+			await waitForWS(lobby)
 			await expect(lobby.getByTestId('room-count-general')).toHaveText('0 in the room')
 			await member.goto('/demos/chat/general')
 			await waitForWS(member)
@@ -312,7 +313,7 @@ test.describe('/demos/chat room names', () => {
 		await page.goto(`/demos/chat/${room}`)
 		await expect(page.getByTestId('room-full-banner')).toBeVisible({ timeout: 10_000 })
 		expect(refused).toBeGreaterThan(0)
-		await expect(page.getByTestId('room-full-banner')).toContainText('at most 200 rooms')
+		await expect(page.getByTestId('room-full-banner')).toContainText('room or message allowance is full')
 		await expect(page.getByTestId('message-input')).toBeDisabled()
 		await expect(page.getByTestId('message-input')).toHaveAttribute('placeholder', 'This room is not available')
 	})

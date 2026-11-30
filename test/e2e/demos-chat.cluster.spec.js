@@ -1,6 +1,9 @@
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { CHAT_ROOM_LIMITS, createChatRooms } from '../../src/lib/server/chat-rooms.js'
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 
 // Cross-replica coverage for /demos/chat: two tabs forced onto DIFFERENT
 // SO_REUSEPORT replicas (instance A vs instance B) against shared Redis +
@@ -97,4 +100,86 @@ test.describe('cluster: /demos/chat cross-replica', () => {
 			await ctxB.close().catch(() => {})
 		}
 	})
+})
+
+test('a live room retains its slot through cleanup while a second worker enforces the creator limit', async ({ browser }) => {
+	test.skip(process.env.LOCAL_E2E !== '1' || !process.env.INSTANCE_B, 'requires the isolated cluster Redis and two workers')
+	const url = new URL(process.env.REDIS_URL)
+	expect(['127.0.0.1', 'localhost', '[::1]']).toContain(url.hostname)
+	const redis = createRedisClient({ url: url.href, autoShutdown: false }).redis
+	const store = createChatRooms(redis)
+	const context = await browser.newContext()
+	const active = freshRoom('lease')
+	const declined = freshRoom('declined')
+	const lobbyKey = '__live-rooms:demos/chat/chat'
+	try {
+		const a = await context.newPage()
+		const b = await context.newPage()
+		await a.goto(INSTANCE_A + '/demos/chat/' + active)
+		await waitForWS(a)
+		await expect.poll(() => presenceCount(a)).toBeGreaterThanOrEqual(1)
+		const cookie = (await context.cookies()).find(item => item.name === 'identity')
+		expect(Boolean(cookie)).toBe(true)
+		const owner = await redis.hget('identity-session:' + cookie.value, 'id')
+		expect(Boolean(owner)).toBe(true)
+		await expect.poll(async () => Number(await redis.hget(lobbyKey, 'c:demos:chat:' + active))).toBeGreaterThan(0)
+		for (let i = 1; i < CHAT_ROOM_LIMITS.roomsPerIdentity; i++) {
+			expect(await store.admit(active + '-' + i, owner)).toBe(true)
+		}
+		await b.goto(INSTANCE_B + '/demos/chat/' + declined)
+		await waitForWS(b)
+		await expect(b.getByTestId('room-full-banner')).toBeVisible()
+		await expect(b.getByTestId('send-button')).toBeDisabled()
+		await expect(b.getByTestId('messages')).toContainText('Messages unavailable.')
+		expect(await redis.hexists(lobbyKey, 'c:demos:chat:' + declined)).toBe(0)
+		await store.empty(active)
+		await a.getByTestId('message-input').fill('Still here after cleanup')
+		await a.getByTestId('send-button').click()
+		await expect(a.getByTestId('messages')).toContainText('Still here after cleanup')
+	} finally {
+		await context.close()
+		await redis.quit()
+	}
+})
+
+test('a scoped writer evicts the same shared history row from other scopes on another worker', async ({ browser }) => {
+	test.skip(process.env.LOCAL_E2E !== '1' || !process.env.INSTANCE_B, 'requires isolated cluster Redis and two workers')
+	test.setTimeout(60_000)
+	const url = new URL(process.env.REDIS_URL)
+	expect(['127.0.0.1', 'localhost', '[::1]']).toContain(url.hostname)
+	const redis = createRedisClient({ url: url.href, autoShutdown: false }).redis
+	const store = createChatRooms(redis)
+	const room = freshRoom('scoped-history')
+	const owner = 'fixture-' + room
+	const oldest = 'First retained message'
+	const writerContext = await browser.newContext({ baseURL: INSTANCE_A })
+	const bareContext = await browser.newContext({ baseURL: INSTANCE_B })
+	const otherContext = await browser.newContext({ baseURL: INSTANCE_B })
+	try {
+		for (let i = 0; i < CHAT_ROOM_LIMITS.messagesPerRoom; i++) {
+			const message = { id: crypto.randomUUID(), userId: owner, name: 'History fixture', color: '#888888',
+				text: i === 0 ? oldest : 'Retained message ' + i, ts: Date.now() }
+			expect((await store.push(room, JSON.stringify(message), owner)).admitted).toBe(true)
+		}
+		const [writer, bare, other] = await Promise.all([writerContext.newPage(), bareContext.newPage(), otherContext.newPage()])
+		await Promise.all([setSessionTenant(writer, 'acme'), setSessionTenant(other, 'globex')])
+		const readers = [writer, bare, other]
+		const topics = ['@t/acme/', '', '@t/globex/'].map(prefix => prefix + 'demos:chat:' + room)
+		await Promise.all(readers.map(async (page, index) => {
+			const attached = captureAttachedTopics(page)
+			await page.goto('/demos/chat/' + room)
+			await waitForWS(page)
+			await expect.poll(() => attached).toContain(topics[index])
+			await expect(page.getByTestId('messages')).toContainText(oldest)
+		}))
+		await writer.getByTestId('message-input').fill('Acme replacement')
+		await writer.getByTestId('send-button').click()
+		await expect(writer.getByTestId('messages')).toContainText('Acme replacement')
+		for (const reader of readers) {
+			await expect(reader.getByTestId('messages')).not.toContainText(oldest)
+			await expect(reader.getByTestId('messages')).toContainText('Retained message 1')
+		}
+	} finally {
+		await Promise.all([writerContext.close(), bareContext.close(), otherContext.close(), redis.quit()])
+	}
 })

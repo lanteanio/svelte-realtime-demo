@@ -52,7 +52,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 |---|---|
 | `checkout` | Idempotency under a retry storm |
 | `counter-resume` | Reconnect-resume with no flicker |
-| `chat` | Chat rooms with presence + denials |
+| `chat` | Shared chat rooms with presence. Retained messages share an 8 MiB cluster budget and a 64 KiB budget per sender after rollout and reconciliation. |
 | `todos-rollback` | Optimistic mutate with rollback |
 | `denials` | Subscribe denials with org switcher |
 | `pressure` | Admission-shedding control panel |
@@ -86,6 +86,10 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `phases` | Attach lifecycle + atomic publish batch |
 
 The deployment script verifies that every old trace writer has drained, then reconciles retained logs in Redis. The gauge `demo_forget_trace_cutover_complete` becomes 1 when fleet totals are available. For a manual rollout, run `node scripts/reconcile-forget-traces.mjs --begin-rollout` before replacing workers and `node scripts/reconcile-forget-traces.mjs --after-drain` once all writers use the new image, with the application's `REDIS_URL`. Re-run the latter after a Redis index is lost.
+
+Chat admits up to eight new custom rooms per creator and 200 across the cluster. Active subscribers renew their room's lease. Message data expires two hours after the last post, including in occupied rooms. Each purge tick visits up to four rooms and removes up to eight messages per room.
+
+During a rolling upgrade, older writers can append before the shared byte accounting sees their changes. After all replicas use the new image, the deploy script requests a fresh inventory. At `/metrics`, `demo_chat_reconciliation_ready` and `demo_chat_last_reconciled_timestamp_seconds` identify a completed inventory and its Redis timestamp. Historic custom rooms without a recorded creator retain their fleet slot. Their next visitor can join without assuming ownership. Unattributed historic bytes count toward the fleet total and reserve headroom against every sender until reclaimed. The `demo_chat_legacy_unattributed_rooms` and `demo_chat_legacy_unattributed_bytes` gauges report these balances.
 
 News and Top-K controls pair each Redis write with an atomic revision. Their
 pages ignore older stream revisions and reconcile notifications with serialized

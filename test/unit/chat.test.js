@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
-import { chatRoomKey, validRoomId } from '../../src/lib/server/chat-rooms.js'
+import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
+import { ChatIdentityRevokedError, chatRoomKey, validRoomId } from '../../src/lib/server/chat-rooms.js'
 
 // Evaluate the real module with its imports replaced. The room index itself
 // runs against real Redis in test/redis/chat-rooms.test.js; here it records
 // what the handlers ask of it.
-async function chatModule({ admitted = true } = {}) {
+async function chatModule({ admitted = true, unavailable = false, tenantId = null, failedRemovalScope = undefined } = {}) {
 	const calls = { admits: [], pushes: [], emptied: [], published: [], direct: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const live = Object.assign((handler) => handler, {
@@ -15,13 +16,13 @@ async function chatModule({ admitted = true } = {}) {
 		idempotent: (_options, handler) => handler
 	})
 	const rooms = {
-		admit: async (roomId) => { calls.admits.push(roomId); return admitted },
+		admit: async (roomId) => { calls.admits.push(roomId); if (unavailable) throw new Error('test store offline'); return admitted },
 		push: async (roomId, message) => {
 			calls.pushes.push([roomId, JSON.parse(message)])
-			return { admitted, evicted: [JSON.stringify({ id: 'evicted-1' })] }
+			return { admitted, evicted: [JSON.stringify({ id: 'evicted-1', text: 'old message body', userId: 'old-author' })] }
 		},
 		empty: async (roomId) => { calls.emptied.push(roomId); return [JSON.stringify({ id: `${roomId}-1` })] },
-		rooms: async () => ['general', 'random', 'private', 'e2e-room']
+		takePurgeRooms: async () => ['general', 'random', 'private', 'e2e-room']
 	}
 	// Direct commands only exist so that code bypassing the room index still
 	// runs and fails on its outcome rather than here. The keyspace holds far
@@ -41,13 +42,20 @@ async function chatModule({ admitted = true } = {}) {
 			}
 		}
 	}
+	function publishFor(scope) {
+		return (topic, event, data) => {
+			if (scope === failedRemovalScope && event === 'deleted') throw new Error('test delivery unavailable')
+			calls.published.push([scope, topic, event, data])
+		}
+	}
 	const deps = {
-		live, LiveError,
-		idempotencyStore: {},
+		live, LiveError, DEMO_TENANTS, publish: publishFor(null),
+		idempotencyStore: {}, recordChatPurge() {},
 		TOPICS: { demoChatRoom: (roomId) => `demos:chat:${roomId}` },
 		topicDenial: (topic) => topic === 'demos:chat:private' ? 'FORBIDDEN' : null,
 		redis,
-		createChatRooms: () => rooms, chatRoomKey, validRoomId
+		createChatRooms: () => rooms, chatRoomKey, validRoomId, ChatIdentityRevokedError,
+		sessionOf: () => null, identitySessionKey: value => value, sessionRevocation: { refuses: () => false }
 	}
 	let source = readFileSync(new URL('../../src/live/demos/chat.js', import.meta.url), 'utf8')
 	for (const item of (/** @type {any} */ (parseAst(source))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
@@ -59,7 +67,7 @@ async function chatModule({ admitted = true } = {}) {
 	try {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	const ctx = { user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, publish: (...args) => calls.published.push(args) }
+	const ctx = { ws: { getUserData: () => ({ anonymous: true }) }, user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, tenantId, publish: publishFor(tenantId), tenant: id => ({ publish: publishFor(id) }) }
 	return { module, calls, ctx }
 }
 
@@ -95,14 +103,30 @@ test('a message the room cap refuses publishes nothing', async () => {
 	assert.deepEqual(calls.published, [])
 })
 
-test('an admitted message is written through the room index and announced', async () => {
-	const { module, calls, ctx } = await chatModule()
+test('a scoped writer retires shared IDs in all audiences and announces its new message in its own scope', async () => {
+	const { module, calls, ctx } = await chatModule({ tenantId: 'acme' })
 	const message = await module.sendMessage(ctx, 'general', ' hello ')
 	assert.equal(message.text, 'hello')
 	assert.deepEqual(calls.pushes.map(([roomId, written]) => [roomId, written.id]), [['general', message.id]])
 	assert.deepEqual(calls.direct, [])
-	assert.deepEqual(calls.published.map(([topic, event, data]) => [topic, event, data.id]),
-		[['demos:chat:general', 'deleted', 'evicted-1'], ['demos:chat:general', 'created', message.id]])
+	assert.deepEqual(calls.published, [
+		...[null, 'acme', 'globex'].map(scope => [scope, 'demos:chat:general', 'deleted', { id: 'evicted-1' }]),
+		['acme', 'demos:chat:general', 'created', message]
+	])
+})
+
+test('one failed retirement delivery is counted and the other audiences still receive the deletion', async (t) => {
+	const warning = t.mock.method(console, 'warn', () => {})
+	const { module, calls, ctx } = await chatModule({ tenantId: 'acme', failedRemovalScope: 'acme' })
+	const next = await module.sendMessage(ctx, 'general', 'next')
+	assert.deepEqual(calls.published, [
+		[null, 'demos:chat:general', 'deleted', { id: 'evicted-1' }],
+		['globex', 'demos:chat:general', 'deleted', { id: 'evicted-1' }],
+		['acme', 'demos:chat:general', 'created', next]
+	])
+	assert.deepEqual(warning.mock.calls.map(call => call.arguments), [
+		['[chat] message removal delivery failed', { failed: 1 }]
+	])
 })
 
 test('purge empties exactly the indexed rooms, each in one call, without walking the keyspace', async () => {
@@ -110,8 +134,23 @@ test('purge empties exactly the indexed rooms, each in one call, without walking
 	assert.deepEqual(await module.purge(ctx), { rooms: 4, messages: 4 })
 	assert.deepEqual(calls.emptied, ['general', 'random', 'private', 'e2e-room'])
 	assert.deepEqual(calls.direct, [])
-	assert.deepEqual(calls.published.map(([topic, , data]) => [topic, data.id]),
-		calls.emptied.map((roomId) => [`demos:chat:${roomId}`, `${roomId}-1`]))
+	assert.deepEqual(calls.published, calls.emptied.flatMap(roomId =>
+		[null, 'acme', 'globex'].map(scope => [scope, `demos:chat:${roomId}`, 'deleted', { id: `${roomId}-1` }])
+	))
+})
+
+test('a storage outage reports service availability on an ordinary public room', async () => {
+	const { module, ctx } = await chatModule({ unavailable: true })
+	await assert.rejects(module.chat.guard(ctx, 'general'), { code: 'UNAVAILABLE' })
+})
+
+
+test('a session-backed visitor without a usable session cannot recreate a chat budget', async () => {
+	const { module, ctx, calls } = await chatModule()
+	ctx.ws.getUserData = () => ({ anonymous: false })
+	await assert.rejects(module.chat.guard(ctx, 'general'), { code: 'UNAUTHENTICATED' })
+	await assert.rejects(module.sendMessage(ctx, 'general', 'hello'), { code: 'UNAUTHENTICATED' })
+	assert.deepEqual([calls.admits, calls.pushes, calls.published], [[], [], []])
 })
 
 test('members-only chat refuses the room guard before recording membership', async () => {

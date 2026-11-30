@@ -44,6 +44,8 @@ import { isPerFrameRpc } from '$lib/server/rpc-limits'
 import { usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
 import { onClose as chaosOnClose } from '$live/demos/chaos'
+import { createChatRooms } from '$lib/server/chat-rooms'
+import { startChatRoomRenewal } from '$lib/server/chat-membership'
 import { armPressureTicker } from '$live/demos/pressure'
 // Side-effect import: eagerly loads every demo with a purge surface at boot.
 // The purge crons themselves register via the codegen because the module
@@ -68,6 +70,7 @@ process.on('SIGUSR2', () => {
 })
 
 let stopPressureTicker = () => {}
+let stopChatRoomRenewal = () => {}
 
 /**
  * Run an extension hook from an adapter hook that is synchronous. Hooks that
@@ -401,6 +404,8 @@ export async function init({ platform }) {
 	// boot. Pre-fix the ticker armed only on subscribe; if the leader
 	// hadn't yet had a subscribe land on it, the snapshot was never
 	// published and every subscriber's loader returned null forever.
+	stopChatRoomRenewal()
+	stopChatRoomRenewal = startChatRoomRenewal(createChatRooms(redis.redis), platform)
 	stopPressureTicker = armPressureTicker(pressurePlatform)
 }
 
@@ -421,6 +426,8 @@ export async function init({ platform }) {
 export async function shutdown() {
 	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
 	destroyTaskInfrastructure()
+	stopChatRoomRenewal()
+	stopChatRoomRenewal = () => {}
 	stopPressureTicker()
 	stopPressureTicker = () => {}
 	await Promise.allSettled([

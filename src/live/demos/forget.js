@@ -53,6 +53,7 @@ import { traceLogKey } from '$lib/server/forget-traces'
 import { eraseVisitorTraces as eraseTraceLog, recordTraceRefusal, traceStore, warmTraceStorage } from '$lib/server/forget-trace-metrics'
 import { sessionOf } from '$lib/server/session-revocation'
 import { identitySessionKey, sessionRevocation } from '$lib/server/identity-session'
+import { createChatRooms } from '$lib/server/chat-rooms'
 import { forgetCouponHolder } from '$lib/server/flash-coupons'
 import { forgetSeller } from '$lib/server/auction-lots'
 import { forgetRoundContributor } from '$lib/server/privacy-round'
@@ -72,6 +73,7 @@ const FORGET_SCOPES = [null, ...DEMO_TENANTS]
 const APP_FAMILIES = [
 	['boardCapacityOwner', forgetBoardCapacityOwner],
 	['appDemoLog', (userId) => eraseTraceLog(redis.redis, userId)],
+	['chatBudgetOwner', (userId) => createChatRooms(redis.redis).detach(userId)],
 	['flashCouponHolder', (userId) => forgetCouponHolder(redis.redis, userId)],
 	['auctionSeller', (userId) => forgetSeller(redis.redis, userId)],
 	['privacyRound', (userId) => forgetRoundContributor(redis.redis, userId, Date.now())]
