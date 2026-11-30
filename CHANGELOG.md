@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Lobby cluster coverage has two members each reload twice, once back onto their replica and once onto the other one. After every rejoin, and again once the presence grace has passed, the table count must equal the roster, and the table must disappear when both leave.
 
+- `npm run qualify -- <candidates.json>` tests packed tarballs of `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` together before they are published. It checks each tarball against the sha512, sha1, name and version the candidates file lists, installs the three by path into a disposable copy of the demo at its current commit, runs the unit, integration, CRUD, presence, cursor and four-replica cluster scenarios there, and writes a JSON report with a result per scenario and the integrities it ran against.
+
 - Chat room cards show live occupancy as members join and leave.
 
 - Board client tests cover acknowledged topic use and cursor suppression before participation is ready.

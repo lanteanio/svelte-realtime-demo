@@ -32,7 +32,8 @@
 		"test:e2e:destroyer": "node scripts/run-local-e2e.mjs destroyer",
 		"test:e2e:diagnostics": "node scripts/run-local-e2e.mjs diagnostics",
 		"test:e2e:complete": "node scripts/run-local-e2e.mjs complete",
-		"test:e2e:all": "npm run test:e2e:complete"
+		"test:e2e:all": "npm run test:e2e:complete",
+		"qualify": "node scripts/qualify-candidates.mjs"
 	},
 	"devDependencies": {
 		"@playwright/test": "^1.58.2",

@@ -981,6 +981,56 @@ Set `E2E_CLUSTER_REPLICAS=4` when running the cluster or diagnostics tier to sta
 
 The normal target is always a dynamically allocated loopback port. Diagnostic `_*.spec.js` probes run only in the explicit diagnostics project, including probes whose filenames end in `.cluster.spec.js`. Select one with `npm run test:e2e:diagnostics -- _mp-cursor-trailing-probe.cluster.spec.js`; the harness supplies separate replica targets. Functional cluster assertions remain in the cluster gate, including `cluster-probe.spec.js` and `cluster-bugs-probe.spec.js`. To point a low-level Playwright command at a remote test environment, set both `BASE_URL` and `ALLOW_REMOTE_E2E=1`; without that opt-in the configuration refuses any non-loopback host. Never enable the opt-in for production.
 
+### Qualifying packed library candidates
+
+`npm run qualify` tests packed tarballs of `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` together, before any of them is published. It installs the three tarballs by path into a disposable copy of this app at its current commit, runs the scenarios below in that copy, and writes a JSON report that names the tarballs by their integrity. It publishes nothing, pushes nothing and links nothing: a linked package resolves `svelte` and `@sveltejs/kit` from its own `node_modules`, so the app would load both twice, and the tarball is what a registry would serve. It needs Docker, like the E2E tiers.
+
+```bash
+npm run qualify -- ../candidates/candidates.json
+
+# The same command with its options
+node scripts/qualify-candidates.mjs <candidates.json> [--scenario <name>]... [--report <file>] [--keep]
+```
+
+The candidates file lists each of the three packages once, in any order:
+
+```json
+{
+  "schemaVersion": 1,
+  "packages": [
+    {
+      "name": "svelte-adapter-uws",
+      "version": "0.6.0-next.98",
+      "commit": "<40 hex>",
+      "tarball": "svelte-adapter-uws-0.6.0-next.98.tgz",
+      "integrity": "sha512-<base64>",
+      "shasum": "<40 hex sha1>"
+    }
+  ]
+}
+```
+
+A `tarball` path is relative to the candidates file. Before anything is installed, the command recomputes each tarball's sha512 and sha1 and reads the `package.json` inside it. A digest, name or version that differs from the entry, a missing, repeated or other package, a malformed field, or a `schemaVersion` other than 1 ends the run with exit code 2 and a message naming the field. Keys the command does not use are ignored.
+
+The copy holds the tracked files of `HEAD` and is made in the OS temp directory as `srd-qualify-<pid>-<timestamp>`, outside every checkout, so a package the candidates fail to declare cannot be found in a `node_modules` above it; the run stops if the temp directory has one above it. Uncommitted changes are not part of the copy; the report says `demo.dirty: true` when there were any. After `npm ci`, one `npm install` puts in all three tarballs, so the ranges they declare on each other resolve against the candidates. Scenarios run only if `node_modules` then holds each candidate at its version and the copy's `package-lock.json` records each candidate's sha512.
+
+| Scenario | What runs |
+|---|---|
+| `unit` | `npm run test:unit` |
+| `integration` | `npm run test:integration` |
+| `crud` | Main-tier specs for board and note operations, realtime sync, undo and redo, and the todos and pagination demos: `board`, `board-settings`, `note-operations`, `note-color-selection`, `realtime-sync`, `undo-redo`, `demos-todos-rollback`, `demos-pagination` |
+| `presence` | Main-tier specs for board presence and its roster, lobbies, multiplayer and chat room occupancy: `board-presence.redis`, `demos-lobbies`, `demos-multiplayer`, `demos-chat` |
+| `cursors` | Main-tier specs for board cursors: `presence-cursors`, `board-participation`, `board` |
+| `clustered-smooth` | Cluster specs of the demos built on smoothed entity state, on four replicas: `demos-shooter.cluster`, `demos-arena.cluster`, `demos-arena-four.cluster` |
+| `e2e-main` | The whole main tier |
+| `e2e-cluster` | The whole cluster tier, on four replicas |
+
+Each name in the table is a file `test/e2e/<name>.spec.js`. All scenarios run by default, in this order, and a failure does not stop the ones after it. `--scenario <name>` selects one and can be repeated. The E2E scenarios go through the same harness as the tier commands above. When a focused set and its whole tier are both selected, as in the default run, the tier runs once and the set's result is read from that run; the report marks such a scenario with `derivedFrom`.
+
+The report is written to `qualification-report.json` in the current directory, or to `--report <file>`. It carries `ok`, the demo commit, the Node, kit, svelte and vite versions, the candidates with their integrities, and per scenario a `status`, the `passed`, `failed` and `skipped` counts, `failedTitles`, and the first line of each failure. Test results are read from the runners' own reports (Playwright's JSON reporter, the Node test runner's TAP output), not from terminal text. A scenario is `passed` or `failed` when its tests ran, and `error` when it produced no result to judge: the runner ended before reporting, no test was executed, a listed spec file reported no test, or tests never ran. `skipped` counts every test that did not run; when some of them were meant to, because the run stopped early or an earlier test in their serial group failed, `detail` says how many. `durationMs` is the wall time of a scenario's own run, and the summed time of its tests when the result is read from another run. `ok` is true, and the exit code 0, only when every selected scenario passed. A report an earlier run left at the same path is removed when a run starts, so a report on disk always belongs to the last run.
+
+The copy is removed after a run in which everything passed. When anything failed, or with `--keep`, it stays and its path is printed. Its `qualify-results/` holds each runner's report and, for an E2E run with failures, the traces, screenshots and videos of the failed tests in `<scenario>-artifacts/`. A copy left behind by a run that was killed is removed by the next run.
+
 ---
 
 ## Environment variables
