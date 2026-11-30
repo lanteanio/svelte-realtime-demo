@@ -6,7 +6,7 @@ import { validateBoardId } from '../../src/lib/server/validate.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
 import { createBoardPresenceLifecycle, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
 import { isPerFrameRpc } from '../../src/lib/server/rpc-limits.js'
-import { requireSubscribeHooks } from '../../src/lib/server/subscribe-hooks.js'
+import { requireSubscribeHooks, topicDenial } from '../../src/lib/server/subscribe-hooks.js'
 
 export const BOARD_ID = '12345678-1234-1234-1234-123456789abc'
 
@@ -39,8 +39,9 @@ export function boardBeforeExecute(limiter) {
 /**
  * Run the app's adapter hooks without its boot-time infrastructure.
  *
- * The subscribe gates with their denial checks, and the unsubscribe and close
- * hooks, are the declarations in src/hooks.ws.js. They are wrapped by
+ * The subscribe gates and the unsubscribe and close hooks are the
+ * declarations in src/hooks.ws.js, deciding with the real topicDenial from
+ * src/lib/server/subscribe-hooks.js. The gates are wrapped by
  * realtime() with the tenant resolver the caller passes, and the result goes
  * through the same requireSubscribeHooks check. How hooks.ws.js itself wires
  * them is covered by the e2e tests that run tenant sessions.
@@ -51,7 +52,7 @@ export function boardHooks(presence, cursor, tenant) {
 	const declared = (name) => nodes.map((node) => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
 		.find((node) => (node?.type === 'FunctionDeclaration' && node.id?.name === name)
 			|| (node?.type === 'VariableDeclaration' && node.declarations.some((d) => d.id?.name === name)))
-	const bodies = ['PRIVATE_CHAT_RE', 'AUDIT_TOPIC_RE', 'denialFor', 'joinPlugins', 'subscribeGate', 'subscribeBatchGate', 'unsubscribe'].map((name) => {
+	const bodies = ['denialFor', 'joinPlugins', 'subscribeGate', 'subscribeBatchGate', 'unsubscribe'].map((name) => {
 		const declaration = declared(name)
 		assert.ok(declaration, `the app declares ${name}`)
 		return source.slice(declaration.start, declaration.end)
@@ -59,10 +60,10 @@ export function boardHooks(presence, cursor, tenant) {
 	const closeDeclaration = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'close')?.declaration
 	assert.ok(closeDeclaration, 'the app exports its close lifecycle')
-	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'realtimeUnsubscribe', 'bestEffort',
+	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'topicDenial', 'realtimeUnsubscribe', 'bestEffort',
 		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose',
 		`${bodies}; ${source.slice(closeDeclaration.start, closeDeclaration.end)}; return { subscribeGate, subscribeBatchGate, unsubscribe, close }`)(
-		presence, cursor, usesExplicitBoardPresenceLifecycle, unsubscribe, (_label, operation) => {
+		presence, cursor, usesExplicitBoardPresenceLifecycle, topicDenial, unsubscribe, (_label, operation) => {
 			const result = operation()
 			if (result?.catch) result.catch(() => {})
 		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {})

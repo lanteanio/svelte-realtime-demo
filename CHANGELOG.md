@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Unit tests run the app's subscribe gates inside the hooks `realtime()` returns, for a connection with a tenant and one without, and check what is refused and which topic the presence and cursor plugins join. The tenant tests for the audit logs, the private chat room and board arrangements also check that the socket subscribed on the tenant's wire topics.
 
+- Wire tests drive the org audit log and members-only chat room gates over raw sockets, without a tenant and with each tenant: stream reads, raw subscribes, resume, live delivery, room presence and the chat lobby, each refusal checked against a sentinel the same socket may see.
+
 - Undo feedback tests execute the announcement helpers, require a persistent status region outside the toast, and keep countdown text outside live announcements.
 
 - Shooter timing tests verify click-time stamps on the real transport and cancellation of queued shots on navigation.
@@ -438,6 +440,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/demos/multiplayer` reactions no longer snap back to spawn or revive on each tap.** The reaction bar rendered the server's bounded reaction ring keyed by object identity (`{#each room.reactions as r (r)}`). Every push re-keyed the whole list, so Svelte tore down and rebuilt every emote node and restarted the float animation: emotes already floating snapped back to their spawn point and already-faded ones reappeared. The page now reconciles the ring into a locally-keyed list - a stable id per genuinely-new frame, dropped on a timer once its animation has run - so a tap appends exactly one emote and leaves the others floating undisturbed. A new `demos-multiplayer.spec.js` case guards it by asserting the first emote's float animation keeps advancing across a second, different tap instead of rewinding toward zero.
 
 ### Security
+
+- **Visitors can no longer post into the members-only chat room.** The subscribe gate kept everyone out of it, but `sendMessage` had no room check, so calling the RPC directly wrote into the room's store. `sendMessage` now asks the same topic gate as the subscribe and answers FORBIDDEN before anything is written. The gate also refuses a topic still in tenant wire form after the connection's own tenant is stripped, since tenancy never comes from topic text.
 
 - A session that carried a tenant could read another org's audit log and enter the members-only chat room: the subscribe gates compared tenant-prefixed wire topics against patterns written for plain topic names. The gates now run inside the hooks `realtime()` returns, which refuse other tenants' topics and hand the gates the topic as handlers name it. Presence and cursor joins made by those hooks use the tenant's own wire topic. The server refuses to start when `realtime()` returns no subscribe hooks.
 

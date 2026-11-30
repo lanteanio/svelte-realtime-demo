@@ -20,3 +20,36 @@ export function requireSubscribeHooks(config) {
 	}
 	return { subscribe, subscribeBatch }
 }
+
+const MEMBERS_ONLY_CHAT_RE = /^demos:chat:private(:presence)?$/
+const AUDIT_TOPIC_RE = /^audit:(acme|globex)$/
+
+/**
+ * The app's topic gate: a denial reason, or null when `user` may read
+ * `topic`.
+ *
+ * - The members-only chat room (data and presence) is denied to everyone.
+ * - `audit:<org>` is readable only by a user whose session org is <org>.
+ *
+ * `topic` is the logical topic, never the `@t/<tenant>/` wire form: the
+ * subscribe hooks realtime() returns strip the connection's own tenant
+ * before the gate runs, and RPCs name topics through TOPICS, which is
+ * logical too. `user` is the server-side session identity. Pure, so a
+ * write into a gated store can ask the same question as the subscribe.
+ *
+ * A topic that still starts with `@t/` after the hooks stripped the
+ * connection's tenant was nested inside another tenant's namespace by
+ * the client. Nothing the app publishes lives there, and tenancy is never
+ * taken from topic text, so it is refused.
+ *
+ * @param {unknown} topic
+ * @param {{ org?: unknown, [field: string]: unknown } | null | undefined} user
+ * @returns {'FORBIDDEN' | null}
+ */
+export function topicDenial(topic, user) {
+	if (typeof topic !== 'string' || topic.startsWith('@t/')) return 'FORBIDDEN'
+	if (MEMBERS_ONLY_CHAT_RE.test(topic)) return 'FORBIDDEN'
+	const audit = AUDIT_TOPIC_RE.exec(topic)
+	if (audit && user?.org !== audit[1]) return 'FORBIDDEN'
+	return null
+}

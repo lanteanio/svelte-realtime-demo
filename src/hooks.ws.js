@@ -37,7 +37,7 @@ import { lookupSession, createEphemeralIdentity, tryParseLegacyJsonCookie } from
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
 import { usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
-import { requireSubscribeHooks } from '$lib/server/subscribe-hooks'
+import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
 import { onClose as chaosOnClose } from '$live/demos/chaos'
 import { armPressureTicker } from '$live/demos/pressure'
 // Side-effect import: eagerly loads every demo with a purge surface at boot.
@@ -457,7 +457,9 @@ export function open(ws, ctx) {
  *   the adapter's top-level `denials` Readable, which the page renders
  *   as a recent-denials list.
  *
- * Both checks are pure topic + ws.userData lookups, no I/O.
+ * Both checks are pure topic + ws.userData lookups, no I/O. They live in
+ * `topicDenial`, which the RPCs writing into these rooms ask as well, so
+ * a write and a read of the same room cannot disagree.
  *
  * The checks see the logical topic. The gates below run inside the
  * subscribe hooks realtime() returns, which refuse any topic outside the
@@ -465,21 +467,8 @@ export function open(ws, ctx) {
  * it, with the subscribed wire topic on `ctx.wireTopic`
  * (`ctx.wireTopics[i]` in a batch).
  */
-const PRIVATE_CHAT_RE = /^demos:chat:private(:presence)?$/
-const AUDIT_TOPIC_RE = /^audit:(acme|globex)$/
-// Managed board streams own participant and observer roles, including the
-// tenant-scoped canonical topic they explicitly grant. Checking that grant
-// must not delegate to a plugin subscribe hook and turn an observer into a
-// participant. The shared helper also recognizes the managed role topics.
-
 function denialFor(topic, ws) {
-	if (PRIVATE_CHAT_RE.test(topic)) return 'FORBIDDEN'
-	const auditMatch = AUDIT_TOPIC_RE.exec(topic)
-	if (auditMatch) {
-		const userOrg = ws?.getUserData()?.org
-		if (userOrg !== auditMatch[1]) return 'FORBIDDEN'
-	}
-	return null
+	return topicDenial(topic, ws?.getUserData())
 }
 
 /**
@@ -489,6 +478,10 @@ function denialFor(topic, ws) {
  * connection with a tenant joins `@t/<tenant>/<topic>`, its tenant's own.
  */
 function joinPlugins(ws, wireTopic, ctx, label) {
+	// Managed board streams own participant and observer roles, including the
+	// tenant-scoped canonical topic they explicitly grant. Checking that grant
+	// must not delegate to a plugin subscribe hook and turn an observer into a
+	// participant. The shared helper also recognizes the managed role topics.
 	if (usesExplicitBoardPresenceLifecycle(wireTopic)) return
 	bestEffort(`presence ${label} hook`, () => presence.hooks.subscribe(ws, wireTopic, ctx))
 	bestEffort(`cursor ${label} hook`, () => cursor.hooks.subscribe(ws, wireTopic, ctx))

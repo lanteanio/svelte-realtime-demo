@@ -26,9 +26,10 @@
  * every replica via the cluster pub/sub fan-out and via the loader.
  */
 
-import { live } from 'svelte-realtime/server'
+import { live, LiveError } from 'svelte-realtime/server'
 import { createIdempotencyStore } from 'svelte-adapter-uws-extensions/redis/idempotency'
 import { TOPICS } from '$lib/server/topics'
+import { topicDenial } from '$lib/server/subscribe-hooks'
 import { redis, breaker } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
 
@@ -137,6 +138,10 @@ export async function purge(ctx) {
 export const sendMessage = live.idempotent(
 	{ ttl: 30, store: idempotencyStore },
 	async (ctx, roomId, text) => {
+		// A room the subscribe gate keeps a visitor out of takes no messages
+		// from them either.
+		const denial = topicDenial(TOPICS.demoChatRoom(roomId), ctx.user)
+		if (denial) throw new LiveError(denial, 'Members only')
 		const trimmed = String(text ?? '').trim().slice(0, 500)
 		if (!trimmed) return null
 		const msg = {

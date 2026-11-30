@@ -19,7 +19,7 @@ test('a tenant connection keeps the org and private-room gates and joins plugins
 	assert.equal(await hooks.subscribe(ws, '@t/acme/audit:acme', {}), undefined)
 	assert.deepEqual(joined.splice(0), ['presence @t/acme/audit:acme', 'cursor @t/acme/audit:acme'])
 
-	for (const topic of ['@t/acme/audit:globex', '@t/acme/demos:chat:private', '@t/acme/demos:chat:private:presence', '@t/globex/audit:acme', '@t/globex/demos:chat:general']) {
+	for (const topic of ['@t/acme/audit:globex', '@t/acme/demos:chat:private', '@t/acme/demos:chat:private:presence', '@t/globex/audit:acme', '@t/globex/demos:chat:general', '@t/acme/@t/globex/audit:globex', '@t/acme/@t/acme/audit:acme']) {
 		assert.equal(await hooks.subscribe(ws, topic, {}), 'FORBIDDEN', topic)
 	}
 	assert.deepEqual(joined, [], 'a refused topic joins no plugin')
