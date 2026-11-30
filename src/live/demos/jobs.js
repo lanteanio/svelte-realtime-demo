@@ -30,9 +30,9 @@
  *    Postgres AND Redis. Force-takeover is the visible reproducer.
  *
  *  - createIdempotencyStore (postgres/idempotency): caller retry
- *    dedup, wired into the runner for the run() path. enqueue()
- *    stores the caller's key on the row but does not dedupe on it;
- *    every enqueue creates a fresh task.
+ *    dedup, wired into the runner for the run() path. This cache
+ *    is separate from durable submission receipts: enqueueOnce() uses
+ *    the PostgreSQL ledger to return the same task id across retries.
  *
  *  - live.cron (svelte-realtime): 1Hz tick that re-reads the table
  *    via tasks.list() / tasks.counts() and publishes both snapshots.
@@ -45,6 +45,7 @@
  * cleanup every 5 minutes.
  */
 
+import { createHash } from 'node:crypto'
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { tasks, pgClient, TASKS_TABLE, jobsStatus } from '$lib/server/tasks'
@@ -85,7 +86,29 @@ function requireAvailable() {
  * job runner is stopped. Shape mirrors the other demos' my{Foo}State
  * convention.
  */
-export const myJobsState = live(async () => ({
+const RECEIPT_MS = 24 * 60 * 60 * 1000
+
+// The browser uses this opaque scope to avoid replaying a pending submission
+// after changing tenant or identity. Authorization always uses the live context.
+function receiptScope(ctx) {
+	return ctx?.user?.id ? createHash('sha256').update(JSON.stringify([ctx.tenantId ?? null, ctx.user.id])).digest('hex') : null
+}
+
+function receiptQuery(ctx, key, expectedScope) {
+	const scope = receiptScope(ctx)
+	if (!scope || (expectedScope !== undefined && expectedScope !== scope)) {
+		throw new LiveError('SCOPE_CHANGED', 'Reconnect with the identity and tenant that created this submission.')
+	}
+	if (typeof key !== 'string' || !key || key.length > 256) throw new LiveError('VALIDATION', 'A submission key of 1 to 256 characters is required.')
+	return {
+		tenantId: ctx.tenantId ?? null,
+		idempotencyKey: createHash('sha256').update(JSON.stringify([ctx.user.id, key])).digest('hex')
+	}
+}
+
+export const myJobsState = live(async (ctx) => ({
+	receiptScope: receiptScope(ctx),
+	receiptLifetimeMs: RECEIPT_MS,
 	available: postgresAvailable(),
 	unavailable: unavailable(),
 	fenceEnabled: postgresAvailable() && Boolean(process.env.REDIS_URL),
@@ -141,7 +164,7 @@ async function readJobs(limit = LIST_LIMIT) {
 	return rows.map((r) => ({
 		id: r.id,
 		name: r.name,
-		input: r.input,
+		input: r.input && { durationMs: r.input.durationMs, mode: r.input.mode },
 		status: r.status,
 		result: r.result,
 		error: publicError(r.error),
@@ -173,19 +196,35 @@ export const enqueueJob = live(async (ctx, args) => {
 	requireAvailable()
 	const durationMs = Math.max(200, Math.min(15_000, Math.round(Number(args?.durationMs) || 1000)))
 	const mode = VALID_MODES.has(args?.mode) ? args.mode : 'succeed'
-	const idempotencyKey = typeof args?.idempotencyKey === 'string' && args.idempotencyKey.length > 0
-		? args.idempotencyKey
-		: undefined
+	// Older callers without a key still get a new, individually owned job.
+	const key = args?.idempotencyKey ?? crypto.randomUUID()
+	const query = receiptQuery(ctx, key, args?.receiptScope)
+	let receipt
+	try {
+		receipt = await tasks.enqueueOnce(TASK_NAME, {
+			...query, dedupTtlMs: RECEIPT_MS,
+			input: { durationMs, mode, owner: { tenantId: query.tenantId, userId: ctx.user.id } }
+		})
+	} catch (error) {
+		if (error?.code === 'TASK_ENQUEUE_CONFLICT') throw new LiveError('CONFLICT', 'This submission key already belongs to different job settings.')
+		if (error?.code === 'TASK_ENQUEUE_OUTCOME_UNKNOWN' || error?.code === 'TASK_ENQUEUE_UNSETTLED') {
+			throw new LiveError('ENQUEUE_UNCONFIRMED', 'Check the receipt or retry with the same submission key.')
+		}
+		throw error
+	}
+	// The receipt is already committed. A failed view refresh must not
+	// discard it; the ordinary jobs ticker will refresh both streams.
+	try {
+		await ctx.publish(TOPICS.demoJobsList, 'set', await readJobs())
+		await ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
+	} catch { /* the periodic publisher retries */ }
+	return { ok: true, ...receipt }
+})
 
-	const taskId = await tasks.enqueue(TASK_NAME, {
-		input: { durationMs, mode },
-		idempotencyKey
-	})
-	// Push the new row to subscribers immediately so the UI doesn't
-	// wait for the next 1Hz refresh tick.
-	ctx.publish(TOPICS.demoJobsList, 'set', await readJobs())
-	ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
-	return { ok: true, taskId }
+export const lookupJobReceipt = live(async (ctx, args) => {
+	requireAvailable()
+	const query = receiptQuery(ctx, args?.idempotencyKey, args?.receiptScope)
+	return tasks.lookupEnqueueReceipt(TASK_NAME, query)
 })
 
 /**

@@ -208,3 +208,84 @@ test('the deploy check runs read-only', async () => {
 	assert.equal(result.stdout.trim(), '25006', result.stdout + result.stderr)
 	assert.equal(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks_receipts')).rows[0].n), 0)
 })
+
+test('upgrade and mixed workers qualify only demonstrably anonymous legacy simulations', async () => {
+	const { pool, client } = await schemaWith({ through: '007' })
+	const options = { table: 'demos_jobs_tasks', autoMigrate: false, recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0 }
+	const old = createTaskRunner(client, options)
+	const owned = createTaskRunner(client, { ...options, forgetIdentity: input => input.owner })
+	const name = 'simulate-work'
+	const input = { durationMs: 400, mode: 'succeed' }
+	const owner = { tenantId: 'mercury', userId: 'visitor' }
+	try {
+		const before = await old.enqueue(name, { input })
+		// The previous browser generated a fresh UUID on every submission.
+		// The previous server also allowed callers to supply their own UUID.
+		const browserKey = crypto.randomUUID()
+		const browserJob = await old.enqueue(name, { input, idempotencyKey: browserKey })
+		await pool.query(migrations.find(m => m.name.startsWith('007_')).sql)
+		const during = await old.enqueue(name, { input })
+		const receipt = await owned.enqueueOnce(name, { input: { ...input, owner }, tenantId: owner.tenantId, idempotencyKey: 'owned' })
+		const oldBrowserRow = (await pool.query('SELECT svti_idempotency_key, identity_version FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [browserJob])).rows[0]
+		assert.deepEqual(oldBrowserRow, { svti_idempotency_key: browserKey, identity_version: null })
+		await assert.rejects(owned.purgeUser(owner.tenantId, owner.userId), { code: 'ERASURE_INCOMPLETE', removed: 2 })
+		await pool.query("UPDATE demos_jobs_tasks SET status = 'committed', updated_at = now() - interval '20 minutes' WHERE svti_tasks_id = $1", [browserJob])
+		const cleaner = createTaskRunner(client, { ...options, rowTtl: 600, cleanupInterval: 25 })
+		try {
+			const deadline = Date.now() + 5000
+			while ((await pool.query('SELECT 1 FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [browserJob])).rowCount > 0) {
+				assert.ok(Date.now() < deadline, 'the installed cleanup sweep must reclaim the historical keyed row')
+				await new Promise(resolve => setTimeout(resolve, 25))
+			}
+		} finally { cleaner.destroy() }
+		assert.equal(await owned.purgeUser(owner.tenantId, owner.userId), 0)
+		const survivors = await pool.query('SELECT svti_tasks_id, identity_version, user_id FROM demos_jobs_tasks ORDER BY created_at')
+		assert.deepEqual(survivors.rows, [before, during].map(id => ({ svti_tasks_id: id, identity_version: 1, user_id: null })))
+		assert.equal(await owned.lookupEnqueueReceipt(name, { tenantId: owner.tenantId, idempotencyKey: 'owned' }), null)
+		assert.ok(receipt.taskId)
+
+		// A user-supplied historical key or additional input could identify
+		// someone. Neither can be assigned to an owner by this application.
+		await old.enqueue(name, { input, idempotencyKey: 'legacy-caller-key' })
+		await old.enqueue(name, { input: { ...input, owner } })
+		await assert.rejects(owned.purgeUser(owner.tenantId, owner.userId), { code: 'ERASURE_INCOMPLETE' })
+		assert.equal((await pool.query('SELECT count(*) FROM demos_jobs_tasks WHERE identity_version IS NULL')).rows[0].count, '2')
+	} finally { old.destroy(); owned.destroy() }
+})
+
+test('durable receipts outlive task cleanup, isolate tenants, expire, and erase with their owner', async () => {
+	const { pool, client } = await schemaWith()
+	const tasks = createTaskRunner(client, {
+		table: 'demos_jobs_tasks', autoMigrate: false,
+		forgetIdentity: input => input.owner,
+		recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0
+	})
+	const name = 'receipt-test'
+	const owner = { tenantId: 'mercury', userId: 'visitor' }
+	const query = { tenantId: owner.tenantId, idempotencyKey: 'same-submission' }
+	const options = { ...query, input: { durationMs: 400, mode: 'succeed', owner } }
+	try {
+		tasks.register(name, async () => 'ok')
+		const [first, repeated] = await Promise.all([tasks.enqueueOnce(name, options), tasks.enqueueOnce(name, options)])
+		assert.deepEqual(repeated, first)
+		assert.equal((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks')).rows[0].n, '1')
+		assert.equal(await tasks.lookupEnqueueReceipt(name, { ...query, tenantId: 'venus' }), null)
+		await assert.rejects(tasks.enqueueOnce(name, { ...options, input: { ...options.input, durationMs: 700 } }), { code: 'TASK_ENQUEUE_CONFLICT' })
+		await pool.query('DELETE FROM demos_jobs_tasks WHERE name = $1', [name])
+		assert.deepEqual(await tasks.lookupEnqueueReceipt(name, query), first)
+		assert.deepEqual(await tasks.enqueueOnce(name, options), first)
+		assert.equal(await tasks.purgeUser('venus', owner.userId), 0)
+		assert.equal(await tasks.purgeUser(owner.tenantId, owner.userId), 1)
+		assert.equal(await tasks.lookupEnqueueReceipt(name, query), null)
+
+		const expired = await tasks.enqueueOnce(name, { ...options, dedupTtlMs: 5 })
+		const end = Date.now() + 2000
+		while (Date.now() < end && await tasks.lookupEnqueueReceipt(name, query)) {
+			await new Promise(resolve => setTimeout(resolve, 10))
+		}
+		assert.equal(await tasks.lookupEnqueueReceipt(name, query), null)
+		const next = await tasks.enqueueOnce(name, options)
+		assert.notEqual(next.taskId, expired.taskId)
+		assert.equal(await tasks.purgeUser(owner.tenantId, owner.userId), 3)
+	} finally { tasks.destroy() }
+})

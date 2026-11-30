@@ -8,5 +8,6 @@ export const REQUIRED_MIGRATIONS = Object.freeze([
 	'003_demo_jobs_erasure_columns.sql',
 	'004_note_deletion_undo.sql',
 	'005_demo_jobs_trace_context.sql',
-	'006_demo_jobs_identity_receipts.sql'
+	'006_demo_jobs_identity_receipts.sql',
+	'007_demo_jobs_anonymous_identity.sql'
 ])

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { forget, openForget } from './forget-helpers.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -48,6 +49,50 @@ async function enqueue(page, { duration = 0.4, mode = 'succeed' } = {}) {
 }
 
 test.describe('/demos/jobs', () => {
+	test('a lost enqueue acknowledgment is recovered after reload from its durable receipt', async ({ page }) => {
+		let lostReceipt
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			server.onMessage(frame => {
+				const text = String(frame)
+				if (!lostReceipt && text.includes('"dedupExpiresAt"') && text.includes('"taskId"')) {
+					const id = text.match(/"taskId"\s*:\s*"([^"]+)"/)?.[1]
+					if (id) { lostReceipt = id; return }
+				}
+				socket.send(frame)
+			})
+		})
+		await gotoFreshJobs(page)
+		await setDuration(page, 0.4)
+		await page.getByTestId('jobs-enqueue-button').click()
+		await expect.poll(() => Boolean(lostReceipt)).toBe(true)
+		await page.reload()
+		await waitForWS(page)
+		await expect(page.getByTestId('jobs-check-receipt')).toBeVisible()
+		await expect(page.getByTestId('jobs-enqueue-button')).toHaveText('Retry same submission')
+		await expectStats(page, { total: 1 })
+		await clearJobs(page)
+		await page.getByTestId('jobs-check-receipt').click()
+		await expect(page.getByTestId('jobs-receipt')).toContainText(lostReceipt)
+		await expectStats(page, { total: 0 })
+		await page.reload()
+		await expect(page.getByTestId('jobs-receipt')).toContainText(lostReceipt)
+	})
+
+	test('Forget removes the submitted job and its durable receipt through the live app', async ({ page }) => {
+		await gotoFreshJobs(page)
+		await enqueue(page)
+		await expect(page.getByTestId('jobs-receipt')).toBeVisible()
+		await expectStats(page, { total: 1 })
+		await openForget(page)
+		const result = await forget(page, 0)
+		expect(result.counts.durable).toBeGreaterThanOrEqual(2)
+		await page.goto('/demos/jobs')
+		await waitForWS(page)
+		await expect(page.getByTestId('jobs-list-empty')).toBeVisible()
+		await expect(page.getByTestId('jobs-receipt')).toHaveCount(0)
+	})
+
 	test('renders exact empty stats, slider bounds, all modes, fence state, and controls', async ({ page }) => {
 		await gotoFreshJobs(page)
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Jobs: durable task runner with fence + retry + force-takeover')

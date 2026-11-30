@@ -116,6 +116,7 @@ function startTasks() {
 	// seconds so force-takeover is visible.
 	tasks = createTaskRunner(pgClient, {
 		table: TASKS_TABLE,
+		forgetIdentity: input => input?.owner ?? null,
 		autoMigrate: false,
 		idempotency,
 		fence,
@@ -193,4 +194,14 @@ export function idempotencyStore() {
 export function destroyTaskInfrastructure() {
 	if (schemaWatch) schemaWatch.destroy()
 	else stopTasks()
+}
+
+// A stopped runner with configured storage may still have durable receipts.
+// Report an incomplete erasure until the database can service the request.
+export const taskReceiptForget = {
+	async purgeUser(tenantId, userId) {
+		if (!env.DATABASE_URL) return 0
+		if (!tasks) throw new Error('Job receipt storage is unavailable')
+		return tasks.purgeUser(tenantId, userId)
+	}
 }

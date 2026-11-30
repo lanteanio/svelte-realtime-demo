@@ -60,7 +60,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `notifications` | Push, reply, schedule |
 | `topk` | Top-K leaderboards: four windows, one config |
 | `news` | Cron + windowed aggregate + derived + inbound webhook |
-| `jobs` | Durable task runner with fence + retry |
+| `jobs` | Durable task runner with fencing, retries, and PostgreSQL submission receipts recoverable for 24 hours |
 | `cluster-cron` | Leader election: one leader, one tick |
 | `upload` | Streaming uploads with content-addressed dedup |
 | `auctions` | Deadline-bounded bid race over live.push |

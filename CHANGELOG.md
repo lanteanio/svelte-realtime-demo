@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The collaborative-editor cluster test checks that a new visitor receives the document written on another replica before joining.
 
+- The jobs demo records a PostgreSQL submission receipt and can recover a lost reply using the same key and settings.
+
 - Metrics scrapes report the scheduled notification queue's depth, serialized payload bytes and oldest overdue time across replicas. One slow activity write no longer holds up the other due pushes.
 
 - Lobby cluster coverage has two members each reload twice, once back onto their replica and once onto the other one. After every rejoin, and again once the presence grace has passed, the table count must equal the roster, and the table must disappear when both leave.

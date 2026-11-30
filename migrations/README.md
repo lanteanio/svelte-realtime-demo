@@ -38,6 +38,19 @@ serving while it is applied and after a rollback: the demo's task runner sets
 no erasure identity, so every task row stays unstamped. The integration suite
 checks the migrated tables with the extension's schema validator.
 
+`007_demo_jobs_anonymous_identity.sql` qualifies legacy simulate-work rows whose
+only input was the fixed duration/mode form and which carry no caller key,
+request ID, trace context, stored result or error. It applies the same rule to old workers writing
+during rotation. Jobs carrying an unknown identity, input or correlation key
+remain unqualified. The runner reports incomplete erasure while an ambiguous
+row remains. The previous browser supplied a UUID just as an API caller could,
+so historical browser rows can require this recovery too. Complete the worker
+rotation, let outstanding legacy jobs reach a terminal state, then retry after
+their ten-minute retention and the next five-minute cleanup sweep. Newer
+workers erase eligible owned data even when a legacy row requires retry. The
+receipt ledger has its own expiration. New jobs and receipts
+carry the trusted tenant and visitor identity and are erased together.
+
 Workers run that validator on both job tables before the task runner starts
 and again every 30 seconds. It compares columns (type, nullability and
 default), primary keys, indexes, check constraints, table privileges, the

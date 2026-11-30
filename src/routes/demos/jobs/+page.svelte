@@ -23,6 +23,7 @@
 		jobsList,
 		jobsStats,
 		enqueueJob,
+		lookupJobReceipt,
 		forceTakeover,
 		clearJobs,
 		myJobsState
@@ -63,10 +64,34 @@
 		return () => { for (const off of offs) off() }
 	})
 
-	// Every enqueue carries a generated idempotency key; the runner stores it
-	// on the row. Enqueue-level dedup (same key returning the original task)
-	// is not part of the shipped enqueue contract yet, so the page makes no
-	// claim it cannot demonstrate.
+	let scope = $state('')
+	let receiptLifetimeMs = 0
+	let submission = $state(null)
+	let expired = $state(false)
+
+	function remember(value) {
+		submission = value
+		try {
+			const key = 'demo-jobs-submission:' + scope
+			if (value) sessionStorage.setItem(key, JSON.stringify(value))
+			else sessionStorage.removeItem(key)
+		} catch { /* the current tab retains its in-memory copy */ }
+	}
+
+	function restore() {
+		try {
+			const saved = JSON.parse(sessionStorage.getItem('demo-jobs-submission:' + scope) ?? 'null')
+			if (saved?.receiptScope === scope && typeof saved.idempotencyKey === 'string'
+				&& Number.isFinite(saved.retryUntil) && Number.isFinite(saved.durationMs) && modes.includes(saved.mode)) {
+				submission = saved
+				if (!saved.receipt) {
+					durationSec = saved.durationMs / 1000
+					mode = saved.mode
+				}
+				expired = Date.now() >= saved.retryUntil
+			}
+		} catch { /* ignore an unreadable saved submission */ }
+	}
 
 	onMount(async () => {
 		const s = await myJobsState()
@@ -74,24 +99,57 @@
 		stoppedReason = s?.unavailable && s.unavailable.reason !== 'postgres' ? String(s.unavailable.message ?? '') : ''
 		fenceEnabled = Boolean(s?.fenceEnabled)
 		modes = Array.isArray(s?.modes) ? s.modes : modes
+		scope = s?.receiptScope ?? ''
+		receiptLifetimeMs = s?.receiptLifetimeMs ?? 0
+		if (scope) restore()
 	})
 
 	async function handleEnqueue(e) {
 		e.preventDefault()
-		if (busy || !available) return
+		if (busy || !available || !scope) return
+		const pending = submission && !submission.receipt
+		if (pending && Date.now() >= submission.retryUntil) {
+			expired = true
+			lastError = 'The retry window has ended. Check for a receipt before starting another job.'
+			return
+		}
+		if (!pending) {
+			expired = false
+			remember({
+				receiptScope: scope, idempotencyKey: crypto.randomUUID(),
+				durationMs: Math.round(durationSec * 1000), mode,
+				retryUntil: Date.now() + receiptLifetimeMs
+			})
+		}
 		busy = true
 		lastError = ''
 		try {
-			await enqueueJob({
-				durationMs: Math.round(durationSec * 1000),
-				mode,
-				idempotencyKey: crypto.randomUUID()
-			})
+			const { idempotencyKey, receiptScope, durationMs, mode } = submission
+			const receipt = await enqueueJob({ idempotencyKey, receiptScope, durationMs, mode })
+			remember({ ...submission, receipt, retryUntil: receipt.dedupExpiresAt })
 		} catch (err) {
-			lastError = err?.message ?? String(err)
-		} finally {
-			busy = false
-		}
+			lastError = err?.code === 'CONFLICT' || err?.code === 'SCOPE_CHANGED'
+				? err.message : 'Submission unconfirmed. Check its receipt or retry the same job.'
+		} finally { busy = false }
+	}
+
+	async function checkReceipt() {
+		if (busy || !submission) return
+		busy = true
+		try {
+			const receipt = await lookupJobReceipt({
+				idempotencyKey: submission.idempotencyKey, receiptScope: submission.receiptScope
+			})
+			if (receipt) {
+				remember({ ...submission, receipt, retryUntil: receipt.dedupExpiresAt })
+				lastError = ''
+			} else {
+				expired = Date.now() >= submission.retryUntil
+				lastError = expired ? 'The receipt window has ended. The earlier job may have run.'
+					: 'No receipt is visible yet. Retry uses the same key and settings.'
+			}
+		} catch { lastError = 'The receipt could not be checked. Try again.' }
+		finally { busy = false }
 	}
 
 	async function handleForceTakeover(taskId) {
@@ -211,7 +269,7 @@
 							type="range"
 							class="range range-sm pointer-coarse:range-lg pointer-coarse:min-h-11"
 							min="0.4" max="15" step="0.1"
-							bind:value={durationSec}
+							disabled={busy || Boolean(submission && !submission.receipt)} bind:value={durationSec}
 							data-testid="jobs-duration-input"
 						/>
 						<div class="flex justify-between text-[10px] opacity-60">
@@ -221,7 +279,7 @@
 					</label>
 					<label class="flex flex-col gap-1 min-w-[12rem]">
 						<span class="opacity-70 text-xs">Mode</span>
-						<select class="select select-sm select-bordered" bind:value={mode} data-testid="jobs-mode-input">
+						<select class="select select-sm select-bordered" disabled={busy || Boolean(submission && !submission.receipt)} bind:value={mode} data-testid="jobs-mode-input">
 							{#each modes as m (m)}
 								<option value={m}>{m}</option>
 							{/each}
@@ -230,16 +288,26 @@
 					<button
 						type="submit"
 						class="btn btn-primary btn-sm"
-						disabled={busy}
+						disabled={busy || !scope || (expired && !submission?.receipt)}
 						data-testid="jobs-enqueue-button"
 					>
-						{busy ? 'Enqueuing...' : 'Enqueue'}
+						{busy ? 'Working...' : submission && !submission.receipt ? 'Retry same submission' : 'Enqueue'}
 					</button>
 				</div>
 				<p class="text-xs opacity-60">
 					Fence mirror in Redis: <span data-testid="fence-status">{fenceEnabled ? 'enabled' : 'disabled (no REDIS_URL)'}</span>.
 					Retry policy: 3 attempts with linear backoff (250ms x attempt).
 				</p>
+				{#if submission?.receipt}
+					<p class="text-sm" data-testid="jobs-receipt">Receipt for job {submission.receipt.taskId}. Deduplication ends {new Date(submission.receipt.dedupExpiresAt).toLocaleString()}.</p>
+				{:else if submission}
+					<div class="flex flex-wrap gap-2">
+						<button class="btn btn-sm" type="button" disabled={busy} onclick={checkReceipt} data-testid="jobs-check-receipt">Check receipt</button>
+						{#if expired}
+							<button class="btn btn-sm" type="button" disabled={busy} onclick={() => { remember(null); expired = false; lastError = '' }}>Start a new submission</button>
+						{/if}
+					</div>
+				{/if}
 				{#if lastError}
 					<p class="text-xs text-error" data-testid="jobs-error">{lastError}</p>
 				{/if}

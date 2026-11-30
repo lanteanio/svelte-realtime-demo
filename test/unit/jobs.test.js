@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -12,6 +13,7 @@ async function load({ tasks = null, pgClient = null, jobs = { status: 'disabled'
 		cron: (_schedule, _topic, handler) => handler
 	})
 	const deps = {
+		createHash,
 		live, LiveError,
 		TOPICS: { demoJobsList: 'jobs:list', demoJobsStats: 'jobs:stats' },
 		tasks,
@@ -90,4 +92,59 @@ test('the jobs list stream carries only the projected error', async () => {
 	const [published] = await module.jobsList()
 	assert.deepEqual(published.error, { name: 'Error', message: 'intentional always-fail', code: 'E_DEMO' })
 	assert.equal(JSON.stringify(published).includes('redis://'), false)
+})
+
+test('job receipt operations bind the key and owner to the connected visitor and hide the owner from the shared list', async () => {
+	const submitted = []
+	const lookedUp = []
+	const receipt = { taskId: 'regression-job', dedupExpiresAt: 12345 }
+	const options = { durationMs: 400, mode: 'succeed', idempotencyKey: 'same-tab-key' }
+	const tasks = {
+		async enqueueOnce(name, args) { submitted.push(args); return receipt },
+		async lookupEnqueueReceipt(name, args) { lookedUp.push(args); return null },
+		async list() { return [{ id: receipt.taskId, input: submitted[0].input }] },
+		async counts() { return { total: 1 } }
+	}
+	const { module, ctx, calls } = await load({ tasks, pgClient: true })
+	const first = { ...ctx, tenantId: 'a', user: { id: 'alice' } }
+	const another = { ...ctx, tenantId: 'a', user: { id: 'bob' } }
+	const otherTenant = { ...first, tenantId: 'b' }
+	const { receiptScope } = await module.myJobsState(first)
+	const args = { ...options, receiptScope, tenantId: 'untrusted', owner: { tenantId: 'untrusted', userId: 'bob' } }
+	assert.deepEqual(await module.enqueueJob(first, args), { ok: true, ...receipt })
+	assert.deepEqual(submitted[0].input.owner, { tenantId: 'a', userId: 'alice' })
+	assert.equal(submitted[0].tenantId, 'a')
+	assert.deepEqual(calls.published[0][2][0].input, { durationMs: 400, mode: 'succeed' })
+	assert.equal(await module.lookupJobReceipt(first, args), null)
+	assert.equal(lookedUp[0].idempotencyKey, submitted[0].idempotencyKey)
+	for (const visitor of [another, otherTenant]) {
+		await assert.rejects(module.lookupJobReceipt(visitor, args), { code: 'SCOPE_CHANGED' })
+		await assert.rejects(module.enqueueJob(visitor, args), { code: 'SCOPE_CHANGED' })
+	}
+	await module.enqueueJob(another, options)
+	assert.notEqual(submitted[1].idempotencyKey, submitted[0].idempotencyKey)
+	assert.equal(lookedUp.length, 1)
+})
+
+test('an uncertain submission stays recoverable and a post-commit refresh failure preserves the receipt', async () => {
+	const args = { idempotencyKey: 'tab', durationMs: 400, mode: 'succeed' }
+	let failure = ''
+	const receipt = { taskId: 'confirmed', dedupExpiresAt: 12345 }
+	const tasks = {
+		async enqueueOnce() {
+			if (failure) throw Object.assign(new Error('store'), { code: failure })
+			return receipt
+		},
+		async list() { throw new Error('list refresh failed') }
+	}
+	const { module, ctx } = await load({ tasks, pgClient: true })
+	const visitor = { ...ctx, user: { id: 'alice' } }
+	for (const code of ['TASK_ENQUEUE_OUTCOME_UNKNOWN', 'TASK_ENQUEUE_UNSETTLED']) {
+		failure = code
+		await assert.rejects(module.enqueueJob(visitor, args), { code: 'ENQUEUE_UNCONFIRMED' })
+	}
+	failure = 'TASK_ENQUEUE_CONFLICT'
+	await assert.rejects(module.enqueueJob(visitor, args), { code: 'CONFLICT' })
+	failure = ''
+	assert.deepEqual(await module.enqueueJob(visitor, args), { ok: true, ...receipt })
 })
