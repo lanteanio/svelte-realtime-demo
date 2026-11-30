@@ -51,6 +51,8 @@ import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { eraseIdentity } from '$lib/server/forget-cascade'
 import { eraseTraceLog, TRACE_TTL_SECONDS, traceLogKey } from '$lib/server/forget-traces'
 import { sessionRevocation } from '$lib/server/identity-session'
+import { forgetCouponHolder } from '$lib/server/flash-coupons'
+import { forgetSeller } from '$lib/server/auction-lots'
 import { forgetRoundContributor } from '$lib/server/privacy-round'
 import { DEMO_TENANTS } from '$lib/server/tenants'
 
@@ -67,6 +69,8 @@ const FORGET_SCOPES = [null, ...DEMO_TENANTS]
  */
 const APP_FAMILIES = [
 	['appDemoLog', (userId) => eraseTraceLog(redis.redis, userId)],
+	['flashCouponHolder', (userId) => forgetCouponHolder(redis.redis, userId)],
+	['auctionSeller', (userId) => forgetSeller(redis.redis, userId)],
 	['privacyRound', (userId) => forgetRoundContributor(redis.redis, userId, Date.now())]
 ]
 

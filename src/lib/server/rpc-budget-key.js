@@ -19,10 +19,13 @@ function addressBucket(address) {
 	return words.slice(0, 4).map(word => parseInt(word, 16).toString(16)).join(':')
 }
 
+// The limiter consumes this same principal that the forget store purges.
+export const identifiedRpcBudgetKey = (userId) => `user:${userId}`
+
 /** Anonymous reconnects share a budget without retaining a source address. */
 export function rpcBudgetKey(ws) {
 	const user = ws.getUserData?.()
-	if (user?.anonymous !== true && user?.id) return `user:${user.id}`
+	if (user?.anonymous !== true && user?.id) return identifiedRpcBudgetKey(user.id)
 	const bucket = addressBucket(user?.remoteAddress ?? '')
 	return `anonymous:${createHmac('sha256', addressKey).update(bucket).digest('hex')}`
 }

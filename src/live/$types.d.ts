@@ -436,7 +436,7 @@ declare module "$live/demos/upload" {
 
   export const myUploadState: (...args: any[]) => Promise<any>;
   export const clearFiles: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "CANCELLED" | "VALIDATION";
+  export type ErrorCode = "CANCELLED" | "RATE_LIMITED" | "VALIDATION";
   export const uploadedFiles: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const uploadStats: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const uploadFile: (source: Blob | ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array>, ...args: any[]) => UploadHandle<any>;

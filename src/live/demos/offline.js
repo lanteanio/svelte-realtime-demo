@@ -25,27 +25,12 @@
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
-import { createIdempotencyStore } from 'svelte-adapter-uws-extensions/redis/idempotency'
-import { redis, breaker } from '$lib/server/redis'
-import { metrics } from '$lib/server/metrics'
+import { offlineIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
+import { redis } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
 
 const MAX_ENTRIES = 50
 const ENTRIES_KEY = 'demos:offline:list'
-
-/**
- * Cluster-shared idempotency store. The TTL is sized for the offline
- * story, not for double-taps: a queued mutation can replay minutes or
- * hours after it first (maybe) reached the server, so the dedup window
- * must comfortably outlive a realistic offline stretch.
- */
-const idempotencyStore = createIdempotencyStore(redis, {
-	keyPrefix: 'demos:offline:idemp:',
-	ttl: 3600,
-	acquireTtl: 30,
-	breaker,
-	metrics
-})
 
 async function listEntries() {
 	const raws = await redis.redis.lrange(ENTRIES_KEY, 0, MAX_ENTRIES - 1)

@@ -181,6 +181,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Forget me clears cached chat, checkout, guestbook and coupon results in every tenant scope, along with the visitor's RPC rate-limit buckets, coupon holder record and auction seller index.
+
 - Newsroom webhook requests share a bounded admission budget. Story snapshots, retention cleanup, and lifetime trending counts stay bounded during bursts and after purges. Protected metrics report webhook responses, retained rows, groups, and cleanup progress.
 
 - Pagination cursors keep their place when older visitor rows leave the feed. A restarted worker preserves the shared history, and oversized legacy logs drain in small batches.

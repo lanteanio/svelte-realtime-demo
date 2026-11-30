@@ -20,27 +20,11 @@
  */
 
 import { live } from 'svelte-realtime/server'
-import { createIdempotencyStore } from 'svelte-adapter-uws-extensions/redis/idempotency'
+import { checkoutIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
 import { TOPICS } from '$lib/server/topics'
-import { redis, breaker } from '$lib/server/redis'
-import { metrics } from '$lib/server/metrics'
+import { redis } from '$lib/server/redis'
 
 const COUNT_KEY = 'demos:checkout:count'
-
-/**
- * Cluster-shared idempotency store. Without this, a user's double-click
- * with retries hitting two different replicas would run the handler
- * twice (each replica's in-process default cache is independent) and
- * the counter would jump by 2 instead of 1 - defeating the demo's
- * pitch the moment two replicas exist.
- */
-const idempotencyStore = createIdempotencyStore(redis, {
-	keyPrefix: 'demos:checkout:idemp:',
-	ttl: 60,
-	acquireTtl: 30,
-	breaker,
-	metrics
-})
 
 export const placeOrder = live.idempotent({ ttl: 60, store: idempotencyStore }, async (ctx) => {
 	const count = await redis.redis.incr(COUNT_KEY)

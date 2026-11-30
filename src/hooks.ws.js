@@ -29,8 +29,10 @@ import {
 } from '$lib/server/redis'
 import { env } from '$env/dynamic/private'
 import { metrics } from '$lib/server/metrics'
+import { identifiedRpcBudgetKey } from '$lib/server/rpc-budget-key'
 import { PROTOCOL_VERSION } from '$lib/protocol-version'
 import { activateTaskInfrastructure, destroyTaskInfrastructure, idempotencyStore } from '$lib/server/tasks'
+import { chatIdempotency, checkoutIdempotency, flashIdempotency, offlineIdempotency } from '$lib/server/demo-idempotency'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { startLocalHealthServer, stopLocalHealthServer } from '$lib/server/local-health'
 import { lookupSession, createEphemeralIdentity, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
@@ -335,9 +337,14 @@ export async function init({ platform }) {
 			presence,
 			cursor,
 			rateLimit: limiter,
+			rpcRateLimit: { purgeUser: (tenant, user) => limiter.purgeUser(tenant, identifiedRpcBudgetKey(user)) },
 			replay,
 			idempotency: idempotencyStore(),
 			forgetDraftIdempotency,
+			chatIdempotency,
+			checkoutIdempotency,
+			flashIdempotency,
+			offlineIdempotency,
 			deadLetter: webhookControls.deadLetter
 		}, { redis: redis.redis }),
 		platform

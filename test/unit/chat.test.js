@@ -43,10 +43,10 @@ async function chatModule({ admitted = true } = {}) {
 	}
 	const deps = {
 		live, LiveError,
-		createIdempotencyStore: () => ({}),
+		idempotencyStore: {},
 		TOPICS: { demoChatRoom: (roomId) => `demos:chat:${roomId}` },
 		topicDenial: (topic) => topic === 'demos:chat:private' ? 'FORBIDDEN' : null,
-		redis, breaker: {}, metrics: {},
+		redis,
 		createChatRooms: () => rooms, chatRoomKey, validRoomId
 	}
 	let source = readFileSync(new URL('../../src/live/demos/chat.js', import.meta.url), 'utf8')

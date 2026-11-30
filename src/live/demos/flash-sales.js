@@ -37,10 +37,10 @@
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
-import { createIdempotencyStore } from 'svelte-adapter-uws-extensions/redis/idempotency'
+import { flashIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
+import { HOLDERS_KEY } from '$lib/server/flash-coupons'
 import { TOPICS } from '$lib/server/topics'
-import { redis, breaker } from '$lib/server/redis'
-import { metrics } from '$lib/server/metrics'
+import { redis } from '$lib/server/redis'
 
 const PRODUCT_LOCK_MAX_WAIT_MS = 1500
 const PER_BUY_DELAY_MS = 80
@@ -53,30 +53,6 @@ const PRODUCTS_INITIAL = [
 	{ id: 'watch', name: 'Smart watch', originalPrice: 299, salePrice: 119, stockInitial: 3 },
 	{ id: 'speaker', name: 'Bluetooth speaker', originalPrice: 149, salePrice: 59, stockInitial: 8 }
 ]
-
-/**
- * Cluster-shared idempotency store for the coupon claim, in a key namespace
- * this demo owns outright.
- *
- * Two reasons it is not the framework's in-process default. It is per-replica,
- * so a retry landing elsewhere would cold-miss and re-run the claim. And it
- * cannot be emptied: `resetSale` restores the coupon pool and the holders set,
- * but a cache it does not own keeps replaying each visitor's first reply, so
- * the claim body never runs again and the pool never moves - a reset that
- * looks complete and is not.
- *
- * The exclusive `keyPrefix` is what makes the reset honest rather than
- * destructive: `clear()` empties the prefix, so nothing else may be filed
- * under it. The other demos that take a store follow the same rule with their
- * own prefixes.
- */
-const idempotencyStore = createIdempotencyStore(redis, {
-	keyPrefix: 'demos:flash:idemp:',
-	ttl: 3600,
-	acquireTtl: 30,
-	breaker,
-	metrics
-})
 
 /**
  * The whole coupon claim, as one step.
@@ -118,7 +94,6 @@ return { 1, pool }
 `
 
 const SALES_KEY = 'demos:flash:sales'
-const HOLDERS_KEY = 'demos:flash:coupons:holders'
 const POOL_KEY = 'demos:flash:coupons:pool'
 const SEEDED_KEY = 'demos:flash:seeded'
 const stockKey = (id) => `demos:flash:stock:${id}`

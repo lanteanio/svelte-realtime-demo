@@ -18,6 +18,10 @@ export const AUCTION_LIMITS = Object.freeze({ activePerSeller: 3 })
 const ACTIVE_KEY = 'demos:auctions:active'
 const sellerKey = (sellerId) => `demos:auctions:seller:${sellerId}`
 
+export function forgetSeller(client, userId) {
+	return client.del(sellerKey(userId))
+}
+
 // KEYS: active lots, seller reservations. ARGV: now (ms), lot id, lot JSON,
 // per-seller cap, settle-by (ms).
 export const LIST_LOT = `

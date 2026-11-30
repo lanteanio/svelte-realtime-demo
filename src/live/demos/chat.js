@@ -33,11 +33,10 @@
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
-import { createIdempotencyStore } from 'svelte-adapter-uws-extensions/redis/idempotency'
+import { chatIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
 import { TOPICS } from '$lib/server/topics'
 import { topicDenial } from '$lib/server/subscribe-hooks'
-import { redis, breaker } from '$lib/server/redis'
-import { metrics } from '$lib/server/metrics'
+import { redis } from '$lib/server/redis'
 import { chatRoomKey, createChatRooms, validRoomId } from '$lib/server/chat-rooms'
 
 // Each room list expires two hours after its last message (the room index
@@ -59,18 +58,6 @@ function requireRoomId(roomId) {
 function roomsFull() {
 	return new LiveError('FULL', 'Too many chat rooms are open right now')
 }
-
-/**
- * Cluster-shared idempotency store so a Send-button double-tap that
- * retries on a different replica still posts the message exactly once.
- */
-const idempotencyStore = createIdempotencyStore(redis, {
-	keyPrefix: 'demos:chat:idemp:',
-	ttl: 30,
-	acquireTtl: 30,
-	breaker,
-	metrics
-})
 
 async function loadMessages(roomId) {
 	const raws = await redis.redis.lrange(chatRoomKey(roomId), 0, -1)

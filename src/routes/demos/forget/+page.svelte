@@ -48,12 +48,10 @@
 		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],
 		['Notifications you scheduled or received', 'name and id', 'until delivered, at most 2 minutes; the activity feed keeps names in its last 50 entries'],
 		['Auction lots and bids', 'name and id', 'until the lot settles (lots run at most 30 seconds); the results list keeps its last 30'],
-		['Flash-sale purchases and coupon holders', 'name and id', 'the last 30 purchases, and the holder list, until someone resets the sale'],
+		['Flash-sale purchases', 'name and id', 'the last 30 purchases, until someone resets the sale'],
 		['Uploads', 'name and id', 'the last 30 files or 50 MB, until the upload sweep (every 5 minutes by default, skipped while an upload runs)'],
 		['Effect orders, the denials audit log, the tenants pad, the offline guestbook', 'name', 'their last 30, 200 per org, 20 per tenant and 50 entries'],
 		['The multiplayer headline', 'name', 'until someone posts a new one'],
-		['Cached results of chat posts, checkouts, guestbook entries and coupon claims', 'id or name', '30 seconds, 60 seconds, an hour and an hour'],
-		['The RPC rate-limit counter', 'id, no content', '70 seconds after your last call'],
 		['Mood totals on the other replicas', 'your score', 'until the round ends, within a minute'],
 		['Erasure markers', 'a hash of your id; your id', 'the revocation stream until 10,000 later revocations; the webhook dead-letter marker 10 minutes']
 	]
@@ -218,6 +216,8 @@
 			<ul class="text-xs opacity-70 list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
 				<li>your trace log from step 1</li>
 				<li>your entry in the privacy demo's round of contributors</li>
+				<li>your flash-sale coupon holder record and your active auction seller index</li>
+				<li>your RPC rate-limit counter and cached results of chat posts, checkouts, guestbook entries and coupon claims</li>
 				<li>
 					what the framework stores about you: push registrations, presence and
 					cursor entries, cached idempotent results such as the draft, webhook dead
@@ -274,9 +274,9 @@
 					</ul>
 					<p class="text-xs opacity-60">
 						The framework rows are the sum over the three scopes; each scope's call
-						resolved only after the durable store confirmed. <code>appDemoLog</code>
-						and <code>privacyRound</code> are the app-owned half - the framework
-						cannot know about your own Redis keys. Aggregates belong to the process,
+						resolved only after the durable store confirmed. The app erases its trace log,
+						privacy round membership, coupon holder record and seller index once per identity.
+						Aggregates belong to the process,
 						not to a tenant, so <code>aggregateCohorts</code> counts the holders
 						reset once, not once per scope.
 					</p>

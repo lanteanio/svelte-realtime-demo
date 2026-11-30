@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
 /** Send one realtime RPC and wait for its correlated `__rpc` response. */
-export function callRpc(ws, rpc, args, { timeoutMs = 10_000, stream = false } = {}) {
+export function callRpc(ws, rpc, args, { timeoutMs = 10_000, stream = false, idempotencyKey = undefined } = {}) {
 	return new Promise((resolve, reject) => {
 		const id = `e2e-${crypto.randomUUID()}`
 		const timer = setTimeout(() => finish(new Error(`${rpc} timed out`)), timeoutMs)
@@ -36,7 +36,7 @@ export function callRpc(ws, rpc, args, { timeoutMs = 10_000, stream = false } = 
 
 		ws.on('message', onMessage)
 		ws.once('close', onClose)
-		ws.send(JSON.stringify({ rpc, id, args, ...(stream ? { stream: true } : {}) }), (error) => {
+		ws.send(JSON.stringify({ rpc, id, args, idempotencyKey, ...(stream ? { stream: true } : {}) }), (error) => {
 			if (error) finish(error)
 		})
 	})

@@ -100,3 +100,65 @@ test.describe('forget me erases every tenant scope', () => {
 		})
 	}
 })
+
+test('erasure removes cached RPC results, rate buckets, coupon membership and seller reservations for one visitor', async ({ request, playwright, baseURL }) => {
+	const redis = harnessRedis()
+	const sockets = []
+	async function leaveRecords(bidderId) {
+		const cookie = await visitor(playwright, baseURL, { tenant: 'acme' })
+		const id = await identityOf(redis, cookie)
+		const socket = await connect(baseURL, cookie, sockets)
+		const key = { idempotencyKey: id }
+		await callRpc(socket.ws, 'demos/chat/sendMessage', ['general', 'A message'], key)
+		await callRpc(socket.ws, 'demos/offline/addEntry', ['Guestbook entry'], key)
+		await callRpc(socket.ws, 'demos/checkout/placeOrder', [], key)
+		await callRpc(socket.ws, 'demos/flash-sales/claimCoupon', [])
+		const lot = await callRpc(socket.ws, 'demos/auctions/createAuction', [{
+			item: 'Lamp', startingPrice: 1, reservePrice: 2, durationSec: 30, recipientIds: [bidderId]
+		}])
+		expect(lot.status).toBe('listed')
+		socket.ws.close()
+		await socket.closed
+
+		const keys = []
+		for (const family of ['chat', 'offline', 'checkout', 'flash']) {
+			const stored = (await redis.keys(`demos:${family}:idemp:*`)).filter(name => name.includes(id))
+			expect(stored, family).toHaveLength(2)
+			expect(stored.some(name => name.includes('byuser:v2'))).toBe(true)
+			keys.push(...stored)
+		}
+		const seller = `demos:auctions:seller:${id}`
+		expect(await redis.zcard(seller)).toBe(1)
+		expect(await redis.sismember('demos:flash:coupons:holders', id)).toBe(1)
+		// The limiter's generic purge also accepts a bare identity principal.
+		const all = await redis.keys(`*${id}*`)
+		const bucket = all.find(name => name.endsWith(',"user:' + id + '"]'))
+		expect(bucket, 'identified RPC budget').toBeTruthy()
+		const bare = bucket.replace('user:' + id, id)
+		expect(await redis.copy(bucket, bare)).toBe(1)
+		return { cookie, id, lotId: lot.id, keys: [...keys, seller, bucket, bare] }
+	}
+	try {
+		const bidderCookie = await visitor(playwright, baseURL, { tenant: 'acme' })
+		const bidderId = await identityOf(redis, bidderCookie)
+		await connect(baseURL, bidderCookie, sockets)
+		const subject = await leaveRecords(bidderId)
+		const stranger = await leaveRecords(bidderId)
+		const pool = await redis.get('demos:flash:coupons:pool')
+		await switchTenant(request, baseURL, subject.cookie, 'globex')
+		const caller = await connect(baseURL, subject.cookie, sockets)
+		const result = await callRpc(caller.ws, 'demos/forget/forgetMe', [])
+		expect(result.ok).toBe(true)
+		expect(result.surfaces.flashCouponHolder).toBe(1)
+		expect(result.surfaces.auctionSeller).toBe(1)
+		expect(await redis.exists(...subject.keys)).toBe(0)
+		expect(await redis.sismember('demos:flash:coupons:holders', subject.id)).toBe(0)
+		expect(await redis.get('demos:flash:coupons:pool')).toBe(pool)
+		expect(await redis.hexists('demos:auctions:active', subject.lotId)).toBe(1)
+		expect(await redis.exists(...stranger.keys)).toBe(stranger.keys.length)
+		expect(await redis.sismember('demos:flash:coupons:holders', stranger.id)).toBe(1)
+	} finally {
+		for (const ws of sockets) ws.terminate()
+		await redis.quit()
+	}
+})

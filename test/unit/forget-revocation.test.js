@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { parseAst } from 'vite'
 import { LiveError } from 'svelte-realtime/server'
+import { forgetCouponHolder, HOLDERS_KEY } from '../../src/lib/server/flash-coupons.js'
+import { forgetSeller } from '../../src/lib/server/auction-lots.js'
 import { eraseIdentity } from '../../src/lib/server/forget-cascade.js'
 import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
 
@@ -11,8 +13,8 @@ const USER = '11111111-1111-4111-8111-111111111111'
 // forgetMe as declared in src/live/demos/forget.js, with recording stand-ins
 // for Redis, live.forget and the revocation it must run first. The cascade
 // and the tenant list are the real modules.
-/** @param {{ revoke: () => Promise<void>, failScope?: (tenantId: string | null) => boolean }} options */
-function forgetMeWith({ revoke, failScope = (_tenantId) => false }) {
+/** @param {{ revoke: () => Promise<void>, failScope?: (tenantId: string | null) => boolean, failCoupon?: () => boolean }} options */
+function forgetMeWith({ revoke, failScope = (_tenantId) => false, failCoupon = () => false }) {
 	const source = readFileSync(new URL('../../src/live/demos/forget.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const declared = (name) => nodes.map((node) => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
@@ -31,7 +33,14 @@ function forgetMeWith({ revoke, failScope = (_tenantId) => false }) {
 			return { ok: true, at: 1, rowsAffected: 2, surfaces: { push: 2 } }
 		}
 	})
-	const redis = { redis: {} }
+	const redis = { redis: {
+		srem: async (key, userId) => {
+			calls.push(['srem', key, userId])
+			if (failCoupon()) throw new Error('coupon store unavailable')
+			return 1
+		},
+		del: async key => { calls.push(['del', key]); return 1 }
+	} }
 	const eraseTraceLog = async (client, userId) => { calls.push(['eraseTraceLog', userId]); return 3 }
 	const forgetRoundContributor = async (client, userId) => { calls.push(['forgetRoundContributor', userId]); return 1 }
 	const sessionRevocation = {
@@ -39,9 +48,9 @@ function forgetMeWith({ revoke, failScope = (_tenantId) => false }) {
 		settle: (ws, options) => { calls.push(['settle', options]) }
 	}
 	const forgetMe = new Function(
-		'live', 'LiveError', 'redis', 'sessionRevocation', 'eraseIdentity', 'eraseTraceLog', 'forgetRoundContributor', 'DEMO_TENANTS',
+		'live', 'LiveError', 'redis', 'sessionRevocation', 'eraseIdentity', 'eraseTraceLog', 'forgetRoundContributor', 'forgetCouponHolder', 'forgetSeller', 'DEMO_TENANTS',
 		`${bodies}; return forgetMe`
-	)(live, LiveError, redis, sessionRevocation, eraseIdentity, eraseTraceLog, forgetRoundContributor, DEMO_TENANTS)
+	)(live, LiveError, redis, sessionRevocation, eraseIdentity, eraseTraceLog, forgetRoundContributor, forgetCouponHolder, forgetSeller, DEMO_TENANTS)
 	const ctx = { ws: {}, user: { id: USER }, tenantId: 'acme' }
 	return { run: () => forgetMe(ctx), calls }
 }
@@ -61,6 +70,8 @@ test('forgetMe revokes access first, erases the app families and every scope, th
 	assert.deepEqual(calls, [
 		['revoke', ['demos/forget/forgetMe']],
 		['eraseTraceLog', USER],
+		['srem', HOLDERS_KEY, USER],
+		['del', `demos:auctions:seller:${USER}`],
 		['forgetRoundContributor', USER],
 		// Every scope, whatever tenant the calling session carries (acme here).
 		['live.forget', USER, null],
@@ -68,8 +79,8 @@ test('forgetMe revokes access first, erases the app families and every scope, th
 		['live.forget', USER, 'globex'],
 		['settle', { close: true }]
 	])
-	assert.deepEqual(result.surfaces, { appDemoLog: 3, privacyRound: 1, push: 6 })
-	assert.equal(result.rowsAffected, 10)
+	assert.deepEqual(result.surfaces, { appDemoLog: 3, flashCouponHolder: 1, auctionSeller: 1, privacyRound: 1, push: 6 })
+	assert.equal(result.rowsAffected, 12)
 	assert.deepEqual(result.scopes, [
 		{ tenantId: null, rowsAffected: 2 }, { tenantId: 'acme', rowsAffected: 2 }, { tenantId: 'globex', rowsAffected: 2 }
 	])
@@ -90,4 +101,21 @@ test('a scope that fails keeps the socket open, and the retry on it finishes the
 	assert.equal(result.ok, true)
 	assert.deepEqual(calls.at(-1), ['settle', { close: true }])
 	assert.deepEqual(calls.filter(([name]) => name === 'live.forget').map(([, , tenantId]) => tenantId), [null, 'acme', 'globex'])
+})
+
+test('a coupon erasure failure reports the pending family and permits another attempt', async () => {
+	let down = true
+	const { run, calls } = forgetMeWith({ revoke: async () => {}, failCoupon: () => down })
+	await assert.rejects(run(), error => {
+		assert.ok(error instanceof LiveError)
+		assert.equal(error.code, 'FORGET_INCOMPLETE')
+		const details = /** @type {{ left: { app: string[] }, erased: { app: Record<string, number> } }} */ (error.details)
+		assert.deepEqual(details.left.app, ['flashCouponHolder'])
+		assert.equal(details.erased.app.auctionSeller, 1)
+		return true
+	})
+	assert.deepEqual(calls.at(-1), ['settle', { close: false }])
+	down = false
+	assert.equal((await run()).surfaces.flashCouponHolder, 1)
+	assert.deepEqual(calls.at(-1), ['settle', { close: true }])
 })
