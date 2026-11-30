@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test'
+import { WebSocket } from 'ws'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { callRpc } from './ws-rpc.js'
+import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
 
 // Exhaustive human-like coverage for /demos/news - a live newsroom wiring
 // FOUR realtime primitives together: a live.webhook publish bridge
@@ -395,6 +398,30 @@ test.describe('/demos/news', () => {
 			await expectTouchTarget(page.getByTestId('news-speed-input'), { minWidth: 0 })
 		} finally {
 			await context.close()
+		}
+	})
+})
+
+test.describe('/demos/news webhook replay', () => {
+	test('a signed body posted twice adds its story once', async ({ baseURL, request }) => {
+		const address = toWebSocketURL(baseURL)
+		const ws = new WebSocket(address, { origin: toHandshakeOrigin(address), handshakeTimeout: 10_000 })
+		try {
+			await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject) })
+			const headline = `replay-${Date.now()}`
+			const signed = await callRpc(ws, 'demos/news/signPublish', [{ headline, summary: 'posted twice' }])
+			const post = () => request.post('/api/demos/news/webhook', {
+				headers: { 'content-type': 'application/json', 'x-news-signature': signed.signature },
+				data: signed.body
+			})
+			const first = await post()
+			expect([first.status(), await first.text()]).toEqual([200, 'OK'])
+			const second = await post()
+			expect([second.status(), await second.text()]).toEqual([200, 'Ignored'])
+			const listed = await callRpc(ws, 'demos/news/newsStories', [], { stream: true })
+			expect(listed.filter((entry) => entry.headline === headline).length).toBe(1)
+		} finally {
+			ws.close()
 		}
 	})
 })

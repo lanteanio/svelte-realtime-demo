@@ -479,6 +479,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/upload` spends one unit of a cluster-wide hourly budget of 50,000 for every chunk that creates a new key in the shared chunk store, counted in one Redis script; a chunk the store already holds costs nothing. Past the budget the new chunk's slot is released, the upload fails with a message saying the hourly budget is spent, and nothing is recorded for it. The per-upload chunk cap bounded one upload, but upload starts are limited only by the general RPC budget, so chunk keys, each kept for an hour, could pile up without limit across uploads; now at most two hours' budgets of them exist. Refusals are counted in `demo_upload_chunk_budget_refusals_total`.
 
+- `/demos/news` accepts a signed webhook body only within five minutes of signing and counts each story id once: one Redis script records the id, appends the story and trims the list to its 24-story cap, so a replayed body is answered `Ignored` and adds nothing. Any visitor could previously get a signed body and post it again and again, each time adding a copy, and the list grew past its cap until the next cron tick trimmed it. Stories the cap drops are announced as deleted at once. The trending windows keep counts for at most 64 story ids, so the lifetime leaderboard no longer holds every story id it ever counted.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13

@@ -44,17 +44,22 @@
  * Storage is cluster-shared via Redis (LIST + scalar counters) so the
  * leader-gated firehose, webhook-handler replicas, and subscribing
  * replicas all see the same view. Stories cap at STORY_CAP entries with
- * FIFO eviction (LPOP); seed entries are inserted once at first-boot
- * via a SETNX guard so multi-replica deploys do not multi-seed.
+ * FIFO eviction, applied in the same Redis script as the append
+ * ($lib/server/news-stories), which also records each signed story id
+ * so a replayed webhook body adds nothing; seed entries are inserted once
+ * at first-boot via a SETNX guard so multi-replica deploys do not
+ * multi-seed.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { live, LiveError, combineCounts } from 'svelte-realtime/server'
+import { live, LiveError, combineCounts, publish } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { readControl, writeControl } from '$lib/server/versioned-control'
+import { NEWS_LIMITS, createNewsStories, signedRecently } from '$lib/server/news-stories'
 
-const STORY_CAP = 24
+const STORY_CAP = NEWS_LIMITS.stories
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_HEADLINE_LEN = 80
 const MAX_SUMMARY_LEN = 200
 const DEFAULT_SPEED = 5
@@ -63,6 +68,23 @@ const STORIES_KEY = 'demos:news:stories'
 const SEEDED_KEY = 'demos:news:seeded'
 const SPEED_KEY = 'demos:news:speed'
 const TOTAL_VIEWS_KEY = 'demos:news:totalViews'
+const RECEIPTS_KEY = 'demos:news:received'
+
+let storyList = null
+function storyStore() {
+	storyList ??= createNewsStories(redis.redis, { stories: STORIES_KEY, receipts: RECEIPTS_KEY })
+	return storyList
+}
+
+/** Publish a 'deleted' for each serialized story a trim dropped. */
+function announceDropped(publishDeleted, raws) {
+	for (const raw of raws) {
+		try {
+			publishDeleted({ id: JSON.parse(raw).id })
+		} catch { /* unreadable entry or failed publish: the story is gone either way */ }
+	}
+}
+
 
 /**
  * HMAC secret. Real deployments must override with DEMO_NEWS_WEBHOOK_SECRET.
@@ -156,29 +178,13 @@ async function getStories() {
 }
 
 /**
- * GC pass for the stories list. Called from the firehose cron tick so
- * overflow eviction publishes 'deleted' events with a ctx in scope. The
- * cron is cluster-singleton via configureCron({ leader }) so this only
- * runs on the leader replica; the LPOP + publish reaches all replicas
- * via the cluster bus.
- *
- * The webhook transform path RPUSHes but cannot publish eviction events
- * itself (no ctx); we instead let the cron tick reap overflow within
- * ~1s. Subscribers see a stale entry for at most one tick before the
- * 'deleted' fans out, which is fine for a demo.
+ * Trim pass for the stories list, run from the firehose cron tick. The
+ * webhook append already trims in its own script, so this only acts on a
+ * list an older release left over its cap; the trim and the drops it
+ * returns are one script.
  */
 async function gcStories(ctx) {
-	const len = await redis.redis.llen(STORIES_KEY)
-	const excess = len - STORY_CAP
-	if (excess <= 0) return
-	for (let i = 0; i < excess; i++) {
-		const raw = await redis.redis.lpop(STORIES_KEY)
-		if (!raw) break
-		try {
-			const dropped = JSON.parse(raw)
-			ctx.publish(TOPICS.demoNewsStories, 'deleted', { id: dropped.id })
-		} catch { /* corrupt entry already popped; nothing more to do */ }
-	}
+	announceDropped((data) => ctx.publish(TOPICS.demoNewsStories, 'deleted', data), await storyStore().trim())
 }
 
 /**
@@ -229,8 +235,8 @@ export const myNewsState = live(async () => {
  * Drop every webhook-sourced story. Seeded entries are kept (they are
  * not user content). The aggregate's per-story counts are left alone:
  * those decay out of the sliding (30s) and tumbling (1min) windows
- * naturally; the lifetime window retains ghost ids until next restart,
- * which is acceptable for a demo.
+ * naturally, and every window keeps counts for at most 64 story ids, so a
+ * purged story's count is replaced once newer stories are viewed.
  *
  * LREM removes by exact-value match. JSON.stringify is deterministic
  * for the same property order, so the raw LRANGE strings round-trip
@@ -364,11 +370,29 @@ export const firehoseTick = live.cron('* * * * * *', TOPICS.demoNewsView, async 
 export const trending = live.aggregate(TOPICS.demoNewsView, {
 	counts: {
 		init: () => ({}),
+		// Counts for at most 64 story ids. Views only go to stories in the
+		// list (at most STORY_CAP), so every current story is kept and ids
+		// that left the list fall out instead of piling up for good. A new id
+		// past the limit replaces the least-viewed one and starts from its
+		// count plus one, so the top entries stay right.
 		reduce: (acc, event, data) => {
-			if (event !== 'viewed') return acc
-			return { ...acc, [data.storyId]: (acc[data.storyId] ?? 0) + 1 }
+			if (event !== 'viewed' || typeof data?.storyId !== 'string') return acc
+			const id = data.storyId
+			if (Object.hasOwn(acc, id) || Object.keys(acc).length < 64) return { ...acc, [id]: (acc[id] ?? 0) + 1 }
+			let floorId = null
+			let floor = Infinity
+			for (const [other, n] of Object.entries(acc)) {
+				if (n < floor) { floor = n; floorId = other }
+			}
+			const { [floorId]: _replaced, ...rest } = acc
+			return { ...rest, [id]: floor + 1 }
 		},
-		combine: combineCounts
+		// Merge hop buckets and keep the 64 most-viewed ids.
+		combine: (...buckets) => {
+			const merged = combineCounts(...buckets)
+			if (Object.keys(merged).length <= 64) return merged
+			return Object.fromEntries(Object.entries(merged).sort((a, b) => b[1] - a[1]).slice(0, 64))
+		}
 	},
 	top: {
 		compute: (state) => {
@@ -439,10 +463,16 @@ export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
 		const a = Buffer.from(sig, 'utf8')
 		const b = Buffer.from(expected, 'utf8')
 		if (!timingSafeEqual(a, b)) throw new Error('invalid signature')
-		return JSON.parse(body)
+		const payload = JSON.parse(body)
+		// The signature never expires, so the body has to: it is accepted only
+		// within NEWS_LIMITS.windowMs of signing, and the append records its id
+		// so a replay inside that window adds nothing.
+		if (!signedRecently(payload?.publishedAt)) throw new Error('signed body expired')
+		if (typeof payload?.id !== 'string' || !UUID_RE.test(payload.id)) throw new Error('story id required')
+		return payload
 	},
 	async transform(payload) {
-		const id = typeof payload?.id === 'string' && payload.id.length > 0 ? payload.id : crypto.randomUUID()
+		const id = payload.id
 		const headline = typeof payload?.headline === 'string' ? payload.headline.trim().slice(0, MAX_HEADLINE_LEN) : ''
 		const summary = typeof payload?.summary === 'string' ? payload.summary.trim().slice(0, MAX_SUMMARY_LEN) : ''
 		const publishedAt = typeof payload?.publishedAt === 'string' ? payload.publishedAt : nowIso()
@@ -450,12 +480,12 @@ export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
 			throw new Error('headline required')
 		}
 		const story = { id, headline, summary, source: 'webhook', publishedAt: Date.parse(publishedAt) || Date.now() }
-		// RPUSH appends to the cluster-shared list so the next firehose
-		// tick's pickStoryId on the leader replica sees the new story,
-		// AND new subscribers reading via getStories see it too. Overflow
-		// eviction (with its 'deleted' fan-out) runs on the next cron
-		// tick so it has a ctx in scope.
-		await redis.redis.rpush(STORIES_KEY, JSON.stringify(story))
+		// One script records the id, appends and trims to the cap. A replay
+		// gets null back and is answered 200 Ignored with nothing published.
+		const dropped = await storyStore().append(story)
+		if (dropped === null) return null
+		// The transform has no ctx; publish() reaches the same subscribers.
+		announceDropped((data) => publish(TOPICS.demoNewsStories, 'deleted', data), dropped)
 		return { event: 'created', data: story }
 	}
 })
