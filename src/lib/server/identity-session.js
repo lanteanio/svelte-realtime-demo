@@ -31,7 +31,8 @@ import { sessionBreaker } from '$lib/server/redis-breakers'
 import { generateIdentity } from '$lib/names'
 import { boundedIntEnv } from '$lib/server/env-int'
 import { isDemoTenant } from '$lib/server/tenants'
-import { CREATE_SESSION, REFRESH_SESSION, SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE } from '$lib/server/session-admission'
+import { CREATE_SESSION, REFRESH_SESSION, REVOKE_SESSION, SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE } from '$lib/server/session-admission'
+import { createSessionRevocation } from '$lib/server/session-revocation'
 
 const SESSION_TTL_SEC = 60 * 60 * 24 * 30
 export const SESSION_COOKIE_MAX_AGE = SESSION_TTL_SEC
@@ -204,6 +205,44 @@ export async function updateSessionField(sessionId, field, value) {
 		return false
 	}
 }
+
+/**
+ * Whether a session exists, without refreshing it. Unlike lookupSession,
+ * a store failure throws instead of reading as "no session".
+ *
+ * @param {string} sessionId
+ * @returns {Promise<boolean>}
+ */
+export async function sessionExists(sessionId) {
+	if (!SESSION_ID_RE.test(sessionId)) return false
+	return (await withSessionStore((client) => client.exists(fullKey(sessionId)))) === 1
+}
+
+/**
+ * Delete a session and release its capacity slot, only when it holds
+ * `userId`. Answers 1 (deleted), 0 (already gone) or -1 (another identity's
+ * session, left alone); throws when the store does not answer.
+ *
+ * @param {string} sessionId
+ * @param {string} userId
+ * @returns {Promise<number>}
+ */
+export async function revokeSession(sessionId, userId) {
+	if (!SESSION_ID_RE.test(sessionId)) return -1
+	return Number(await withSessionStore((client) => client.eval(
+		REVOKE_SESSION, 2, fullKey(sessionId), redis.key('identity-session-slots'), userId, sessionId
+	)))
+}
+
+/**
+ * The app's identity revocation: sessions in this store, sockets on every
+ * replica. hooks.ws.js tracks sockets and runs the stream reader.
+ */
+export const sessionRevocation = createSessionRevocation({
+	redis,
+	streamKey: redis.key('identity-revocations'),
+	revokeSession
+})
 
 /**
  * Read display-profile hints from a legacy plain-JSON identity cookie.

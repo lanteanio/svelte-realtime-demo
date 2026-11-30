@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import {
 	auditTraces,
 	displayedIdentity,
+	expectSessionEnded,
 	forget,
 	leaveTraces,
 	openForget
@@ -30,7 +31,6 @@ test.describe('/demos/forget', () => {
 
 	test('repeated writes add three traces each, while the idempotent draft result is reused', async ({ page }) => {
 		await openForget(page)
-		await forget(page)
 		const first = await leaveTraces(page)
 		expect(first.added).toBe(3)
 		expect(first.total).toBe(3)
@@ -43,34 +43,32 @@ test.describe('/demos/forget', () => {
 		await forget(page, 6)
 	})
 
-	test('forget conserves the surface counts, clears app data, and permits fresh use on the same connection', async ({ page }) => {
+	test('forget erases the app data, ends the session and drops the cookie', async ({ page, context }) => {
 		await openForget(page)
-		await forget(page)
 		const identity = await displayedIdentity(page)
-		const before = await leaveTraces(page)
+		await leaveTraces(page)
 		await auditTraces(page, 3)
 		const result = await forget(page, 3)
 
 		expect(result.counts.appDemoLog).toBe(3)
 		expect(result.rowsAffected).toBeGreaterThanOrEqual(3)
 		await expect(page.getByTestId('fg-traces-result')).toHaveCount(0)
-		await expect(page.getByTestId('fg-audit-applog')).toHaveText('0')
-		await auditTraces(page, 0)
-		expect(await displayedIdentity(page)).toBe(identity)
-		await waitForWS(page)
+		await expectSessionEnded(page, 'Your session ended before anything was erased')
+		await expect(page.getByTestId('fg-session-ended')).toHaveAttribute('data-cookie-expired', 'true')
+		expect((await context.cookies()).filter((cookie) => cookie.name === 'identity')).toEqual([])
 
-		await new Promise((resolve) => setTimeout(resolve, 1_100))
-		const after = await leaveTraces(page)
-		expect(after.added).toBe(3)
-		expect(after.total).toBe(3)
-		expect(after.draft).not.toBe(before.draft)
-		await auditTraces(page, 3)
-		await forget(page, 3)
+		// Reloading starts a new visitor with nothing of the old one.
+		await page.getByTestId('fg-reload').click()
+		await waitForWS(page)
+		await expect(page.getByTestId('fg-session-ended')).toHaveCount(0)
+		expect(await displayedIdentity(page)).not.toBe(identity)
+		await auditTraces(page, 0)
+		const fresh = await leaveTraces(page)
+		expect(fresh.total).toBe(3)
 	})
 
-	test('two tabs share one identity: remote writes audit together, erasure clears both, and new traces accrue', async ({ page, context }) => {
+	test('a second tab of the erased identity is disconnected and says so', async ({ page, context }) => {
 		await openForget(page)
-		await forget(page)
 		const other = await context.newPage()
 		try {
 			await openForget(other)
@@ -80,13 +78,8 @@ test.describe('/demos/forget', () => {
 			await auditTraces(page, 3)
 
 			await forget(page, 3)
-			await auditTraces(other, 0)
-			await waitForWS(other)
-			const fresh = await leaveTraces(other)
-			expect(fresh.total).toBe(3)
-			await auditTraces(page, 3)
+			await expectSessionEnded(other, 'This identity was erased in another tab')
 		} finally {
-			await forget(page, 3)
 			await other.close()
 		}
 	})

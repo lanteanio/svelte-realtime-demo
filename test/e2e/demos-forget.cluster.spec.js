@@ -1,12 +1,13 @@
 import { test, expect } from '@playwright/test'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import {
 	auditTraces,
 	displayedIdentity,
+	expectSessionEnded,
 	forget,
 	leaveTraces,
-	openForget,
-	traceResult
+	openForget
 } from './forget-helpers.js'
 import { waitForWS } from './helpers.js'
 
@@ -27,10 +28,10 @@ async function sameIdentityOnTwoReplicas(browser) {
 }
 
 test.describe('cluster: /demos/forget', () => {
-	test('app traces converge across replicas; erasure on B clears A and both remain usable', async ({ browser }) => {
+	test('app traces converge across replicas; erasure on B ends the session on A as well', async ({ browser }) => {
 		const pair = await sameIdentityOnTwoReplicas(browser)
 		try {
-			await forget(pair.a)
+			const identity = await displayedIdentity(pair.a)
 			const fromA = await leaveTraces(pair.a)
 			expect(fromA.total).toBe(3)
 			await auditTraces(pair.b, 3)
@@ -41,40 +42,42 @@ test.describe('cluster: /demos/forget', () => {
 			const result = await forget(pair.b, 6)
 			expect(result.counts.appDemoLog).toBe(6)
 			expect(result.counts.push + result.counts.presence + result.counts.durable).toBeGreaterThan(0)
-			await auditTraces(pair.a, 0)
-			await waitForWS(pair.a)
-			await waitForWS(pair.b)
+			// A's socket lives on the other replica; the revocation reaches it there.
+			await expectSessionEnded(pair.a, 'This identity was erased in another tab')
 
-			await pair.a.getByTestId('fg-leave-traces').click()
-			await auditTraces(pair.b, 3)
-			const fresh = await traceResult(pair.a)
-			expect(fresh.total).toBe(3)
+			await pair.a.getByTestId('fg-reload').click()
+			await waitForWS(pair.a)
+			expect(await displayedIdentity(pair.a)).not.toBe(identity)
+			await auditTraces(pair.a, 0)
 		} finally {
-			await forget(pair.a, 3).catch(() => {})
 			await pair.context.close()
 		}
 	})
 
-	test('the idempotent draft is shared before erasure and recomputed on the other replica afterwards', async ({ browser }) => {
+	test('the idempotent draft is shared before erasure and erased with it', async ({ browser }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'reads the local harness Redis')
+		const redis = createRedisClient({ url: process.env.REDIS_URL, autoShutdown: false }).redis
 		const pair = await sameIdentityOnTwoReplicas(browser)
 		try {
-			await forget(pair.a)
+			// The draft's cache keys carry the user id; read it from the session.
+			const sid = (await pair.context.cookies()).find((cookie) => cookie.name === 'identity')?.value
+			const userId = await redis.hget(`identity-session:${sid}`, 'id')
+			expect(userId).toMatch(/^[0-9a-f-]{36}$/)
+			const draftKeys = async () => (await redis.keys('demos:forget:idemp:*')).filter((key) => key.includes(userId))
+
 			const first = await leaveTraces(pair.a)
 			await new Promise((resolve) => setTimeout(resolve, 1_100))
 			const cached = await leaveTraces(pair.b)
 			expect(cached.draft).toBe(first.draft)
 			expect(cached.total).toBe(6)
+			expect((await draftKeys()).length).toBeGreaterThan(0)
 
 			await forget(pair.b, 6)
-			await new Promise((resolve) => setTimeout(resolve, 1_100))
-			await pair.a.getByTestId('fg-leave-traces').click()
-			await auditTraces(pair.b, 3)
-			const recomputed = await traceResult(pair.a)
-			expect(recomputed.total).toBe(3)
-			expect(recomputed.draft).not.toBe(first.draft)
+			await expectSessionEnded(pair.a, 'This identity was erased in another tab')
+			expect(await draftKeys()).toEqual([])
 		} finally {
-			await forget(pair.a, 3).catch(() => {})
 			await pair.context.close()
+			await redis.quit()
 		}
 	})
 })

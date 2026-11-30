@@ -4,11 +4,13 @@
 	Three stacked steps: leave traces (app log + idempotency cache, on
 	top of the presence + push registrations every visitor already
 	has), audit the app-side count, then Forget me. The forget result's
-	per-surface removal counts render as the erasure audit table; a
-	re-run of the audit shows zero.
+	per-surface removal counts render as the erasure audit table. Forget
+	me ends the session first, so afterwards this page is disconnected
+	and offers a reload as a new visitor.
 -->
 <script>
 	import { leaveTraces, saveDraft, auditTraces, forgetMe } from '$live/demos/forget'
+	import { revoked } from 'svelte-adapter-uws/client'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
 	let { data } = $props()
@@ -24,6 +26,11 @@
 	let busyLeave = $state(false)
 	let busyAudit = $state(false)
 	let busyForget = $state(false)
+	// Set once the erasure ended this identity's session: in this tab after
+	// Forget me, or in any tab whose socket the server revoked.
+	let erasedHere = $state(false)
+	let cookieExpired = $state(/** @type {boolean | null} */ (null))
+	const sessionEnded = $derived(erasedHere || $revoked?.reason === 'session_revoked')
 
 	async function handleLeaveTraces() {
 		if (busyLeave) return
@@ -66,8 +73,15 @@
 		try {
 			forgetResult = await forgetMe()
 			traces = null
-			// Re-run the app-side audit so the zero is visible immediately.
-			await handleAudit()
+			audit = null
+			erasedHere = true
+			// The socket cannot set cookies; drop the dead one over HTTP.
+			try {
+				const response = await fetch('/demos/forget/session', { method: 'DELETE' })
+				cookieExpired = response.ok
+			} catch {
+				cookieExpired = false
+			}
 		} catch (err) {
 			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
 			errorStep = 'forget'
@@ -113,7 +127,7 @@
 			</p>
 			<div>
 				<!-- Compact on fine pointers, 44px floor where taps land. -->
-				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={busyLeave} data-testid="fg-leave-traces">
+				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={busyLeave || sessionEnded} data-testid="fg-leave-traces">
 					{busyLeave ? 'Writing...' : 'Leave traces'}
 				</button>
 			</div>
@@ -145,7 +159,7 @@
 				map <code>live.forget</code> returns in step 3.
 			</p>
 			<div class="flex items-center gap-3">
-				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={busyAudit} data-testid="fg-audit">
+				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={busyAudit || sessionEnded} data-testid="fg-audit">
 					{busyAudit ? 'Counting...' : 'Audit my traces'}
 				</button>
 				{#if audit}
@@ -166,11 +180,12 @@
 			<h2 class="section-title card-title">3. Forget me</h2>
 			<p class="text-sm opacity-70" data-testid="fg-consequence">
 				Your notes, presence traces, uploads, and log entries are permanently
-				erased from every shared surface on every replica. The connection
-				survives; the data does not.
+				erased from every shared surface on every replica. Your session ends
+				first: every tab that carries this identity is disconnected, and this
+				browser drops its cookie.
 			</p>
 			<div>
-				<button class="btn btn-sm btn-outline btn-error pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleForget} disabled={busyForget} data-testid="fg-forget">
+				<button class="btn btn-sm btn-outline btn-error pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleForget} disabled={busyForget || sessionEnded} data-testid="fg-forget">
 					{busyForget ? 'Erasing...' : 'Forget me'}
 				</button>
 			</div>
@@ -199,8 +214,16 @@
 						dead-letter entries were purged cluster-wide, and the promise resolved
 						only after the durable store confirmed. <code>appDemoLog</code> is the
 						app-owned half - the framework cannot know about your own Redis keys.
-						You stay connected; new traces accrue as you keep using the app.
 					</p>
+				</div>
+			{/if}
+			{#if sessionEnded}
+				<div class="alert alert-info text-sm" role="status" data-testid="fg-session-ended" data-cookie-expired={cookieExpired === null ? '' : String(cookieExpired)}>
+					<span>
+						{erasedHere ? 'Your session ended before anything was erased, so nothing could act as you meanwhile.' : 'This identity was erased in another tab, so its session ended here too.'}
+						Reload to continue as a new visitor.
+					</span>
+					<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => location.reload()} data-testid="fg-reload">Reload</button>
 				</div>
 			{/if}
 			{#if lastError && errorStep === 'forget'}
@@ -216,6 +239,12 @@
 			(not reachable from the wire), so the app owns the authorization at the call site -
 			here the caller may only erase themselves; an admin path erasing others would add
 			its own gate.
+		</p>
+		<p>
+			Before erasing, the RPC revokes your access: it deletes the session behind your
+			cookie and closes every socket that carries your identity on every replica, with
+			the protocol's revocation close (<code>4403</code>, <code>session_revoked</code>).
+			Nothing can act as you while, or after, your data is erased.
 		</p>
 		<p>
 			The <code>onForget</code> audit hook receives a <strong>hashed</strong> userId, so the

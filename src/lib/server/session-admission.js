@@ -34,3 +34,14 @@ redis.call('ZADD', KEYS[2], now + tonumber(ARGV[1]) * 1000, ARGV[2])
 redis.call('EXPIRE', KEYS[2], ARGV[1])
 return values
 `
+
+// Delete a session and release its capacity reservation, only when it holds
+// the identity the caller names. 1 deleted, 0 already gone, -1 another
+// identity's session (left untouched).
+export const REVOKE_SESSION = `
+local id = redis.call('HGET', KEYS[1], 'id')
+if id and id ~= ARGV[1] then return -1 end
+local removed = redis.call('DEL', KEYS[1])
+redis.call('ZREM', KEYS[2], ARGV[2])
+return removed
+`

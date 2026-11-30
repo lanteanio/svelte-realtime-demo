@@ -33,7 +33,8 @@ import { PROTOCOL_VERSION } from '$lib/protocol-version'
 import { activateTaskInfrastructure, destroyTaskInfrastructure, idempotencyStore } from '$lib/server/tasks'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { startLocalHealthServer, stopLocalHealthServer } from '$lib/server/local-health'
-import { lookupSession, createEphemeralIdentity, tryParseLegacyJsonCookie } from '$lib/server/identity-session'
+import { lookupSession, createEphemeralIdentity, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
+import { attachSession } from '$lib/server/session-revocation'
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
 import { usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
@@ -245,9 +246,10 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 
 	const raw = cookies.identity
 
-	// Fast path: session exists in Redis.
+	// Fast path: session exists in Redis. The socket keeps which session it
+	// was read from, so revoking this identity can delete that session.
 	const existing = await lookupSession(raw)
-	if (existing) return existing
+	if (existing) return attachSession(existing, raw)
 
 	// An upgrade cannot issue a cookie. Keep fresh identities on this socket;
 	// only HTTP creates persistent sessions. Legacy values are profile hints.
@@ -343,6 +345,9 @@ export async function init({ platform }) {
 	// Outbound-webhook plane: fleet-shared retry budget + endpoint breaker
 	// + the durable DLQ the admin plane (and /demos/outbound-webhooks)
 	// inspects and replays.
+	// Revoking an identity closes its sockets on every replica; each one
+	// follows the revocation stream from here on.
+	sessionRevocation.start()
 	configureWebhooks({
 		budget: webhookControls.budget,
 		breaker: webhookControls.breaker,
@@ -413,6 +418,7 @@ export async function shutdown() {
 	stopPressureTicker()
 	stopPressureTicker = () => {}
 	await Promise.allSettled([
+		sessionRevocation.stop(),
 		leader.stop(),
 		presence.destroy(),
 		registry.destroy(),
@@ -427,6 +433,9 @@ export async function shutdown() {
  * above.
  */
 export function open(ws, ctx) {
+	// A socket whose identity was revoked while it was being upgraded is
+	// closed here and joins nothing.
+	if (!sessionRevocation.track(ws)) return
 	const { platform } = ctx
 	// Put the connection into the pub/sub bus's `systemChannel`
 	// subscriber set via `platform.subscribe` (which bypasses the
@@ -468,6 +477,7 @@ export function open(ws, ctx) {
  * (`ctx.wireTopics[i]` in a batch).
  */
 function denialFor(topic, ws) {
+	if (sessionRevocation.refuses(ws)) return 'UNAUTHENTICATED'
 	return topicDenial(topic, ws?.getUserData())
 }
 
@@ -560,6 +570,7 @@ export function unsubscribe(ws, topic, ctx) {
  * connection (acceptable - a thrown close is an exceptional path).
  */
 export const close = connectionMetricsHook(metrics, (ws, ctx) => {
+	sessionRevocation.untrack(ws)
 	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx))
 	bestEffort('cursor close hook', () => cursor.hooks.close(ws, ctx))
 	// Pass ctx so pushHooks.close routes through the realtime close
@@ -599,6 +610,9 @@ export const message = createMessage({
 	// (the 0.5.6 audit / notifications counted 2x in /demos/effect on a
 	// two-replica deploy).
 	async beforeExecute(ws, rpcPath) {
+		// A socket whose identity was revoked stays open only to answer the
+		// call that revoked it.
+		if (sessionRevocation.refuses(ws, rpcPath)) throw new LiveError('UNAUTHENTICATED', 'Session ended')
 		if (isPerFrameRpc(rpcPath)) return
 		const { allowed, resetMs } = await limiter.consume(ws)
 		if (!allowed) throw new LiveError('RATE_LIMITED', `Retry in ${Math.ceil(resetMs / 1000)}s`)
@@ -625,6 +639,7 @@ export const message = createMessage({
 	// no-ops on frames whose `type` it does not own, so dispatching to
 	// both is safe.
 	onUnhandled(ws, data, platform) {
+		if (sessionRevocation.refuses(ws)) return
 		if (!(data instanceof ArrayBuffer) || data.byteLength < 2) return
 		let parsed
 		try { parsed = JSON.parse(_unhandledDecoder.decode(data)) } catch { return }

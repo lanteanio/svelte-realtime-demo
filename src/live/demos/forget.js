@@ -39,11 +39,13 @@
  * self-expires even if nobody presses the button.
  */
 
-import { live } from 'svelte-realtime/server'
+import { live, LiveError } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
+import { sessionRevocation } from '$lib/server/identity-session'
 
 const LOG_TTL_SECONDS = 3600
+const FORGET_RPC = 'demos/forget/forgetMe'
 const logKey = (userId) => `demos:forget:log:${userId}`
 
 /**
@@ -97,27 +99,50 @@ export const auditTraces = live(async (ctx) => {
 })
 
 /**
- * Erase the calling user. App-owned half first (the demo log), then
- * the framework cascade. live.forget resolves only after the durable
- * store confirms; a durable failure rejects, leaving the erasure
- * retryable. The returned surfaces map gets the app-owned count merged
- * in under 'appDemoLog' so the page's audit table shows both halves.
+ * Erase the calling user.
+ *
+ * Access goes first: the session behind the cookie is deleted and every
+ * other socket carrying this identity is closed, on every replica, so
+ * nothing can act as the user while their data is erased. When that cannot
+ * be confirmed the call fails with FORGET_INCOMPLETE and nothing is erased.
+ * This socket stays open, answering only this call, so a failed erasure can
+ * be retried from the page; after a successful one it closes too.
+ *
+ * Then the app-owned half (the demo log) and the framework cascade.
+ * live.forget resolves only after the durable store confirms; a durable
+ * failure rejects, leaving the erasure retryable. The returned surfaces map
+ * gets the app-owned count merged in under 'appDemoLog' so the page's audit
+ * table shows both halves.
  */
 export const forgetMe = live(async (ctx) => {
-	const key = logKey(ctx.user.id)
-	const appDemoLog = await redis.redis.llen(key)
-	await redis.redis.del(key)
-	const res = await live.forget(ctx.user.id, {
-		tenantId: ctx.tenantId ?? null,
-		onForget: ({ userIdHash, rowsAffected }) => {
-			// PII-free by contract: the hook receives a hashed id.
-			console.log('[demos:forget] erasure', { userIdHash, rowsAffected })
+	const socket = ctx.ws
+	let erased = false
+	try {
+		try {
+			await sessionRevocation.revoke(socket, { allow: [FORGET_RPC] })
+		} catch {
+			throw new LiveError('FORGET_INCOMPLETE', 'Your access could not be revoked, so nothing was erased. Try again.')
 		}
-	})
-	return {
-		ok: res.ok,
-		at: res.at,
-		rowsAffected: res.rowsAffected + appDemoLog,
-		surfaces: { appDemoLog, ...res.surfaces }
+		const key = logKey(ctx.user.id)
+		const appDemoLog = await redis.redis.llen(key)
+		await redis.redis.del(key)
+		const res = await live.forget(ctx.user.id, {
+			tenantId: ctx.tenantId ?? null,
+			onForget: ({ userIdHash, rowsAffected }) => {
+				// PII-free by contract: the hook receives a hashed id.
+				console.log('[demos:forget] erasure', { userIdHash, rowsAffected })
+			}
+		})
+		erased = true
+		return {
+			ok: res.ok,
+			at: res.at,
+			rowsAffected: res.rowsAffected + appDemoLog,
+			surfaces: { appDemoLog, ...res.surfaces }
+		}
+	} finally {
+		// After an erasure the socket closes once the result is on its way; a
+		// failed one leaves it open to retry, still refusing everything else.
+		sessionRevocation.settle(socket, { close: erased })
 	}
 })

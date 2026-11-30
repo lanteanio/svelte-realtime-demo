@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boardHooks } from '../helpers/board-observer.js'
+import { boardHooks, boardBeforeExecute, localRevocation } from '../helpers/board-observer.js'
+import { attachSession } from '../../src/lib/server/session-revocation.js'
 
 // The app's gates under the hooks realtime() returns, with recording plugins:
 // what is refused, and which topic the presence and cursor plugins are given.
-function setup() {
+function setup(revocation = localRevocation()) {
 	const joined = []
 	const plugin = (name) => ({ hooks: { subscribe: (_ws, topic) => { joined.push(`${name} ${topic}`) } } })
-	const hooks = boardHooks(plugin('presence'), plugin('cursor'), (user) => user?.tenant ?? null)
+	const hooks = boardHooks(plugin('presence'), plugin('cursor'), (user) => user?.tenant ?? null, revocation)
 	const socket = (user) => ({ getUserData: () => user })
 	return { hooks, joined, socket }
 }
@@ -43,4 +44,27 @@ test('an untenanted connection is refused tenant topics and joins plugins on the
 
 	assert.equal(await hooks.subscribe(ws, 'audit:globex', {}), undefined)
 	assert.deepEqual(joined.splice(0), ['presence audit:globex', 'cursor audit:globex'])
+})
+
+test('a socket whose identity was revoked is refused every subscribe and every call but the one it may answer', async () => {
+	const revocation = localRevocation()
+	const { hooks, joined } = setup(revocation)
+	const userData = attachSession({ id: '11111111-1111-4111-8111-111111111111', org: 'acme', tenant: 'acme' }, 'AAAAAAAAAAAAAAAAAAAAAA')
+	const ws = { getUserData: () => userData, end() {} }
+	revocation.track(ws)
+	const beforeExecute = boardBeforeExecute({ consume: async () => ({ allowed: true, resetMs: 0 }) }, revocation)
+
+	assert.equal(await hooks.subscribe(ws, '@t/acme/demos:chat:general', {}), undefined)
+	await beforeExecute(ws, 'demos/forget/auditTraces')
+	joined.splice(0)
+
+	await revocation.revoke(ws, { allow: ['demos/forget/forgetMe'] })
+
+	assert.equal(await hooks.subscribe(ws, '@t/acme/demos:chat:general', {}), 'UNAUTHENTICATED')
+	const denials = await hooks.subscribeBatch(ws, ['@t/acme/demos:chat:general', '@t/acme/audit:acme'], {})
+	assert.deepEqual({ ...denials }, { '@t/acme/demos:chat:general': 'UNAUTHENTICATED', '@t/acme/audit:acme': 'UNAUTHENTICATED' })
+	assert.deepEqual(joined, [], 'a revoked socket joins no plugin')
+	await assert.rejects(beforeExecute(ws, 'demos/forget/auditTraces'), { code: 'UNAUTHENTICATED' })
+	await assert.rejects(beforeExecute(ws, 'boards/cursors/moveCursor'), { code: 'UNAUTHENTICATED' }, 'per-frame calls are refused too')
+	await beforeExecute(ws, 'demos/forget/forgetMe')
 })

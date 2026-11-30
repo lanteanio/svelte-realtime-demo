@@ -7,8 +7,22 @@ import { TOPICS } from '../../src/lib/server/topics.js'
 import { createBoardPresenceLifecycle, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
 import { isPerFrameRpc } from '../../src/lib/server/rpc-limits.js'
 import { requireSubscribeHooks, topicDenial } from '../../src/lib/server/subscribe-hooks.js'
+import { createSessionRevocation } from '../../src/lib/server/session-revocation.js'
 
 export const BOARD_ID = '12345678-1234-1234-1234-123456789abc'
+
+/**
+ * A real revocation instance for the extracted hooks. Its Redis is never
+ * reached unless a test revokes through it with a stand-in of its own.
+ */
+export function localRevocation(overrides = {}) {
+	return createSessionRevocation({
+		redis: { redis: { xadd: async () => '0-1' }, duplicate() { throw new Error('no stream reader in unit tests') } },
+		streamKey: 'test:identity-revocations',
+		revokeSession: async () => 1,
+		...overrides
+	})
+}
 
 // Load the real declaration without starting the app's database clients.
 export function boardStreams(presence, cursor, getBoard) {
@@ -26,14 +40,14 @@ export function boardStreams(presence, cursor, getBoard) {
 		live, LiveError, TOPICS, validateBoardId, presence, cursor, getBoard, createBoardPresenceLifecycle)
 }
 
-export function boardBeforeExecute(limiter) {
+export function boardBeforeExecute(limiter, sessionRevocation = localRevocation()) {
 	const source = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const message = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'message')?.declaration.declarations[0].init
 	const hook = message.arguments[0].properties.find((property) => property.key.name === 'beforeExecute')
-	return new Function('limiter', 'isPerFrameRpc', 'LiveError', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
-		limiter, isPerFrameRpc, LiveError)
+	return new Function('limiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
+		limiter, isPerFrameRpc, LiveError, sessionRevocation)
 }
 
 /**
@@ -46,7 +60,7 @@ export function boardBeforeExecute(limiter) {
  * through the same requireSubscribeHooks check. How hooks.ws.js itself wires
  * them is covered by the e2e tests that run tenant sessions.
  */
-export function boardHooks(presence, cursor, tenant) {
+export function boardHooks(presence, cursor, tenant, sessionRevocation = localRevocation()) {
 	const source = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const declared = (name) => nodes.map((node) => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
@@ -60,10 +74,10 @@ export function boardHooks(presence, cursor, tenant) {
 	const closeDeclaration = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'close')?.declaration
 	assert.ok(closeDeclaration, 'the app exports its close lifecycle')
-	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'topicDenial', 'realtimeUnsubscribe', 'bestEffort',
+	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
 		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose',
 		`${bodies}; ${source.slice(closeDeclaration.start, closeDeclaration.end)}; return { subscribeGate, subscribeBatchGate, unsubscribe, close }`)(
-		presence, cursor, usesExplicitBoardPresenceLifecycle, topicDenial, unsubscribe, (_label, operation) => {
+		presence, cursor, usesExplicitBoardPresenceLifecycle, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
 			const result = operation()
 			if (result?.catch) result.catch(() => {})
 		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {})

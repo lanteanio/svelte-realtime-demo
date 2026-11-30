@@ -23,7 +23,7 @@ export async function openForget(page, target = '/demos/forget') {
 	await expect(page.getByTestId('fg-traces-section')).toBeVisible()
 }
 
-async function clickThroughBusy(button, timeout = 10_000, needsConfirmation = false) {
+async function clickThroughBusy(button, timeout = 10_000) {
 	const marker = `${Date.now()}-${Math.random()}`
 	await button.evaluate((element, token) => {
 		const waiting = `${token}:waiting`
@@ -39,8 +39,7 @@ async function clickThroughBusy(button, timeout = 10_000, needsConfirmation = fa
 		})
 		observer.observe(element, { attributes: true, attributeFilter: ['disabled'] })
 	}, marker)
-	if (needsConfirmation) await confirmAndClick(button)
-	else await button.click()
+	await button.click()
 	await expect(button).toHaveAttribute('data-e2e-busy-cycle', `${marker}:done`, { timeout })
 	await button.evaluate((element) => element.removeAttribute('data-e2e-busy-cycle'))
 }
@@ -76,10 +75,15 @@ export async function surfaceCounts(page) {
 	])))
 }
 
+/**
+ * Press Forget me and read the erasure result. The session ends with it, so
+ * the button stays disabled afterwards and the page says the session ended.
+ */
 export async function forget(page, expectedAppLog) {
 	const result = page.getByTestId('fg-forget-result')
-	await clickThroughBusy(page.getByTestId('fg-forget'), 10_000, true)
+	await confirmAndClick(page.getByTestId('fg-forget'))
 	await expect(result).toBeVisible({ timeout: 10_000 })
+	await expect(page.getByTestId('fg-session-ended')).toBeVisible()
 	await expect(page.getByTestId('fg-error')).toHaveCount(0)
 	if (expectedAppLog !== undefined) {
 		await expect.poll(async () => (await surfaceCounts(page)).appDemoLog, { timeout: 10_000 })
@@ -104,4 +108,10 @@ export async function displayedIdentity(page) {
 	return ((await page.locator('header p').filter({ hasText: 'You are' }).textContent()) ?? '')
 		.replace(/\s+/g, ' ')
 		.trim()
+}
+
+/** The three step buttons, which an ended session disables. */
+export async function expectSessionEnded(page, text) {
+	await expect(page.getByTestId('fg-session-ended')).toContainText(text, { timeout: 10_000 })
+	for (const control of ['fg-leave-traces', 'fg-audit', 'fg-forget']) await expect(page.getByTestId(control)).toBeDisabled()
 }

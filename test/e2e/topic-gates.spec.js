@@ -1,65 +1,12 @@
 import { test, expect } from '@playwright/test'
-import { WebSocket } from 'ws'
 import { callRpc } from './ws-rpc.js'
-import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
+import { connect, control, envelopes, visitor } from './visitor-sockets.js'
 
 // The app's topic gates (the org audit logs and the members-only chat room)
 // driven over raw sockets, the way a client that skips the UI would. Every
 // refusal is checked against a sentinel the same socket is allowed to see,
 // sent after the refused attempt, so an absence is only read once the socket
 // has demonstrably received what came after it.
-
-/** A fresh visitor with the given org and tenant; returns its cookie. */
-async function visitor(playwright, baseURL, { org, tenant }) {
-	const api = await playwright.request.newContext()
-	try {
-		const page = await api.get(new URL('/__data.json', baseURL).href)
-		expect(page.status()).toBe(200)
-		const issued = [page.headers()['set-cookie'] ?? ''].flat().join('\n')
-		const cookie = issued.split('\n').find((line) => line.startsWith('identity='))?.split(';', 1)[0]
-		expect(cookie, 'the page issues an identity cookie').toMatch(/^identity=[A-Za-z0-9_-]{22}$/)
-		for (const [path, body] of [['/api/demos/set-org', { org }], ['/api/demos/set-tenant', { tenant }]]) {
-			const response = await api.post(new URL(path, baseURL).href, { headers: { Cookie: cookie }, data: body })
-			expect(response.status(), `${path} ${await response.text()}`).toBe(200)
-		}
-		return cookie
-	} finally {
-		await api.dispose()
-	}
-}
-
-/** Open a socket for `cookie`; every text frame it receives lands in `frames`. */
-async function connect(baseURL, cookie, sockets) {
-	const address = toWebSocketURL(baseURL)
-	const ws = new WebSocket(address, { origin: toHandshakeOrigin(address), headers: { Cookie: cookie }, handshakeTimeout: 10_000 })
-	sockets.push(ws)
-	/** @type {string[]} */
-	const frames = []
-	ws.on('message', (raw) => frames.push(raw.toString()))
-	await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject) })
-	return { ws, frames }
-}
-
-/** Every JSON frame received so far, with batch envelopes unpacked. */
-function envelopes(frames) {
-	const out = []
-	for (const raw of frames) {
-		let frame
-		try { frame = JSON.parse(raw) } catch { continue }
-		if (frame?.type === 'batch' && Array.isArray(frame.events)) out.push(...frame.events)
-		else out.push(frame)
-	}
-	return out
-}
-
-/** Send one adapter control frame and wait for the first envelope `match` accepts. */
-async function control(socket, frame, match) {
-	const seen = socket.frames.length
-	socket.ws.send(JSON.stringify(frame))
-	let found
-	await expect.poll(() => (found = envelopes(socket.frames.slice(seen)).find(match)), { timeout: 10_000 }).toBeTruthy()
-	return found
-}
 
 const wireTopic = (tenant, topic) => (tenant ? `@t/${tenant}/${topic}` : topic)
 const otherTenant = (tenant) => (tenant === 'acme' ? 'globex' : 'acme')

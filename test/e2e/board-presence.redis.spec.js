@@ -19,13 +19,15 @@ test('a full board list preserves the real Redis action budget', async () => {
 	const userId = `test-board-budget-${randomUUID()}`
 	const limiter = createRateLimit(redis, { points: 100, interval: 10000, keyBy: () => userId })
 	const beforeExecute = boardBeforeExecute(limiter)
+	// The hook reads the connection's identity, as on a real socket.
+	const ws = { getUserData: () => ({ id: userId }) }
 	try {
-		for (let index = 0; index < 100; index++) await beforeExecute({}, 'boards/cursors/observeBoard')
-		await beforeExecute({}, 'boards/cursors/participateBoard')
-		await beforeExecute({}, 'boards/createBoard')
+		for (let index = 0; index < 100; index++) await beforeExecute(ws, 'boards/cursors/observeBoard')
+		await beforeExecute(ws, 'boards/cursors/participateBoard')
+		await beforeExecute(ws, 'boards/createBoard')
 		// Exactly 99 actions remain; only the lifecycle transport was exempt.
-		for (let index = 0; index < 99; index++) await beforeExecute({}, 'boards/notes/createNote')
-		await expect(beforeExecute({}, 'boards/notes/createNote')).rejects.toMatchObject({ code: 'RATE_LIMITED' })
+		for (let index = 0; index < 99; index++) await beforeExecute(ws, 'boards/notes/createNote')
+		await expect(beforeExecute(ws, 'boards/notes/createNote')).rejects.toMatchObject({ code: 'RATE_LIMITED' })
 	} finally { await redis.quit() }
 })
 

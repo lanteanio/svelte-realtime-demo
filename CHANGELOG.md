@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Wire tests drive the org audit log and members-only chat room gates over raw sockets, without a tenant and with each tenant: stream reads, raw subscribes, resume, live delivery, room presence and the chat lobby, each refusal checked against a sentinel the same socket may see.
 
+- Erasure tests drive Forget me over raw sockets and the real session store: other tabs and replicas close with 4403, the old cookie resolves to a new identity over HTTP and WebSocket, the session and its capacity slot are gone, concurrent and repeated erasure both end revoked, and a replica cut off from Redis during the revocation closes the socket once it reconnects.
+
 - Undo feedback tests execute the announcement helpers, require a persistent status region outside the toast, and keep countdown text outside live announcements.
 
 - Shooter timing tests verify click-time stamps on the real transport and cancellation of queued shots on navigation.
@@ -446,6 +448,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workers compare the jobs tables with the schema the installed `svelte-adapter-uws-extensions` expects before the task runner starts, and refuse to start on a difference. The previous check only confirmed that the tables existed, so an extension upgrade that needed a new column booted cleanly, reported ready, and then failed every dispatch, recovery and cleanup sweep once a second.
 
 ### Security
+
+- **Forget me ends the session before it erases anything.** It deletes the session behind the cookie with its capacity slot and closes every other socket that carries the identity, on every replica, with the protocol revocation close (4403 `session_revoked`); the caller's socket answers only the erasure until it closes. Before, the erased visitor's cookie stayed a working bearer for up to 30 days and their name, colour, org and tenant stayed in Redis. Replicas learn of a revocation from a capped Redis stream they each read from their own position, so one that is reconnecting at the time closes the sockets when it is back. Afterwards the page drops the dead cookie and offers a reload as a new visitor; when the erasure fails, the same tab can retry it.
 
 - **Visitors can no longer post into the members-only chat room.** The subscribe gate kept everyone out of it, but `sendMessage` had no room check, so calling the RPC directly wrote into the room's store. `sendMessage` now asks the same topic gate as the subscribe and answers FORBIDDEN before anything is written. The gate also refuses a topic still in tenant wire form after the connection's own tenant is stripped, since tenancy never comes from topic text.
 

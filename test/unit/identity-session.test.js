@@ -6,6 +6,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { availability, hashes } from '../fixtures/identity-redis.js'
 import { rpcBudgetKey } from '../../src/lib/server/rpc-budget-key.js'
+import { attachSession, sessionOf } from '../../src/lib/server/session-revocation.js'
 
 // Keep the production session implementation and replace only Redis transport.
 const aliases = {
@@ -13,6 +14,7 @@ const aliases = {
 	'$lib/server/redis-breakers': new URL('../../src/lib/server/redis-breakers.js', import.meta.url).href,
 	'$lib/server/env-int': new URL('../../src/lib/server/env-int.js', import.meta.url).href,
 	'$lib/server/session-admission': new URL('../../src/lib/server/session-admission.js', import.meta.url).href,
+	'$lib/server/session-revocation': new URL('../../src/lib/server/session-revocation.js', import.meta.url).href,
 	'$lib/server/tenants': new URL('../../src/lib/server/tenants.js', import.meta.url).href,
 	'$lib/names': new URL('../../src/lib/names.js', import.meta.url).href
 }
@@ -81,6 +83,7 @@ const upgradeSource = hookSource.match(/export async function upgrade\([^]*?^}/m
 assert.ok(upgradeSource, 'upgrade export must be present')
 const upgrade = runInNewContext(`(${upgradeSource.replace('export ', '')})`, {
 	...sessions,
+	attachSession,
 	env: {},
 	evaluateUpgradeOrigin: () => ({ allowed: true }),
 	upgradeOriginPolicy: () => ({})
@@ -102,6 +105,7 @@ test('cookie-less and legacy upgrades leave no stored sessions or mutated cookie
 			assert.notEqual(identity.id, victim)
 			assert.equal(identity.tenant, null)
 			assert.equal(identity.anonymous, true)
+			assert.equal(sessionOf(identity), null, 'a connection-local identity names no session')
 			if (raw === legacy) assert.deepEqual({ ...identity }, { id: identity.id, ...profile, tenant: null, anonymous: true })
 			ids.add(identity.id)
 			budgets.add(rpcBudgetKey({ getUserData: () => ({ ...identity, remoteAddress: '192.0.2.1' }) }))
@@ -116,7 +120,10 @@ test('an upgrade with an HTTP-issued session retains its stored identity', async
 	const session = await sessions.createSession(profile)
 	const before = new Map(hashes)
 	const cookies = Object.freeze({ identity: session.sessionId })
-	assert.deepEqual(await upgrade({ headers: {}, cookies }), session.identity)
-	assert.deepEqual(await upgrade({ headers: {}, cookies }), session.identity)
+	for (let i = 0; i < 2; i++) {
+		const upgraded = await upgrade({ headers: {}, cookies })
+		assert.deepEqual(Object.fromEntries(Object.entries(upgraded)), session.identity)
+		assert.equal(sessionOf(upgraded), session.sessionId, 'the socket keeps the session it was read from')
+	}
 	assert.deepEqual(hashes, before)
 })
