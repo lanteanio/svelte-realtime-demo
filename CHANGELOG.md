@@ -467,6 +467,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/chat` room names are limited to letters, digits, `-` and `_`, up to 64 characters, and at most 200 rooms are open across the cluster at once besides General, Random and Private. A room is admitted into a shared room index in the same Redis script that writes its first message, and the room guard admits it the same way before a join, so the message lists, topics, presence rosters and lobby entries all stay within that bound; a room leaves the index two hours after its last message or visit, when its list expires, or when a purge empties it. Any visitor could previously mint a room key of any length for every name they tried, and the purge scanned the whole keyspace and read every room it found. The purge now empties the indexed rooms only, each in one script. The room page explains a refused room name or a full chat and disables sending.
 
+- `/demos/pagination` keeps at most 200 appended entries past its 200 seeded ones. The append that goes over removes the oldest appended entry in the same Redis script and announces it as deleted, so the demo keeps working while the list stays bounded. Appends used to grow the list until the next scheduled purge, which then read the whole overflow in one reply, and an append landing between that read and the trim was removed without a deleted event, leaving a row in connected lists that no longer existed. The purge now reads and trims in one script. The page says how many appended entries it keeps.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13

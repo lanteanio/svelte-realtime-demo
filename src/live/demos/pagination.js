@@ -23,14 +23,17 @@
  * Storage is cluster-shared via a Redis LIST (chronological order;
  * oldest at index 0) plus a counter for the next-id. A SETNX-guarded
  * seed inserts the initial 200 entries on the first worker boot so
- * multi-replica deploys do not multi-seed.
+ * multi-replica deploys do not multi-seed. Appends past the seed are
+ * capped in the same script that adds them ($lib/server/pagination-log):
+ * the oldest appended entry makes room and is announced as deleted.
  */
 
 import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
+import { PAGINATION_LOG_LIMITS, createPaginationLog } from '$lib/server/pagination-log'
 
-const TOTAL = 200
+const TOTAL = PAGINATION_LOG_LIMITS.seeded
 const PAGE_SIZE = 25
 
 const SYNTHETIC_MESSAGES = [
@@ -53,6 +56,21 @@ const SEVERITIES = ['info', 'info', 'info', 'info', 'warn', 'error']
 const ENTRIES_KEY = 'demos:pagination:entries'   // LIST: oldest first
 const SEQ_KEY = 'demos:pagination:seq'           // counter: next entry seq
 const SEEDED_KEY = 'demos:pagination:seeded'     // SETNX guard
+
+let entries = null
+function log() {
+	entries ??= createPaginationLog(redis.redis, ENTRIES_KEY)
+	return entries
+}
+
+function announceDeleted(ctx, raws) {
+	for (const raw of raws) {
+		try {
+			const entry = JSON.parse(raw)
+			ctx.publish(TOPICS.demoPaginationLog, 'deleted', { id: entry.id })
+		} catch { /* corrupt entry already gone */ }
+	}
+}
 
 async function seedIfNeeded() {
 	try {
@@ -90,27 +108,23 @@ seedIfNeeded()
 
 /**
  * Drop entries appended past the seeded TOTAL=200. The original seed
- * is left in place (it is not user content). The seq counter is
- * intentionally not reset so a subsequent appendLogEntry produces ids
- * beyond the highest one any current subscriber has cached.
+ * is left in place (it is not user content). The read and the trim are
+ * one script, so the 'deleted' events name exactly what was removed,
+ * and an append racing the purge either is removed and announced or
+ * survives. The seq counter is intentionally not reset so a subsequent
+ * appendLogEntry produces ids beyond the highest one any current
+ * subscriber has cached.
  */
 export async function purge(ctx) {
-	const len = await redis.redis.llen(ENTRIES_KEY)
-	if (len <= TOTAL) return { trimmed: 0 }
-	const overflowRaws = await redis.redis.lrange(ENTRIES_KEY, TOTAL, -1)
-	await redis.redis.ltrim(ENTRIES_KEY, 0, TOTAL - 1)
-	for (const raw of overflowRaws) {
-		try {
-			const entry = JSON.parse(raw)
-			ctx.publish(TOPICS.demoPaginationLog, 'deleted', { id: entry.id })
-		} catch { /* corrupt entry already gone */ }
-	}
-	return { trimmed: overflowRaws.length }
+	const removed = await log().trimAppended()
+	announceDeleted(ctx, removed)
+	return { trimmed: removed.length }
 }
 
 export const myPaginationState = live(async () => ({
 	totalAtBoot: TOTAL,
 	pageSize: PAGE_SIZE,
+	appendedCap: PAGINATION_LOG_LIMITS.appended,
 	severities: ['info', 'warn', 'error']
 }))
 
@@ -127,7 +141,7 @@ export const appendLogEntry = live(async (ctx, args) => {
 		message,
 		seq
 	}
-	await redis.redis.rpush(ENTRIES_KEY, JSON.stringify(entry))
+	announceDeleted(ctx, await log().append(JSON.stringify(entry)))
 	ctx.publish(TOPICS.demoPaginationLog, 'created', entry)
 	return entry
 })

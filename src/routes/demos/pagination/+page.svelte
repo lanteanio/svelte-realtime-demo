@@ -22,7 +22,7 @@
 	let { data } = $props()
 	const me = $derived(data.identity)
 
-	let state = $state({ totalAtBoot: 200, pageSize: 25, severities: ['info', 'warn', 'error'] })
+	let state = $state({ totalAtBoot: 200, pageSize: 25, appendedCap: 200, severities: ['info', 'warn', 'error'] })
 
 	onMount(async () => {
 		try { state = await myPaginationState() } catch {}
@@ -166,6 +166,9 @@
 			<code>loadMore()</code> call's subscribe envelope. New entries
 			published via <code>appendLogEntry</code> land at the bottom of
 			the visible list regardless of how many pages you've loaded.
+			The log keeps the newest {state.appendedCap} appended entries; each
+			one past that replaces the oldest appended entry, which leaves
+			every viewer's list.
 		</p>
 		{#if me}
 			<p class="text-xs opacity-50 mt-1">
