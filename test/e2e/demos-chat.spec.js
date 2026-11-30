@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test'
+import { WebSocket } from 'ws'
 import { waitForWS } from './helpers.js'
+import { callRpc } from './ws-rpc.js'
+import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 
 // Exhaustive human-like coverage for /demos/chat and /demos/chat/[roomId] on
@@ -241,5 +244,76 @@ test.describe('/demos/chat/[roomId]', () => {
 		await page.locator('header a[href="/demos/chat"]').click()
 		await expect(page).toHaveURL(/\/demos\/chat$/)
 		await expect(page.getByTestId('room-link-general')).toBeVisible()
+	})
+})
+
+test.describe('/demos/chat room names', () => {
+	test('a malformed room id is refused for the join, the roster and a send, over the wire', async ({ baseURL }) => {
+		const address = toWebSocketURL(baseURL)
+		const ws = new WebSocket(address, { origin: toHandshakeOrigin(address), handshakeTimeout: 10_000 })
+		try {
+			await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject) })
+			const lobby = await callRpc(ws, 'demos/chat/chat/__rooms', [], { stream: true })
+			expect(Array.isArray(lobby)).toBe(true)
+			const malformed = `${'x'.repeat(65)}-${Date.now()}`
+			for (const roomId of [malformed, 'not a room', 'a:b']) {
+				await expect(callRpc(ws, 'demos/chat/chat/__data', [roomId], { stream: true })).rejects.toMatchObject({ code: 'VALIDATION' })
+				await expect(callRpc(ws, 'demos/chat/chat/__presence', [roomId], { stream: true })).rejects.toMatchObject({ code: 'VALIDATION' })
+				await expect(callRpc(ws, 'demos/chat/sendMessage', [roomId, 'hello'])).rejects.toMatchObject({ code: 'VALIDATION' })
+			}
+			// The same socket can still open a fresh, well-formed room and post to
+			// it, and the lobby lists that room but none of the refused names.
+			const room = freshRoom('wire')
+			await callRpc(ws, 'demos/chat/chat/__data', [room], { stream: true })
+			const text = `hello-${Date.now()}`
+			await expect(callRpc(ws, 'demos/chat/sendMessage', [room, text])).resolves.toMatchObject({ text })
+			const listed = JSON.stringify(await callRpc(ws, 'demos/chat/chat/__rooms', [], { stream: true }))
+			expect(listed).toContain(room)
+			for (const roomId of [malformed, 'not a room', 'a:b']) expect(listed).not.toContain(roomId)
+		} finally {
+			ws.close()
+		}
+	})
+
+	test('a malformed room name in the address shows why and disables sending', async ({ page }) => {
+		await page.goto('/demos/chat/not%20a%20room')
+		await expect(page.getByTestId('room-name-banner')).toBeVisible({ timeout: 10_000 })
+		await expect(page.getByTestId('room-name-banner')).toContainText('up to 64 characters')
+		await expect(page.getByTestId('message-input')).toBeDisabled()
+		await expect(page.getByTestId('send-button')).toBeDisabled()
+		await expect(page.getByTestId('forbidden-banner')).toHaveCount(0)
+	})
+
+	test('a room refused because the chat is full shows why and disables sending', async ({ page }) => {
+		// Filling the shared room cap here would refuse every other test's fresh
+		// room, so the server's FULL answer to this page's join is played back
+		// instead; the cap itself runs against real Redis in test/redis.
+		const room = freshRoom('full')
+		let refused = 0
+		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			const server = ws.connectToServer()
+			ws.onMessage((frame) => {
+				let request
+				try { request = JSON.parse(String(frame)) } catch { request = null }
+				// The client sends the room's data and presence subscribes together
+				// in one batch frame; the server's room guard refuses both.
+				const entries = Array.isArray(request?.batch) ? request.batch : request?.rpc ? [request] : []
+				const joins = entries.filter((entry) => /^demos\/chat\/chat\/__(data|presence)$/.test(entry.rpc) && entry.args?.[0] === room)
+				if (joins.length === 0) return server.send(frame)
+				for (const join of joins) {
+					refused++
+					ws.send(JSON.stringify({ topic: '__rpc', event: join.id, data: { ok: false, code: 'FULL', error: 'Too many chat rooms are open right now' } }))
+				}
+				const rest = entries.filter((entry) => !joins.includes(entry))
+				if (rest.length > 0) server.send(JSON.stringify(Array.isArray(request.batch) ? { ...request, batch: rest } : rest[0]))
+			})
+			server.onMessage((frame) => ws.send(frame))
+		})
+		await page.goto(`/demos/chat/${room}`)
+		await expect(page.getByTestId('room-full-banner')).toBeVisible({ timeout: 10_000 })
+		expect(refused).toBeGreaterThan(0)
+		await expect(page.getByTestId('room-full-banner')).toContainText('at most 200 rooms')
+		await expect(page.getByTestId('message-input')).toBeDisabled()
+		await expect(page.getByTestId('message-input')).toHaveAttribute('placeholder', 'This room is not available')
 	})
 })

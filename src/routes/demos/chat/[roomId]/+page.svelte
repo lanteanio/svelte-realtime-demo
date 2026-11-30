@@ -24,12 +24,19 @@
 	let messages = $state([])
 	let presence = $state([])
 	let error = $state(null)
+	// A send can be refused for the same reasons as the join (the room index
+	// drops a room idle past its window, and the next send has to re-admit it).
+	let sendError = $state(null)
 
 	let draft = $state('')
 	let sending = $state(false)
 	let lastSentKey = $state(null)
 
 	const denied = $derived(error?.code === 'FORBIDDEN')
+	// The server keeps a bounded number of rooms open and accepts only plain
+	// room names; either refusal arrives on the join or on a send.
+	const unavailable = $derived([error, sendError].find((e) => e?.code === 'FULL' || e?.code === 'VALIDATION')?.code ?? null)
+	const blocked = $derived(denied || unavailable !== null)
 
 	// Explicit .subscribe() in $effect: lets the same code handle a
 	// reactive roomId (re-runs and cleans up on change) without relying
@@ -49,20 +56,23 @@
 
 	async function handleSend(e) {
 		e?.preventDefault?.()
-		if (sending || !draft.trim() || denied) return
+		if (sending || !draft.trim() || blocked) return
 		sending = true
 		const idempotencyKey = crypto.randomUUID()
 		lastSentKey = idempotencyKey
 		try {
 			await sendMessage.with({ idempotencyKey })(roomId, draft)
 			draft = ''
+		} catch (err) {
+			if (err?.code !== 'FULL' && err?.code !== 'VALIDATION') throw err
+			sendError = err
 		} finally {
 			sending = false
 		}
 	}
 
 	async function handleRetryFive() {
-		if (sending || !draft.trim() || denied) return
+		if (sending || !draft.trim() || blocked) return
 		sending = true
 		const idempotencyKey = crypto.randomUUID()
 		lastSentKey = idempotencyKey
@@ -73,6 +83,9 @@
 			)
 			await Promise.all(calls)
 			draft = ''
+		} catch (err) {
+			if (err?.code !== 'FULL' && err?.code !== 'VALIDATION') throw err
+			sendError = err
 		} finally {
 			sending = false
 		}
@@ -99,6 +112,27 @@
 				<div class="text-xs opacity-80">
 					This room is members-only. The server denied the
 					subscribe with <code>FORBIDDEN</code>.
+				</div>
+			</div>
+		</div>
+	{:else if unavailable === 'FULL'}
+		<div class="alert alert-warning" data-testid="room-full-banner">
+			<div>
+				<div class="font-semibold">Too many rooms are open</div>
+				<div class="text-xs opacity-80">
+					The demo keeps at most 200 rooms open at once, and a room closes two
+					hours after its last message or visit. The rooms on the
+					<a href="/demos/chat" class="link">room list</a> always have space.
+				</div>
+			</div>
+		</div>
+	{:else if unavailable === 'VALIDATION'}
+		<div class="alert alert-warning" data-testid="room-name-banner">
+			<div>
+				<div class="font-semibold">Not a room name</div>
+				<div class="text-xs opacity-80">
+					Room names use letters, digits, - and _, up to 64 characters. Pick one
+					from the <a href="/demos/chat" class="link">room list</a>.
 				</div>
 			</div>
 		</div>
@@ -153,15 +187,15 @@
 		<input
 			class="input input-bordered flex-1"
 			bind:value={draft}
-			placeholder={denied ? 'Cannot send to a denied room' : 'Type a message...'}
+			placeholder={denied ? 'Cannot send to a denied room' : blocked ? 'This room is not available' : 'Type a message...'}
 			aria-label="Message"
-			disabled={denied || sending}
+			disabled={blocked || sending}
 			data-testid="message-input"
 		/>
 		<button
 			type="submit"
 			class="btn btn-primary"
-			disabled={denied || sending || !draft.trim()}
+			disabled={blocked || sending || !draft.trim()}
 			data-testid="send-button"
 		>
 			Send
@@ -170,7 +204,7 @@
 			type="button"
 			class="btn btn-warning"
 			onclick={handleRetryFive}
-			disabled={denied || sending || !draft.trim()}
+			disabled={blocked || sending || !draft.trim()}
 			data-testid="retry-five-button"
 		>
 			Retry x5 (same key)

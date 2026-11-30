@@ -101,9 +101,10 @@ declare module "$live/demos/chaos" {
 }
 
 declare module "$live/demos/chat" {
-  import type { StreamStore } from 'svelte-realtime/client';
+  import type { StreamStore, RpcError } from 'svelte-realtime/client';
   import type { CurrentReadable } from 'svelte-realtime/client';
 
+  export type ErrorCode = "VALIDATION";
   export const sendMessage: (...args: any[]) => Promise<any>;
   export const chat: { data: (...args: any[]) => StreamStore<any>, presence?: (...args: any[]) => StreamStore<any>, cursors?: (...args: any[]) => StreamStore<any>, owner?: (...args: any[]) => StreamStore<any>, [action: string]: (...args: any[]) => Promise<any> | ((...args: any[]) => StreamStore<any>) };
   export const empty: CurrentReadable<undefined>;
@@ -282,7 +283,7 @@ declare module "$live/demos/notifications" {
 
   export const sendNotification: (...args: any[]) => Promise<any>;
   export const cancelScheduled: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "NOT_FOUND" | "VALIDATION";
+  export type ErrorCode = "FULL" | "NOT_FOUND" | "VALIDATION";
   export const scheduledNotifications: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const recentActivity: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const empty: CurrentReadable<undefined>;

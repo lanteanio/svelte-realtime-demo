@@ -465,6 +465,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/notifications` accepts only a visitor id as a recipient, and the scheduled queue holds at most 200 pending notifications, 5 per sender, checked in the same Redis script that adds one; a full queue answers `FULL`. Any non-empty string used to be accepted as a recipient and stored with each scheduled entry, so a sender could park close to a megabyte per notification, and the once-a-second scheduler read and parsed the whole queue on every tick. The scheduler now takes only due entries from a due-time index, at most 25 per tick, and a sender's slot is released by the same script that fires, cancels or purges the entry.
 
+- `/demos/chat` room names are limited to letters, digits, `-` and `_`, up to 64 characters, and at most 200 rooms are open across the cluster at once besides General, Random and Private. A room is admitted into a shared room index in the same Redis script that writes its first message, and the room guard admits it the same way before a join, so the message lists, topics, presence rosters and lobby entries all stay within that bound; a room leaves the index two hours after its last message or visit, when its list expires, or when a purge empties it. Any visitor could previously mint a room key of any length for every name they tried, and the purge scanned the whole keyspace and read every room it found. The purge now empties the indexed rooms only, each in one script. The room page explains a refused room name or a full chat and disables sending.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13
