@@ -141,18 +141,26 @@ export function createSessionRevocation({ redis, streamKey, revokeSession, close
 
 	function remember(hash) {
 		const at = now()
-		for (const [key, until] of recent) if (until <= at) recent.delete(key)
+		for (const [key, until] of recent) {
+			if (until > at) break
+			recent.delete(key)
+		}
+		recent.delete(hash)
 		recent.set(hash, at + RECENT_REVOCATION_MS)
 	}
 
-	function closeLocal(hash) {
+	function closeLocal(hash, caller = null) {
 		remember(hash)
 		const held = sockets.get(hash)
 		if (!held) return 0
 		let closed = 0
 		// end() runs the close hook synchronously, which untracks the socket.
 		for (const ws of [...held]) {
-			if ((slotOf(ws)?.pending ?? 0) > 0) continue
+			const slot = slotOf(ws)
+			if ((slot?.pending ?? 0) > 0) {
+				if (ws !== caller) slot.closing = true
+				continue
+			}
 			mark(ws, CLOSING)
 			end(ws)
 			closed++
@@ -251,21 +259,26 @@ export function createSessionRevocation({ redis, streamKey, revokeSession, close
 			// A connection without a cookie session carries a connection-local
 			// identity that nothing else can resolve; every other connection
 			// must name its session, or its access cannot be revoked.
-			if (userData.anonymous !== true) {
-				const sessionId = sessionOf(userData)
-				if (!sessionId) throw new RevocationError('the connection does not name its session')
-				let outcome
-				try { outcome = await revokeSession(sessionId, userId) }
-				catch (error) { throw new RevocationError('the session store did not confirm the revocation', error) }
-				if (outcome !== 0 && outcome !== 1) throw new RevocationError('the session belongs to another identity')
+			if (userData.anonymous === true) return
+			const sessionId = sessionOf(userData)
+			if (!sessionId) throw new RevocationError('the connection does not name its session')
+			let outcome
+			let unconfirmed
+			try {
+				outcome = await revokeSession(sessionId, userId)
+			} catch (error) {
+				// Redis may have committed the deletion before the connection lost its reply.
+				unconfirmed = new RevocationError('the session store did not confirm the revocation', error)
 			}
+			if (!unconfirmed && outcome !== 0 && outcome !== 1) throw new RevocationError('the session belongs to another identity')
 			const hash = identityHash(userId)
-			closeLocal(hash)
+			closeLocal(hash, ws)
 			try {
 				await redis.redis.xadd(streamKey, 'MAXLEN', '~', STREAM_MAX_LENGTH, '*', 'identity', hash, 'origin', instance)
 			} catch (error) {
 				throw new RevocationError('the other replicas could not be told', error)
 			}
+			if (unconfirmed) throw unconfirmed
 		},
 
 		/**

@@ -11,6 +11,7 @@
  * When the store cannot say, nothing is expired.
  */
 
+import { dev } from '$app/environment'
 import { error } from '@sveltejs/kit'
 import { sessionExists } from '$lib/server/identity-session'
 
@@ -28,6 +29,6 @@ export async function DELETE({ request, url, cookies }) {
 		error(503, 'Session store unavailable')
 	}
 	if (live) error(409, 'The session is still active')
-	cookies.delete('identity', { path: '/' })
+	cookies.delete('identity', { path: '/', httpOnly: true, secure: !dev, sameSite: 'lax' })
 	return new Response(null, { status: 204 })
 }

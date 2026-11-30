@@ -143,15 +143,15 @@ export const auditTraces = live(async (ctx) => {
 	return { appLog }
 })
 
+// Pin the visitor acknowledged on this socket, including a cookie-less socket
+// whose connection-local identity differs from the HTTP rendering identity.
+export const erasureSubject = live((ctx) => ({ id: ctx.user.id, name: ctx.user.name, color: ctx.user.color }))
+
 /**
  * Erase the calling user.
  *
- * Access goes first: the session behind the cookie is deleted and every
- * other socket carrying this identity is closed, on every replica, so
- * nothing can act as the user while their data is erased. When that cannot
- * be confirmed the call fails with FORGET_INCOMPLETE and nothing is erased.
- * This socket stays open, answering only this call, so a failed erasure can
- * be retried from the page; after a successful one it closes too.
+ * Revoke the caller's session before erasing its data. Other replicas consume
+ * the revocation asynchronously. A failure may follow a committed revocation.
  *
  * Then the app-owned families and the framework cascade, once per scope
  * (eraseIdentity). live.forget resolves only after the durable store
@@ -161,14 +161,18 @@ export const auditTraces = live(async (ctx) => {
  * app-owned counts next to the framework's, so the page's audit table
  * shows both halves.
  */
-export const forgetMe = live(async (ctx) => {
+export const forgetMe = live(async (ctx, expectedIdentity) => {
+	// A tab can outlive its original socket. The caller can only erase ctx.user.
+	if (expectedIdentity !== undefined && expectedIdentity !== ctx.user.id) {
+		throw new LiveError('IDENTITY_CHANGED', 'This connection belongs to a different visitor. The earlier erasure cannot be confirmed here.')
+	}
 	const socket = ctx.ws
 	let erased = false
 	try {
 		try {
 			await sessionRevocation.revoke(socket, { allow: [FORGET_RPC] })
 		} catch {
-			throw new LiveError('FORGET_INCOMPLETE', 'Your access could not be revoked, so nothing was erased. Try again.')
+			throw new LiveError('FORGET_INCOMPLETE', 'The session store or another replica did not confirm revocation. Erasure is incomplete. Retry from this connection.')
 		}
 		const result = await eraseIdentity(ctx.user.id, {
 			families: APP_FAMILIES,

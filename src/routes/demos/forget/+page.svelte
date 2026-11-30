@@ -9,12 +9,26 @@
 	and offers a reload as a new visitor.
 -->
 <script>
-	import { leaveTraces, saveDraft, auditTraces, forgetMe } from '$live/demos/forget'
+	import { onMount } from 'svelte'
+	import { leaveTraces, saveDraft, auditTraces, erasureSubject, forgetMe } from '$live/demos/forget'
 	import { revoked } from 'svelte-adapter-uws/client'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	// Pin once per visit. A reconnect or a layout refresh cannot change the
+	// subject that this page displays and submits for a retry.
+	let me = $state(/** @type {{ id: string, name: string, color: string } | null} */ (null))
+	let identifying = $state(false)
+	let subjectError = $state('')
+
+	async function identify() {
+		if (me || identifying) return
+		identifying = true
+		subjectError = ''
+		try { me = await erasureSubject() }
+		catch (error) { subjectError = error?.message ?? 'Could not confirm the connected visitor.' }
+		finally { identifying = false }
+	}
+	onMount(() => { void identify() })
 
 	let traces = $state(/** @type {{ added: number, total: number, draftSavedAt: number | null } | null} */ (null))
 	let audit = $state(/** @type {{ appLog: number } | null} */ (null))
@@ -31,10 +45,12 @@
 	// Set once the erasure ended this identity's session: in this tab after
 	// Forget me, or in any tab whose socket the server revoked.
 	let erasedHere = $state(false)
+	let erasureAttempted = $state(false)
+	let identityChanged = $state(false)
 	let cookieExpired = $state(/** @type {boolean | null} */ (null))
 	const sessionEnded = $derived(erasedHere || $revoked?.reason === 'session_revoked')
 	// After an erasure that did not finish, the socket answers only Forget me.
-	const onlyForget = $derived(sessionEnded || incomplete !== null)
+	const onlyForget = $derived(sessionEnded || erasureAttempted)
 
 	/** @param {string | null} tenantId */
 	const scopeLabel = (tenantId) => tenantId ?? 'no tenant'
@@ -90,12 +106,13 @@
 	}
 
 	async function handleForget() {
-		if (busyForget) return
+		if (busyForget || !me || identityChanged) return
 		if (!confirmDestructive('Permanently erase your data from every shared surface?')) return
 		busyForget = true
 		lastError = ''
 		try {
-			forgetResult = await forgetMe()
+			erasureAttempted = true
+			forgetResult = await forgetMe(me.id)
 			incomplete = null
 			traces = null
 			audit = null
@@ -110,6 +127,7 @@
 		} catch (err) {
 			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
 			errorStep = 'forget'
+			identityChanged = err?.code === 'IDENTITY_CHANGED'
 			const details = err?.code === 'FORGET_INCOMPLETE' ? err.details : null
 			if (details?.erased && details?.left) incomplete = details
 		} finally {
@@ -140,6 +158,11 @@
 				<span class="font-mono">({me.id.slice(0, 8)})</span>
 				- the identity that gets erased below.
 			</p>
+		{:else if subjectError}
+			<p role="alert" class="text-sm text-error">{subjectError}</p>
+			<button class="btn btn-sm pointer-coarse:min-h-11" onclick={identify}>Retry connection</button>
+		{:else}
+			<p role="status" class="text-sm opacity-70">Confirming the connected visitor...</p>
 		{/if}
 	</header>
 
@@ -157,7 +180,7 @@
 			</p>
 			<div>
 				<!-- Compact on fine pointers, 44px floor where taps land. -->
-				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={busyLeave || onlyForget} data-testid="fg-leave-traces">
+				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={!me || busyLeave || onlyForget} data-testid="fg-leave-traces">
 					{busyLeave ? 'Writing...' : 'Leave traces'}
 				</button>
 			</div>
@@ -190,7 +213,7 @@
 				<code>live.forget</code> returns in step 3.
 			</p>
 			<div class="flex items-center gap-3">
-				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={busyAudit || onlyForget} data-testid="fg-audit">
+				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={!me || busyAudit || onlyForget} data-testid="fg-audit">
 					{busyAudit ? 'Counting...' : 'Audit my traces'}
 				</button>
 				{#if audit}
@@ -210,10 +233,9 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">3. Forget me</h2>
 			<p class="text-sm opacity-70" data-testid="fg-consequence">
-				Forget me erases this identity, not one tenant's view of it. Your session
-				ends first: every tab that carries this identity is disconnected, and this
-				browser drops its cookie. Then, in every scope (no tenant, Acme and Globex)
-				whichever one your session carries now:
+				Forget me revokes this identity's session and asks every replica to close its tabs.
+				It erases data in all three scopes (no tenant, Acme and Globex). After the server
+				confirms erasure, this tab asks the browser to clear its session cookie.
 			</p>
 			<ul class="text-xs opacity-70 list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
 				<li>your trace log from step 1</li>
@@ -245,7 +267,7 @@
 				</p>
 			</details>
 			<div>
-				<button class="btn btn-sm btn-outline btn-error pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleForget} disabled={busyForget || sessionEnded} data-testid="fg-forget">
+				<button class="btn btn-sm btn-outline btn-error pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleForget} disabled={!me || busyForget || sessionEnded || identityChanged} data-testid="fg-forget">
 					{busyForget ? 'Erasing...' : 'Forget me'}
 				</button>
 			</div>
@@ -300,7 +322,8 @@
 			{#if sessionEnded}
 				<div class="alert alert-info text-sm" role="status" data-testid="fg-session-ended" data-cookie-expired={cookieExpired === null ? '' : String(cookieExpired)}>
 					<span>
-						{erasedHere ? 'Your session ended before anything was erased, so nothing could act as you meanwhile.' : 'This identity was erased in another tab, so its session ended here too.'}
+						{erasedHere ? 'Your session ended. Erasure finished for this identity.' : 'This identity was erased in another tab, so its session ended here too.'}
+					{#if cookieExpired === false}<span data-testid="fg-cookie-unconfirmed">The browser did not confirm clearing the session cookie.</span>{/if}
 						Reload to continue as a new visitor.
 					</span>
 					<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => location.reload()} data-testid="fg-reload">Reload</button>
@@ -322,10 +345,9 @@
 			its own gate.
 		</p>
 		<p>
-			Before erasing, the RPC revokes your access: it deletes the session behind your
-			cookie and closes every socket that carries your identity on every replica, with
-			the protocol's revocation close (<code>4403</code>, <code>session_revoked</code>).
-			Nothing can act as you while, or after, your data is erased.
+			The RPC revokes the session in Redis and queues a notice for the other replicas.
+			Each replica closes matching sockets when it receives that notice. Work already in
+			progress can still finish. The client handles close code <code>4403</code> as a revoked session.
 		</p>
 		<p>
 			The <code>onForget</code> audit hook receives a <strong>hashed</strong> userId, so the

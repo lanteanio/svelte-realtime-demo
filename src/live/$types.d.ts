@@ -205,8 +205,9 @@ declare module "$live/demos/forget" {
 
   export const leaveTraces: (...args: any[]) => Promise<any>;
   export const auditTraces: (...args: any[]) => Promise<any>;
+  export const erasureSubject: (...args: any[]) => Promise<any>;
   export const forgetMe: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "FORGET_INCOMPLETE" | "FULL" | "TRACE_BUSY" | "UNAUTHENTICATED";
+  export type ErrorCode = "FORGET_INCOMPLETE" | "FULL" | "IDENTITY_CHANGED" | "TRACE_BUSY" | "UNAUTHENTICATED";
   export const saveDraft: (...args: any[]) => Promise<any>;
   export const empty: CurrentReadable<undefined>;
 }

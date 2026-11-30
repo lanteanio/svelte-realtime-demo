@@ -52,7 +52,7 @@ function forgetMeWith({ revoke, failScope = (_tenantId) => false, failCoupon = (
 		`${bodies}; return forgetMe`
 	)(live, LiveError, redis, sessionRevocation, eraseIdentity, eraseTraceLog, forgetRoundContributor, forgetCouponHolder, forgetSeller, async id => { assert.equal(id, USER); return 0 }, DEMO_TENANTS)
 	const ctx = { ws: {}, user: { id: USER }, tenantId: 'acme' }
-	return { run: () => forgetMe(ctx), calls }
+	return { run: (expectedIdentity = undefined) => forgetMe(ctx, expectedIdentity), calls }
 }
 
 test('forgetMe erases nothing when access cannot be revoked, and keeps the socket for a retry', async () => {
@@ -118,4 +118,10 @@ test('a coupon erasure failure reports the pending family and permits another at
 	down = false
 	assert.equal((await run()).surfaces.flashCouponHolder, 1)
 	assert.deepEqual(calls.at(-1), ['settle', { close: true }])
+})
+
+test('a reconnected tab cannot complete an earlier erasure against its new visitor', async () => {
+	const { run, calls } = forgetMeWith({ revoke: async () => {} })
+	await assert.rejects(run('previous-visitor'), { code: 'IDENTITY_CHANGED' })
+	assert.deepEqual(calls, [])
 })

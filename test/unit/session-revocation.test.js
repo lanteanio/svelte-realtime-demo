@@ -174,15 +174,34 @@ test('a signed-in connection that does not name its session revokes nothing', as
 	assert.equal(revocation.refuses(caller, 'y'), true, 'the caller stays inert')
 })
 
-test('a session store that fails or names another identity stops the revocation before any close', async () => {
-	for (const revokeSession of [async () => { throw new Error('timeout') }, async () => -1]) {
-		const { revocation, calls, open } = setup({ revokeSession })
-		const caller = open(signedIn(ALICE))
-		const otherTab = open(signedIn(ALICE))
-		await assert.rejects(revocation.revoke(caller), RevocationError)
-		assert.equal(otherTab.closed, null)
-		assert.deepEqual(calls.xadd, [])
-	}
+test('a session known to name another identity revokes no other socket', async () => {
+	const { revocation, calls, open } = setup({ revokeSession: async () => -1 })
+	const caller = open(signedIn(ALICE))
+	const otherTab = open(signedIn(ALICE))
+	await assert.rejects(revocation.revoke(caller), RevocationError)
+	assert.equal(otherTab.closed, null)
+	assert.deepEqual(calls.xadd, [])
+})
+
+test('an unconfirmed deletion confines known sockets and requires a confirmed retry', async () => {
+	let attempts = 0
+	const { revocation, calls, open } = setup({ revokeSession: async () => {
+		if (++attempts === 1) throw new Error('lost acknowledgement')
+		return 0
+	} })
+	const caller = open(signedIn(ALICE))
+	const otherTab = open(signedIn(ALICE))
+	const stranger = open(signedIn(BOB, 'BBBBBBBBBBBBBBBBBBBBBB'))
+	await assert.rejects(revocation.revoke(caller, { allow: ['forget'] }), RevocationError)
+	assert.equal(otherTab.closed?.code, REVOCATION_CLOSE_CODE)
+	assert.equal(stranger.closed, null)
+	assert.equal(calls.xadd.length, 1)
+	assert.equal(revocation.refuses(caller, 'write'), true)
+	revocation.settle(caller)
+	await revocation.revoke(caller, { allow: ['forget'] })
+	assert.equal(attempts, 2)
+	assert.equal(calls.xadd.length, 2)
+	revocation.settle(caller, { close: true })
 })
 
 test('an unreachable stream fails the revocation after the local closes', async () => {
@@ -193,12 +212,13 @@ test('an unreachable stream fails the revocation after the local closes', async 
 	assert.equal(otherTab.closed?.code, REVOCATION_CLOSE_CODE)
 })
 
-test('a connection-local identity has no session to delete but its sockets still close', async () => {
+test('a connection-local identity confines its socket without creating a shared revocation record', async () => {
 	const { revocation, calls, open } = setup()
 	const caller = open({ id: ALICE, name: 'Visitor', color: '#112233', org: 'acme', tenant: null, anonymous: true })
 	await revocation.revoke(caller)
 	assert.deepEqual(calls.revokeSession, [])
-	assert.equal(calls.xadd.length, 1)
+	assert.equal(calls.xadd.length, 0)
+	assert.equal(revocation.refuses(caller, 'demos/forget/leaveTraces'), true)
 })
 
 test('repeating a revocation is safe', async () => {
