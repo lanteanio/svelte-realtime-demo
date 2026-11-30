@@ -47,6 +47,7 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
+import { forgetBoardCapacityOwner } from '$lib/server/db'
 import { eraseIdentity } from '$lib/server/forget-cascade'
 import { traceLogKey } from '$lib/server/forget-traces'
 import { eraseVisitorTraces as eraseTraceLog, recordTraceRefusal, traceStore, warmTraceStorage } from '$lib/server/forget-trace-metrics'
@@ -69,6 +70,7 @@ const FORGET_SCOPES = [null, ...DEMO_TENANTS]
  * @type {Array<[string, (userId: string) => Promise<number>]>}
  */
 const APP_FAMILIES = [
+	['boardCapacityOwner', forgetBoardCapacityOwner],
 	['appDemoLog', (userId) => eraseTraceLog(redis.redis, userId)],
 	['flashCouponHolder', (userId) => forgetCouponHolder(redis.redis, userId)],
 	['auctionSeller', (userId) => forgetSeller(redis.redis, userId)],

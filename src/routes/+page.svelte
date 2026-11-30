@@ -17,6 +17,7 @@
 	import BoardCard from '$lib/components/BoardCard.svelte'
 
 	let newTitle = $state('')
+	let createError = $state('')
 	let creating = $state(false)
 
 	// Track presence count per board. Each BoardCard reports its
@@ -60,10 +61,13 @@
 		// same key returns the same board instead of creating duplicates.
 		const idempotencyKey = crypto.randomUUID()
 		creating = true
+		createError = ''
 		try {
 			const board = await createBoard.with({ idempotencyKey })(newTitle)
 			newTitle = ''
 			goto(`/board/${board.slug}`)
+		} catch (error) {
+			createError = error?.message ?? 'Could not create the board'
 		} finally {
 			creating = false
 		}
@@ -197,6 +201,7 @@
 				Create
 			</button>
 		</form>
+		{#if createError}<p class="text-error" role="alert">{createError}</p>{/if}
 
 		{#if sortedBoards === undefined}
 			<div class="flex justify-center py-8">

@@ -194,6 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Document synchronization consumes the shared RPC budget. Live edits and mount cleanup remain available independently of that budget.
 
 - A session-store outage preserves the existing HTTP cookie and refuses an ambiguous WebSocket upgrade. Identity erasure can only proceed after the session is resolved.
+- Public boards and notes now share retained row and byte budgets across replicas. Note hydration, arrangements and cleanup are bounded, and the protected demo board retires notes older than 24 hours.
 
 - Duplicate todo IDs preserve the original item. Toggling retains legacy Unicode text, and cleanup reports how many rows remain when an older list exceeds the cap.
 - Forget demo traces expire an hour after the first write. Per-visitor and shared storage limits cap retained rows and JSON bytes across replicas, and the metrics endpoint reports usage, refusals and erasure time.

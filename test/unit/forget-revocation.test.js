@@ -48,9 +48,9 @@ function forgetMeWith({ revoke, failScope = (_tenantId) => false, failCoupon = (
 		settle: (ws, options) => { calls.push(['settle', options]) }
 	}
 	const forgetMe = new Function(
-		'live', 'LiveError', 'redis', 'sessionRevocation', 'eraseIdentity', 'eraseTraceLog', 'forgetRoundContributor', 'forgetCouponHolder', 'forgetSeller', 'DEMO_TENANTS',
+		'live', 'LiveError', 'redis', 'sessionRevocation', 'eraseIdentity', 'eraseTraceLog', 'forgetRoundContributor', 'forgetCouponHolder', 'forgetSeller', 'forgetBoardCapacityOwner', 'DEMO_TENANTS',
 		`${bodies}; return forgetMe`
-	)(live, LiveError, redis, sessionRevocation, eraseIdentity, eraseTraceLog, forgetRoundContributor, forgetCouponHolder, forgetSeller, DEMO_TENANTS)
+	)(live, LiveError, redis, sessionRevocation, eraseIdentity, eraseTraceLog, forgetRoundContributor, forgetCouponHolder, forgetSeller, async id => { assert.equal(id, USER); return 0 }, DEMO_TENANTS)
 	const ctx = { ws: {}, user: { id: USER }, tenantId: 'acme' }
 	return { run: () => forgetMe(ctx), calls }
 }
@@ -79,7 +79,7 @@ test('forgetMe revokes access first, erases the app families and every scope, th
 		['live.forget', USER, 'globex'],
 		['settle', { close: true }]
 	])
-	assert.deepEqual(result.surfaces, { appDemoLog: 3, flashCouponHolder: 1, auctionSeller: 1, privacyRound: 1, push: 6 })
+	assert.deepEqual(result.surfaces, { boardCapacityOwner: 0, appDemoLog: 3, flashCouponHolder: 1, auctionSeller: 1, privacyRound: 1, push: 6 })
 	assert.equal(result.rowsAffected, 12)
 	assert.deepEqual(result.scopes, [
 		{ tenantId: null, rowsAffected: 2 }, { tenantId: 'acme', rowsAffected: 2 }, { tenantId: 'globex', rowsAffected: 2 }

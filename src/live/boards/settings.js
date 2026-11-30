@@ -8,16 +8,24 @@
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
+import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { getBoard, updateBoard } from '$lib/server/db'
 import { validateBoardId, validateBoardFields } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
 import { activityEvent } from './activity'
 
+// Keep the wire errors in this live module so the client generator includes them.
+function writeBoardData(operation) {
+	return boardWrite(operation, (code, message) => {
+		if (code === 'FULL') throw new LiveError('FULL', message)
+	})
+}
+
 export const updateSettings = live(async (ctx, boardId, fields) => {
 	validateBoardId(boardId)
 	const clean = validateBoardFields(fields)
 	if (Object.keys(clean).length === 0) throw new LiveError('VALIDATION', 'No valid fields to update')
-	const board = await updateBoard(boardId, clean)
+	const board = await writeBoardData(() => updateBoard(boardId, clean))
 	if (!board) throw new LiveError('NOT_FOUND', 'Board not found')
 	ctx.publish(TOPICS.settings(boardId), 'set', board)
 	// updateBoard already sets last_activity = now(), broadcast to home page

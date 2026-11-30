@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 
-async function handlers() {
+async function handlers(overrides = {}) {
 	let row = { note_id: 'note', board_id: 'board', content: 'Saved', x: 10, y: 20, color: '#fef08a', creator_name: 'Visitor', z_index: 0 }
 	const calls = { reads: 0, writes: [], snapshots: [], published: [] }
 	let flush
@@ -18,7 +19,7 @@ async function handlers() {
 	})
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const deps = {
-		live, LiveError,
+		live, LiveError, BOARD_WINDOW_EVENTS, boardWrite: async write => await write(), boardOwnerBinding: ctx => ({ ownerId: ctx.user.id }),
 		listNotes: async () => row ? [row] : [],
 		dbGetNote: async () => { calls.reads++; return row ? { ...row } : null },
 		dbCreateNote: async () => row,
@@ -45,6 +46,7 @@ async function handlers() {
 		setInterval: (callback) => { flush = callback; return { unref() {} } }, clearInterval: () => {}
 	}
 	for (const name of ['validateBoardId', 'validateNoteId', 'validateNoteContent', 'validateCoord', 'validateNoteColor', 'validateNoteFields', 'validateZIndex']) deps[name] = (value) => value
+	Object.assign(deps, overrides)
 	let source = readFileSync(new URL('../../src/live/boards/notes.js', import.meta.url), 'utf8')
 	for (const item of (/** @type {any} */ (parseAst(source))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
 		source = source.slice(0, item.start) + source.slice(item.end)
@@ -104,4 +106,88 @@ test('deletion waits for an in-flight position write before snapshotting', async
 	await flushing
 	await deleting
 	assert.equal(h.calls.snapshots[0].row.x, 410)
+})
+
+test('hydration and each arrangement publish only visible notes and flush only their board', async () => {
+	const boards = ['a', 'a', 'b']
+	const rows = boards.map((board_id, index) => ({ board_id, note_id: 'n' + index, x: index, y: index, color: 'blue', creator_name: 'visitor' }))
+	const byId = new Map(rows.map(row => [row.note_id, row]))
+	const writes = []
+	const batches = []
+	const messages = []
+	const h = await handlers({
+		dbGetNote: async id => byId.get(id),
+		listNotes: async id => rows.filter(row => row.board_id === id),
+		dbUpdateNote: async (id, fields) => { writes.push(id); return Object.assign(byId.get(id), fields) },
+		dbBatchUpdateNotes: async updates => {
+			batches.push(updates.map(update => update.note_id))
+			return updates.map(update => Object.assign(byId.get(update.note_id), update))
+		},
+		cascadeColumns: groups => [...groups].flat().map(note => ({ note_id: note.note_id, x: 0, y: 0 })),
+		reconcileBatchPosition: (_entry, _version, fresh) => fresh
+	})
+	const ctx = { ...h.ctx, platform: { publishBatched: batch => messages.push(batch) } }
+	assert.deepEqual((await h.module.notes(ctx, 'a')).map(note => note.note_id), ['n0', 'n1'])
+	for (const arrange of [h.module.tidyNotes, h.module.rearrangeNotes, h.module.shuffleNotes, h.module.groupByAuthor]) {
+		await h.module.moveNote(ctx, 'b', 'n2', 30, 40)
+		await h.module.moveNote(ctx, 'a', 'n0', 20, 10)
+		const result = await arrange(ctx, 'a')
+		assert.deepEqual(result.map(note => note.note_id).sort(), ['n0', 'n1'])
+		assert.deepEqual(batches.at(-1).sort(), ['n0', 'n1'])
+		assert.deepEqual(messages.at(-1).map(event => event.topic), ['notes:a', 'notes:a', 'activity:a'])
+		assert.deepEqual(writes.splice(0), ['n0'])
+	}
+	await h.flush()
+	assert.ok(writes.includes('n2'), 'the independent timer still persists the other board drag')
+})
+
+test('note creation passes the actual writer identity to synchronous fallback storage', async () => {
+	const stored = []
+	const verifyActive = async () => {}
+	const h = await handlers({
+		boardOwnerBinding: ctx => ({ ownerId: ctx.user.id, verifyActive }),
+		dbCreateNote: input => { stored.push(input); return { note_id: 'created', board_id: input.boardId } }
+	})
+	assert.deepEqual(await h.module.createNote(h.ctx, 'board', {}), { note_id: 'created', board_id: 'board' })
+	assert.equal(stored[0].ownerId, h.ctx.user.id)
+	assert.equal(stored[0].verifyActive, verifyActive)
+	assert.equal(stored[0].creatorName, h.ctx.user.name)
+})
+
+test('deleting and restoring an older visible note emit its committed window changes', async () => {
+	const old = { note_id: 'note', board_id: 'board', content: 'Old' }
+	const revealed = { note_id: 'later', board_id: 'board', content: 'Later' }
+	const receipt = { token: 'undo', [BOARD_WINDOW_EVENTS]: [
+		{ event: 'deleted', note_id: old.note_id }, { event: 'created', note_id: revealed.note_id, note: revealed }
+	] }
+	const restored = { ...old, [BOARD_WINDOW_EVENTS]: [
+		{ event: 'deleted', note_id: revealed.note_id }, { event: 'created', note_id: old.note_id, note: old }
+	] }
+	const h = await handlers({ deleteNoteWithUndo: () => receipt, restoreDeletedNote: () => restored })
+	assert.equal(await h.module.deleteNote(h.ctx, 'board', 'note'), receipt)
+	assert.equal(await h.module.undoNoteDeletion(h.ctx, 'board', receipt.token), restored)
+	const messages = h.calls.published.filter(([topic]) => topic === 'notes:board')
+	assert.deepEqual(messages, [
+		['notes:board', 'deleted', { note_id: 'note' }], ['notes:board', 'created', revealed],
+		['notes:board', 'deleted', { note_id: 'later' }], ['notes:board', 'created', old]
+	])
+	assert.equal(h.calls.published.filter(([topic]) => topic === 'activity:board').length, 2)
+	receipt[BOARD_WINDOW_EVENTS] = []
+	restored[BOARD_WINDOW_EVENTS] = []
+	h.calls.published.length = 0
+	await h.module.deleteNote(h.ctx, 'board', 'note')
+	await h.module.undoNoteDeletion(h.ctx, 'board', receipt.token)
+	assert.ok(!h.calls.published.some(([topic]) => topic === 'notes:board'), 'hidden changes leave the visible prefix alone')
+	assert.equal(h.calls.published.filter(([topic]) => topic === 'activity:board').length, 2)
+})
+
+test('restoring a note into the middle publishes the ordered visible window', async () => {
+	const note = { note_id: 'middle', board_id: 'board' }
+	const ordered = [{ note_id: 'first' }, note, { note_id: 'last' }]
+	const result = { ...note, [BOARD_WINDOW_EVENTS]: [{ event: 'refreshed', notes: ordered }] }
+	const h = await handlers({ restoreDeletedNote: () => result })
+	await h.module.undoNoteDeletion(h.ctx, 'board', 'undo')
+	assert.deepEqual(h.calls.published.filter(([topic]) => topic === 'notes:board'), [
+		['notes:board', 'refreshed', ordered]
+	])
 })

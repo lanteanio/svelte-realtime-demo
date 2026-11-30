@@ -27,9 +27,9 @@ after(async () => {
 
 async function fixture() {
 	const actorId = crypto.randomUUID()
-	const { rows: [board] } = await pool.query('INSERT INTO board (title, slug) VALUES ($1, $2) RETURNING *', ['Test board', crypto.randomUUID()])
-	const { rows: [note] } = await pool.query(`INSERT INTO note (board_id, content, x, y, color, creator_name, z_index)
-		VALUES ($1, 'Retain this content', 310, 260, '#bfdbfe', 'Visitor', 9) RETURNING *`, [board.board_id])
+	const { rows: [board] } = await pool.query('INSERT INTO board (title, slug, capacity_owner) VALUES ($1, $2, $3) RETURNING *', ['Test board', crypto.randomUUID(), actorId])
+	const { rows: [note] } = await pool.query(`INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner)
+		VALUES ($1, 'Retain this content', 310, 260, '#bfdbfe', 'Visitor', 9, $2) RETURNING *`, [board.board_id, actorId])
 	return { boardId: board.board_id, actorId, note }
 }
 

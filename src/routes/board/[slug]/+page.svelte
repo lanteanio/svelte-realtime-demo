@@ -77,7 +77,7 @@
 			x: e.clientX - rect.left + canvas.scrollLeft,
 			y: e.clientY - rect.top + canvas.scrollTop,
 			color: localStorage.getItem('noteColor') || NOTE_COLORS[0]
-		})
+		}).catch(error => reportNoteError(error?.message ?? 'Could not add the note'))
 	}
 
 	// Header "+ Note": the keyboard/touch route to creation. Lands in the
@@ -90,7 +90,7 @@
 			x: 100 + Math.floor(Math.random() * 160),
 			y: 120 + Math.floor(Math.random() * 120),
 			color: localStorage.getItem('noteColor') || NOTE_COLORS[0]
-		})
+		}).catch(error => reportNoteError(error?.message ?? 'Could not add the note'))
 	}
 
 	// Receipts come from the server, including after navigation or reload.
@@ -264,7 +264,7 @@
 	<div class="flex min-h-0 flex-1 flex-col" data-testid="board-workspace">
 	<BoardHeader
 		settings={$settingsStore}
-		onUpdate={(fields) => updateSettings(boardId, fields)}
+		onUpdate={(fields) => updateSettings(boardId, fields).catch(error => reportNoteError(error?.message ?? 'Could not update the board'))}
 		onAddNote={handleAddNote}
 	>
 		<PresenceBar topic={boardTopic} />
@@ -285,7 +285,7 @@
 				{note}
 				zIndex={note.z_index ?? 0}
 				onMove={(x, y) => handleMove(note.note_id, x, y)}
-				onEdit={(fields) => editNote(boardId, note.note_id, fields)}
+				onEdit={(fields) => editNote(boardId, note.note_id, fields).catch(error => reportNoteError(error?.message ?? 'Could not update the note'))}
 				onDelete={() => handleDelete(note.note_id)}
 				onFocus={() => bringToFront(note.note_id)}
 			/>

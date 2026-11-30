@@ -30,11 +30,23 @@ import {
 	batchUpdateNotes as dbBatchUpdateNotes,
 	touchBoard
 } from '$lib/server/db'
+import { BOARD_WINDOW_EVENTS } from '$lib/server/board-capacity'
+import { boardOwnerBinding } from '$lib/server/board-owner-session'
+import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
 import { cascadeColumns } from '$lib/server/board-layout'
 import { activityEvent } from './activity'
+
+// Keep the wire errors in this live module so the client generator includes them.
+function writeBoardData(operation) {
+	return boardWrite(operation, (code, message) => {
+		if (code === 'FULL') throw new LiveError('FULL', message)
+		if (code === 'UNAUTHENTICATED') throw new LiveError('UNAUTHENTICATED', message)
+		if (code === 'UNAVAILABLE') throw new LiveError('UNAVAILABLE', message)
+	})
+}
 
 /**
  * Touch the board's last_activity and broadcast the update to the
@@ -76,14 +88,15 @@ async function verifyNoteOwnership(noteId, boardId) {
  */
 export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { content, x, y, color }) => {
 	validateBoardId(boardId)
-	const note = await dbCreateNote({
+	const note = await writeBoardData(() => dbCreateNote({
 		boardId,
 		content: validateNoteContent(content ?? ''),
 		x: validateCoord(x ?? 200, 'x'),
 		y: validateCoord(y ?? 200, 'y'),
 		color: validateNoteColor(color ?? '#fef08a'),
-		creatorName: ctx.user.name
-	})
+		creatorName: ctx.user.name,
+		...boardOwnerBinding(ctx)
+	}))
 	ctx.publish(TOPICS.notes(boardId), 'created', note)
 	ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'added a note'))
 	touch(ctx, boardId)
@@ -123,10 +136,10 @@ function _ensureFlushTimer() {
 	if (_flushTimer.unref) _flushTimer.unref()
 }
 
-async function _flushNoteCache() {
+async function _flushNoteCache(entries = _noteCache) {
 	const now = Date.now()
 	const dirtyEntries = []
-	for (const [id, entry] of _noteCache) {
+	for (const [id, entry] of entries) {
 		if (entry.dirty && !entry.flushPromise) dirtyEntries.push([id, entry])
 		else if (!entry.dirty && !entry.flushPromise && now - entry.lastTouch > _CACHE_TTL_MS) _noteCache.delete(id)
 	}
@@ -186,8 +199,22 @@ function _mergeNoteCache(note) {
 	return entry.note
 }
 
-function _cacheVersions() {
-	return new Map([..._noteCache].map(([id, entry]) => [id, entry.version]))
+async function arrangementNotes(boardId) {
+	const notes = await listNotes(boardId)
+	const entries = new Map()
+	for (const note of notes) {
+		const entry = _noteCache.get(note.note_id)
+		if (entry?.boardId === boardId) entries.set(note.note_id, entry)
+	}
+	const versions = new Map()
+	if (!entries.size) return { allNotes: notes, versions }
+	// Restrict this public operation to the visible notes on its own board.
+	await _flushNoteCache(entries)
+	for (const id of entries.keys()) {
+		const current = _noteCache.get(id)
+		if (current?.boardId === boardId) versions.set(id, current.version)
+	}
+	return { allNotes: await listNotes(boardId), versions }
 }
 
 function _reconcileBatchCache(updated, versions) {
@@ -254,7 +281,7 @@ export const editNote = live.lock(
 		await verifyNoteOwnership(noteId, boardId)
 		const clean = validateNoteFields(fields)
 		if (Object.keys(clean).length === 0) throw new LiveError('VALIDATION', 'No valid fields to update')
-		const note = await dbUpdateNote(noteId, clean)
+		const note = await writeBoardData(() => dbUpdateNote(noteId, clean))
 		if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
 		const merged = _mergeNoteCache(note)
 		ctx.publish(TOPICS.notes(boardId), 'updated', merged)
@@ -287,6 +314,22 @@ export const focusNote = live(async (ctx, boardId, noteId, zIndex) => {
 	return merged
 })
 
+// Grandfathered boards can have stored notes beyond their visible prefix.
+// The store computes any replacement at the same commit as delete/restore.
+function publishNoteWindow(ctx, boardId, result, event, data) {
+	const topic = TOPICS.notes(boardId)
+	const changes = result[BOARD_WINDOW_EVENTS]
+	if (!changes) {
+		ctx.publish(topic, event, data)
+		return
+	}
+	for (const change of changes) {
+		if (change.event === 'refreshed') ctx.publish(topic, 'refreshed', change.notes)
+		else if (change.event === 'created') ctx.publish(topic, 'created', change.note)
+		else ctx.publish(topic, 'deleted', { note_id: change.note_id })
+	}
+}
+
 export const deleteNote = live(async (ctx, boardId, noteId) => {
 	await verifyNoteOwnership(noteId, boardId)
 	const detached = _noteCache.get(noteId)
@@ -297,7 +340,7 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 		// Keep the latest drag position even when its timer has not flushed yet.
 		if (detached?.flushPromise) await Promise.resolve(detached.flushPromise).catch(() => {})
 		if (detached?.dirty) await dbUpdateNote(noteId, { x: detached.note.x, y: detached.note.y })
-		receipt = await deleteNoteWithUndo(boardId, noteId, ctx.user.id)
+		receipt = await writeBoardData(() => deleteNoteWithUndo(boardId, noteId, ctx.user.id))
 	} catch (error) {
 		// Preserve a buffered position if the delete itself did not commit.
 		if (detached && !_noteCache.has(noteId)) {
@@ -307,7 +350,7 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 		throw error
 	}
 	if (!receipt) throw new LiveError('NOT_FOUND', 'Note not found')
-	ctx.publish(TOPICS.notes(boardId), 'deleted', { note_id: noteId })
+	publishNoteWindow(ctx, boardId, receipt, 'deleted', { note_id: noteId })
 	ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'removed a note'))
 	touch(ctx, boardId)
 	return receipt
@@ -321,10 +364,10 @@ export const pendingNoteDeletions = live(async (ctx, boardId) => {
 export const undoNoteDeletion = live(async (ctx, boardId, token) => {
 	validateBoardId(boardId)
 	validateNoteId(token)
-	const note = await restoreDeletedNote(boardId, token, ctx.user.id)
+	const note = await writeBoardData(() => restoreDeletedNote(boardId, token, ctx.user.id))
 	if (!note) throw new LiveError('CONFLICT', 'Undo expired, was already used, or the note already exists')
 	_noteCache.delete(note.note_id)
-	ctx.publish(TOPICS.notes(boardId), 'created', note)
+	publishNoteWindow(ctx, boardId, note, 'created', note)
 	ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'restored a deleted note'))
 	touch(ctx, boardId)
 	return note
@@ -355,9 +398,7 @@ function publishArrangement(ctx, messages) {
 /** Sort notes by position (top-left to bottom-right) and reset z-order. */
 export const tidyNotes = live(async (ctx, boardId) => {
 	validateBoardId(boardId)
-	await _flushNoteCache()
-	const versions = _cacheVersions()
-	const allNotes = await listNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
 
 	const sorted = [...allNotes].sort((a, b) => (a.x + a.y) - (b.x + b.y))
@@ -378,9 +419,7 @@ export const tidyNotes = live(async (ctx, boardId) => {
 /** Group notes by color into cascading columns. */
 export const rearrangeNotes = live(async (ctx, boardId) => {
 	validateBoardId(boardId)
-	await _flushNoteCache()
-	const versions = _cacheVersions()
-	const allNotes = await listNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
 
 	// Group by color
@@ -403,9 +442,7 @@ export const rearrangeNotes = live(async (ctx, boardId) => {
 /** Scatter notes randomly across the canvas. */
 export const shuffleNotes = live(async (ctx, boardId) => {
 	validateBoardId(boardId)
-	await _flushNoteCache()
-	const versions = _cacheVersions()
-	const allNotes = await listNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
 
 	// Scale area with note count, but cap at 9000 to stay within coordinate bounds
@@ -433,9 +470,7 @@ export const shuffleNotes = live(async (ctx, boardId) => {
 /** Group notes by their creator into cascading columns. */
 export const groupByAuthor = live(async (ctx, boardId) => {
 	validateBoardId(boardId)
-	await _flushNoteCache()
-	const versions = _cacheVersions()
-	const allNotes = await listNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
 
 	const groups = new Map()

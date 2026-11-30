@@ -11,10 +11,22 @@
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
-import { listBoards, createBoard as dbCreateBoard, deleteStaleBoards, withAdvisoryLock } from '$lib/server/db'
+import { listBoards, createBoard as dbCreateBoard, deleteStaleBoards, compactProtectedNotes, compactOversizedStaleBoard, withAdvisoryLock } from '$lib/server/db'
+import { boardOwnerBinding } from '$lib/server/board-owner-session'
+import { boardWrite } from '$lib/server/board-capacity-metrics'
+import { publishToEveryScope } from '$lib/server/tenants'
 import { generateSlug } from '$lib/names'
 import { validateBoardTitle } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
+
+// Keep the wire errors in this live module so the client generator includes them.
+function writeBoardData(operation) {
+	return boardWrite(operation, (code, message) => {
+		if (code === 'FULL') throw new LiveError('FULL', message)
+		if (code === 'UNAUTHENTICATED') throw new LiveError('UNAUTHENTICATED', message)
+		if (code === 'UNAVAILABLE') throw new LiveError('UNAVAILABLE', message)
+	})
+}
 
 /** How long a board lives without activity (1 hour). */
 const BOARD_TTL_MS = 60 * 60 * 1000
@@ -40,7 +52,7 @@ export const createBoard = live.idempotent({ ttl: 60 }, async (ctx, title) => {
 	for (let attempt = 0; attempt < 5; attempt++) {
 		const slug = generateSlug()
 		try {
-			board = await dbCreateBoard({ title: cleanTitle, slug })
+			board = await writeBoardData(() => dbCreateBoard({ title: cleanTitle, slug, ...boardOwnerBinding(ctx) }))
 			break
 		} catch (err) {
 			// Postgres unique violation = code 23505. In-memory store throws with 'UNIQUE' in message.
@@ -73,7 +85,7 @@ export const boards = live.stream(TOPICS.boards, async () => {
  * Uses a Postgres advisory lock so only one replica runs the cleanup
  * when multiple instances are deployed. The others skip the tick.
  *
- * Publishes batched 'deleted' events so the crud merge on the client
+ * Publishes bounded 'deleted' events in each audience so the client
  * removes each board from the list.
  */
 const CLEANUP_LOCK_ID = 900001
@@ -83,9 +95,19 @@ export const cleanupStaleBoards = live.cron('* * * * *', TOPICS.boards, async (c
 		// The conditional DELETE runs on the checked-out lock session and
 		// re-checks last_activity atomically, avoiding a touch/delete TOCTOU.
 		// It remains deadlock-free even when DATABASE_POOL_MAX=1.
+		function publishChanges(rows) {
+			for (const row of rows) {
+				const data = row.event === 'created' ? row.note : { note_id: row.note_id }
+				publishToEveryScope(ctx, TOPICS.notes(row.board_id), row.event, data)
+			}
+		}
+		// Each store operation commits separately on the lock session. Send
+		// its projection before the next operation can fail.
+		publishChanges(await compactProtectedNotes('stress-me-out', undefined, lockClient))
+		publishChanges(await compactOversizedStaleBoard(BOARD_TTL_MS, PROTECTED_SLUGS, lockClient))
 		const stale = await deleteStaleBoards(BOARD_TTL_MS, PROTECTED_SLUGS, lockClient)
 		if (stale.length > 0) {
-			ctx.platform.publishBatched(stale.map(board => ({ topic: TOPICS.boards, event: 'deleted', data: { board_id: board.board_id } })))
+			for (const board of stale) publishToEveryScope(ctx, TOPICS.boards, 'deleted', { board_id: board.board_id })
 			console.log(`[cleanup] Deleted ${stale.length} stale board(s): ${stale.map(b => b.slug).join(', ')}`)
 		}
 	})

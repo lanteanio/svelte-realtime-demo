@@ -4,6 +4,7 @@ import { confirmAndClick, waitForWS } from './helpers.js'
 export const EXPECTED_SURFACES = [
 	'appDemoLog',
 	'auctionSeller',
+	'boardCapacityOwner',
 	'flashCouponHolder',
 	'privacyRound',
 	'push',

@@ -218,7 +218,7 @@
 			<ul class="text-xs opacity-70 list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
 				<li>your trace log from step 1</li>
 				<li>your entry in the privacy demo's round of contributors</li>
-				<li>your flash-sale coupon holder record and your active auction seller index</li>
+				<li>your flash-sale coupon holder record, active auction seller index and board storage ownership stamps</li>
 				<li>your RPC rate-limit counter and cached results of chat posts, checkouts, guestbook entries and coupon claims</li>
 				<li>
 					what the framework stores about you: push registrations, presence and

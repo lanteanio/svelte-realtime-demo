@@ -10,8 +10,8 @@
  *
  * Why two implementations? So you can run `npm run dev` without
  * installing Postgres. The in-memory store is ephemeral (data is lost
- * on restart) and doesn't enforce constraints like unique slugs or
- * foreign keys, so don't use it for anything serious.
+ * on restart). It enforces board ownership quotas on that one process.
+ * All replicas of a shared deployment use the same PostgreSQL database.
  */
 
 import pg from 'pg'
@@ -19,6 +19,7 @@ import { env } from '$env/dynamic/private'
 import { runWithAdvisoryLock } from '$lib/server/advisory-lock'
 import { boundedIntEnv } from '$lib/server/env-int'
 import { assertNoteCoords } from '$lib/server/note-bounds'
+import { BOARD_LIMITS, BOARD_WINDOW_EVENTS, BOARD_COMPACTION_BATCH, PROTECTED_NOTE_AGE_MS, DETACHED_BOARD_OWNER, createMemoryBoardCapacity } from './board-capacity.js'
 import { postgresNoteUndo, memoryNoteUndo } from '$lib/server/note-undo'
 
 const DEFAULT_POOL_MAX = 10
@@ -89,6 +90,31 @@ async function sql(query, params = [], queryable = pool) {
 	return rows
 }
 
+async function boardTransaction(write) {
+	const client = await pool.connect()
+	try {
+		await client.query('BEGIN')
+		const result = await write(client)
+		await client.query('COMMIT')
+		return result
+	} catch (error) {
+		await client.query('ROLLBACK')
+		throw error
+	} finally { client.release() }
+}
+
+// Check the session after any previous erasure of this owner and before
+// taking shared storage locks. A later erasure waits for this write to commit.
+async function withBoardOwner(ownerId, verifyActive, write) {
+	if (!ownerId) return write(pool)
+	return boardTransaction(async client => {
+		await client.query("SET LOCAL lock_timeout = '2s'")
+		await client.query('SELECT pg_advisory_xact_lock(2271, hashtext($1))', [ownerId])
+		if (verifyActive) await verifyActive()
+		return write(client)
+	})
+}
+
 function pgGetBoard(boardId) {
 	return sql(`
 		SELECT board_id, title, slug, background, last_activity
@@ -142,13 +168,16 @@ function pgDeleteBoard(boardId, queryable = pool) {
  * without a SELECT/DELETE race against a concurrent touchBoard().
  */
 function pgDeleteStaleBoards(maxAgeMs, protectedSlugs = [], queryable = pool) {
-	const cutoff = new Date(Date.now() - maxAgeMs)
 	return sql(`
-		DELETE FROM board
-		 WHERE last_activity < $1
-		   AND slug != ALL($2::text[])
-		 RETURNING board_id, title, slug
-	`, [cutoff, protectedSlugs], queryable)
+		WITH candidates AS MATERIALIZED (
+			SELECT b.board_id FROM board b WHERE last_activity < statement_timestamp() - ($1 * interval '1 millisecond') AND slug != ALL($2::text[])
+			  AND NOT EXISTS (SELECT 1 FROM board_capacity_usage u WHERE u.scope = 'board:' || b.board_id::text AND u.notes > $4)
+			ORDER BY last_activity, board_id LIMIT $3 FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM board b USING candidates c
+		 WHERE b.board_id = c.board_id AND b.last_activity < statement_timestamp() - ($1 * interval '1 millisecond') AND b.slug != ALL($2::text[])
+		 RETURNING b.board_id, b.title, b.slug
+	`, [maxAgeMs, protectedSlugs, BOARD_COMPACTION_BATCH, BOARD_LIMITS.board.notes], queryable)
 }
 
 /**
@@ -164,12 +193,12 @@ async function pgEnsureBoard({ title, slug }) {
 	`, [title, slug]).then(rows => rows[0])
 }
 
-function pgCreateBoard({ title, slug }) {
-	return sql(`
-		INSERT INTO board (title, slug)
-		     VALUES ($1, $2)
+function pgCreateBoard({ title, slug, ownerId = null, verifyActive = undefined }) {
+	return withBoardOwner(ownerId, verifyActive, client => sql(`
+		INSERT INTO board (title, slug, capacity_owner)
+		     VALUES ($1, $2, $3)
 		  RETURNING board_id, title, slug, background, last_activity
-	`, [title, slug]).then(rows => rows[0])
+	`, [title, slug, ownerId], client).then(rows => rows[0]))
 }
 
 /**
@@ -204,33 +233,34 @@ async function pgUpdateBoard(boardId, fields) {
 }
 
 /** Minimal query - only fetches the IDs for ownership verification. */
-function pgGetNote(noteId) {
+function pgGetNote(noteId, queryable = pool) {
 	return sql(`
 		SELECT note_id, board_id, content, x, y, color, creator_name,
 		       COALESCE(z_index, 0) AS z_index
 		  FROM note
 		 WHERE note_id = $1
-	`, [noteId]).then(rows => rows[0])
+	`, [noteId], queryable).then(rows => rows[0])
 }
 
-/** Returns all non-archived notes for a board, ordered by creation time. */
-function pgListNotes(boardId) {
+/** The oldest visible window, ordered identically on every hydration. */
+function pgListNotes(boardId, queryable = pool) {
 	return sql(`
 		  SELECT note_id, board_id, content, x, y, color, creator_name,
 		         COALESCE(z_index, 0) AS z_index
 		    FROM note
 		   WHERE board_id = $1
 		     AND NOT is_archived
-		ORDER BY created_at
-	`, [boardId])
+		ORDER BY created_at, note_id
+		LIMIT $2
+	`, [boardId, BOARD_LIMITS.board.notes], queryable)
 }
 
-function pgCreateNote({ boardId, content, x, y, color, creatorName }) {
-	return sql(`
-		INSERT INTO note (board_id, content, x, y, color, creator_name, z_index)
-		     VALUES ($1, $2, $3, $4, $5, $6, 0)
+function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null, verifyActive = undefined }) {
+	return withBoardOwner(ownerId, verifyActive, client => sql(`
+		INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner)
+		     VALUES ($1, $2, $3, $4, $5, $6, 0, $7)
 		  RETURNING note_id, board_id, content, x, y, color, creator_name, z_index
-	`, [boardId, content, x, y, color, creatorName]).then(rows => rows[0])
+	`, [boardId, content, x, y, color, creatorName, ownerId], client).then(rows => rows[0]))
 }
 
 /** Update specific fields on a note. Same allowlist pattern as pgUpdateBoard. */
@@ -294,6 +324,26 @@ function pgDeleteNote(noteId) {
 
 const boardsMap = new Map()
 const notesMap = new Map()
+const memoryCapacity = createMemoryBoardCapacity()
+const noteIdsByBoard = new Map()
+
+function indexNote(note) {
+	let ids = noteIdsByBoard.get(note.board_id)
+	if (!ids) {
+		ids = new Set()
+		noteIdsByBoard.set(note.board_id, ids)
+	}
+	ids.add(note.note_id)
+}
+function unindexNote(note) {
+	const ids = noteIdsByBoard.get(note.board_id)
+	if (!ids) return
+	ids.delete(note.note_id)
+	if (!ids.size) noteIdsByBoard.delete(note.board_id)
+}
+function boardNotes(boardId) {
+	return Array.from(noteIdsByBoard.get(boardId) ?? [], id => notesMap.get(id))
+}
 
 function memGetBoard(boardId) {
 	const b = boardsMap.get(boardId)
@@ -322,10 +372,12 @@ async function memTouchBoard(boardId) {
 }
 
 function memDeleteBoard(boardId) {
+	const board = boardsMap.get(boardId)
+	if (!board) return
+	memoryCapacity.change('board', board, null)
 	boardsMap.delete(boardId)
-	for (const [id, note] of notesMap) {
-		if (note.board_id === boardId) notesMap.delete(id)
-	}
+	for (const id of noteIdsByBoard.get(boardId) ?? []) memDeleteNote(id)
+	noteUndo.prune()
 }
 
 function memDeleteStaleBoards(maxAgeMs, protectedSlugs = []) {
@@ -335,6 +387,7 @@ function memDeleteStaleBoards(maxAgeMs, protectedSlugs = []) {
 		if (board.last_activity >= cutoff || protectedSlugs.includes(board.slug)) continue
 		deleted.push({ board_id: board.board_id, title: board.title, slug: board.slug })
 		memDeleteBoard(board.board_id)
+		if (deleted.length === BOARD_COMPACTION_BATCH) break
 	}
 	return deleted
 }
@@ -345,15 +398,18 @@ async function memEnsureBoard({ title, slug }) {
 	return memCreateBoard({ title, slug })
 }
 
-function memCreateBoard({ title, slug }) {
+function memCreateBoard({ title, slug, ownerId = null }) {
+	if (memGetBoardBySlug(slug)) throw Object.assign(new Error('Board slug already exists'), { code: '23505' })
 	const board = {
 		board_id: crypto.randomUUID(),
+		capacity_owner: ownerId,
 		title,
 		slug,
 		background: '#f5f5f4',
 		last_activity: Date.now(),
 		created_at: Date.now()
 	}
+	memoryCapacity.change('board', null, board)
 	boardsMap.set(board.board_id, board)
 	return { board_id: board.board_id, title: board.title, slug: board.slug, background: board.background, last_activity: new Date(board.last_activity).toISOString() }
 }
@@ -361,9 +417,12 @@ function memCreateBoard({ title, slug }) {
 function memUpdateBoard(boardId, fields) {
 	const board = boardsMap.get(boardId)
 	if (!board) return undefined
+	const next = { ...board }
 	for (const key of ['title', 'background']) {
-		if (fields[key] !== undefined) board[key] = fields[key]
+		if (fields[key] !== undefined) next[key] = fields[key]
 	}
+	memoryCapacity.change('board', board, next)
+	Object.assign(board, next)
 	board.last_activity = Date.now()
 	return { board_id: board.board_id, title: board.title, slug: board.slug, background: board.background, last_activity: new Date(board.last_activity).toISOString() }
 }
@@ -379,19 +438,21 @@ function memGetNote(noteId) {
 }
 
 function memListNotes(boardId) {
-	return [...notesMap.values()]
-		.filter(n => n.board_id === boardId && !n.is_archived)
-		.sort((a, b) => a.created_at - b.created_at)
+	return boardNotes(boardId)
+		.filter(n => !n.is_archived)
+		.sort((a, b) => a.created_at - b.created_at || a.note_id.localeCompare(b.note_id))
+		.slice(0, BOARD_LIMITS.board.notes)
 		.map(({ note_id, board_id, content, x, y, color, creator_name, z_index }) => ({
 			note_id, board_id, content, x, y, color, creator_name, z_index: z_index ?? 0
 		}))
 }
 
-function memCreateNote({ boardId, content, x, y, color, creatorName }) {
+function memCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null }) {
 	assertNoteCoords([{ x: x ?? 200, y: y ?? 200 }])
 	const note = {
 		note_id: crypto.randomUUID(),
 		board_id: boardId,
+		capacity_owner: ownerId,
 		content: content ?? '',
 		x: x ?? 200,
 		y: y ?? 200,
@@ -401,7 +462,10 @@ function memCreateNote({ boardId, content, x, y, color, creatorName }) {
 		is_archived: false,
 		created_at: Date.now()
 	}
+	if (!boardsMap.has(boardId)) throw Object.assign(new Error('Board does not exist'), { code: '23503' })
+	memoryCapacity.change('note', null, note)
 	notesMap.set(note.note_id, note)
+	indexNote(note)
 	return { note_id: note.note_id, board_id: note.board_id, content: note.content, x: note.x, y: note.y, color: note.color, creator_name: note.creator_name, z_index: note.z_index }
 }
 
@@ -409,9 +473,12 @@ function memUpdateNote(noteId, fields) {
 	const note = notesMap.get(noteId)
 	if (!note) return null
 	assertNoteCoords([fields])
+	const next = { ...note }
 	for (const key of ['content', 'x', 'y', 'color', 'z_index']) {
-		if (fields[key] !== undefined) note[key] = fields[key]
+		if (fields[key] !== undefined) next[key] = fields[key]
 	}
+	if (fields.content !== undefined || fields.color !== undefined) memoryCapacity.change('note', note, next)
+	Object.assign(note, next)
 	return { note_id: note.note_id, board_id: note.board_id, content: note.content, x: note.x, y: note.y, color: note.color, creator_name: note.creator_name, z_index: note.z_index }
 }
 
@@ -431,6 +498,11 @@ function memBatchUpdateNotes(updates) {
 }
 
 function memDeleteNote(noteId) {
+	const note = notesMap.get(noteId)
+	if (note) {
+		memoryCapacity.change('note', note, null)
+		unindexNote(note)
+	}
 	notesMap.delete(noteId)
 }
 
@@ -438,10 +510,53 @@ function memDeleteNote(noteId) {
 // Export the right implementation based on environment
 // ============================================================
 
-const noteUndo = pool ? postgresNoteUndo(pool) : memoryNoteUndo(boardsMap, notesMap)
-export const deleteNoteWithUndo = noteUndo.remove
+const noteUndo = pool ? postgresNoteUndo(pool) : memoryNoteUndo(boardsMap, notesMap, Date.now, {
+	release: note => memoryCapacity.change('note', note, null), removed: unindexNote, restored: indexNote
+})
+
+/** A historic board can have more visible notes than a single subscription
+ * can return. For an interactive deletion or restore on one of those boards,
+ * derive only the entering and leaving IDs under a parent lock. Modern boards
+ * fit in one window and use the ordinary receipt statement.
+ */
+async function mutateNoteWindow(method, boardId, token, actorId) {
+	const [oversized] = await sql("SELECT 1 FROM board_capacity_usage WHERE scope = 'board:' || $1 AND notes > $2",
+		[boardId, BOARD_LIMITS.board.notes])
+	if (!oversized) return noteUndo[method](boardId, token, actorId)
+
+	return boardTransaction(async client => {
+		await client.query('SELECT board_id FROM board WHERE board_id = $1 FOR UPDATE', [boardId])
+		const ids = async () => (await sql(`
+			SELECT note_id FROM note WHERE board_id = $1 AND NOT is_archived
+			ORDER BY created_at, note_id LIMIT $2
+		`, [boardId, BOARD_LIMITS.board.notes], client)).map(row => row.note_id)
+		const before = new Set(await ids())
+		const result = await postgresNoteUndo(client)[method](boardId, token, actorId)
+		if (!result) return null
+		const ordered = await ids()
+		const after = new Set(ordered)
+		const surviving = [...before].filter(id => after.has(id))
+		const inserted = ordered.filter(id => !before.has(id))
+		const appended = [...surviving, ...inserted]
+		// CRUD appends a created row. A historic middle restore needs the
+		// framework's ordered replacement, preserving keyboard and z-index ties.
+		if (appended.some((id, i) => id !== ordered[i])) {
+			Object.defineProperty(result, BOARD_WINDOW_EVENTS, { value: [
+				{ event: 'refreshed', notes: await pgListNotes(boardId, client) }
+			] })
+			return result
+		}
+		const events = []
+		for (const id of before) if (!after.has(id)) events.push({ event: 'deleted', note_id: id })
+		for (const id of inserted) events.push({ event: 'created', note_id: id, note: await pgGetNote(id, client) })
+		Object.defineProperty(result, BOARD_WINDOW_EVENTS, { value: events })
+		return result
+	})
+}
+
+export const deleteNoteWithUndo = pool ? (boardId, noteId, actorId) => mutateNoteWindow('remove', boardId, noteId, actorId) : noteUndo.remove
 export const listNoteDeletions = noteUndo.list
-export const restoreDeletedNote = noteUndo.restore
+export const restoreDeletedNote = pool ? (boardId, token, actorId) => mutateNoteWindow('restore', boardId, token, actorId) : noteUndo.restore
 export const pruneNoteDeletions = noteUndo.prune
 
 export const getNote = pool ? pgGetNote : memGetNote
@@ -459,6 +574,80 @@ export const updateNote = pool ? pgUpdateNote : memUpdateNote
 export const batchUpdateNotes = pool ? pgBatchUpdateNotes : memBatchUpdateNotes
 export const ensureBoard = pool ? pgEnsureBoard : memEnsureBoard
 export const deleteNote = pool ? pgDeleteNote : memDeleteNote
+
+
+
+/** Retire a bounded part of one expired grandfathered board before its final FK cascade. */
+export async function compactOversizedStaleBoard(maxAgeMs, protectedSlugs, queryable = pool) {
+	if (!pool) return []
+	return sql('SELECT * FROM board_retire_oversized_stale($1,$2,$3)', [maxAgeMs, protectedSlugs, BOARD_LIMITS.board.notes], queryable)
+}
+
+/** Bounded age-based reclamation for the long-lived example board. */
+export async function compactProtectedNotes(slug, now = undefined, queryable = pool) {
+	if (slug !== 'stress-me-out') return []
+	if (pool) return sql(`
+		WITH target AS MATERIALIZED (SELECT board_id FROM board WHERE slug = $1 FOR UPDATE SKIP LOCKED)
+		SELECT e.* FROM target CROSS JOIN LATERAL board_retire_note_prefix(target.board_id,
+		       COALESCE($2::timestamptz, statement_timestamp()) - ($3 * interval '1 millisecond'), false, $4) e
+	`, [slug, now === undefined ? null : new Date(now), PROTECTED_NOTE_AGE_MS, BOARD_LIMITS.board.notes], queryable)
+	const cutoff = (now ?? Date.now()) - PROTECTED_NOTE_AGE_MS
+	const board = memGetBoardBySlug(slug)
+	if (!board) return []
+	const old = boardNotes(board.board_id).filter(n => n.created_at < cutoff)
+		.sort((a, b) => a.created_at - b.created_at || a.note_id.localeCompare(b.note_id)).slice(0, BOARD_COMPACTION_BATCH)
+	for (const n of old) memDeleteNote(n.note_id)
+	return old.filter(n => !n.is_archived).map(({ board_id, note_id }) => ({ event: 'deleted', board_id, note_id }))
+}
+
+/** The largest single board/visitor use for each fixed dimension; no identity labels. */
+export async function boardCapacitySamples() {
+	if (!pool) return memoryCapacity.samples()
+	const rows = await sql(`
+		SELECT l.kind, l.boards AS board_cap, l.notes AS note_cap, l.bytes AS byte_cap,
+		       coalesce(max(u.boards), 0) AS boards, coalesce(max(u.notes), 0) AS notes, coalesce(max(u.bytes), 0) AS bytes
+		  FROM board_capacity_limit l LEFT JOIN board_capacity_usage u ON split_part(u.scope, ':', 1) = l.kind
+		 GROUP BY l.kind, l.boards, l.notes, l.bytes
+	`)
+	return rows.map(row => ({ kind: row.kind, boards: Number(row.boards), notes: Number(row.notes), bytes: Number(row.bytes),
+		limits: { boards: Number(row.board_cap), notes: Number(row.note_cap), bytes: Number(row.byte_cap) } }))
+}
+
+export async function forgetBoardCapacityOwner(userId) {
+	if (pool) return withBoardOwner(userId, null, async client => {
+		// Each supported undo statement locks its parent FOR KEY SHARE before
+		// moving a row. Lock all affected parents in a stable order, then use
+		// a fresh statement snapshot to see the committed note or receipt.
+		await client.query(`
+			SELECT b.board_id FROM board b WHERE b.board_id IN (
+				SELECT board_id FROM board WHERE capacity_owner = $1::uuid
+				UNION SELECT board_id FROM note WHERE capacity_owner = $1::uuid
+				UNION SELECT board_id FROM note_deletion WHERE snapshot->>'capacity_owner' = $1::text
+			) ORDER BY b.board_id FOR UPDATE OF b
+		`, [userId])
+		const [result] = await sql(`
+			WITH boards AS (UPDATE board SET capacity_owner = $2::uuid WHERE capacity_owner = $1::uuid RETURNING 1),
+			notes AS (UPDATE note SET capacity_owner = $2::uuid WHERE capacity_owner = $1::uuid RETURNING 1),
+			receipts AS (UPDATE note_deletion SET snapshot = jsonb_set(snapshot, '{capacity_owner}', to_jsonb($2::text))
+			            WHERE snapshot->>'capacity_owner' = $1::text RETURNING 1)
+			SELECT (SELECT count(*) FROM boards) + (SELECT count(*) FROM notes) + (SELECT count(*) FROM receipts) AS changed
+		`, [userId, DETACHED_BOARD_OWNER], client)
+		return Number(result.changed)
+	})
+	let changed = 0
+	function detach(kind, row) {
+		memoryCapacity.change(kind, row, { ...row, capacity_owner: DETACHED_BOARD_OWNER })
+		row.capacity_owner = DETACHED_BOARD_OWNER
+	}
+	for (const [kind, records] of [['board', boardsMap], ['note', notesMap]]) {
+		for (const row of records.values()) {
+			if (row.capacity_owner !== userId) continue
+			detach(kind, row)
+			changed++
+		}
+	}
+	return changed + noteUndo.detachOwner(userId, note => detach('note', note))
+}
 
 /**
  * Run a critical section while holding a session-scoped advisory lock.

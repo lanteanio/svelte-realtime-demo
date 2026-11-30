@@ -13,6 +13,7 @@ import { metrics } from '$lib/server/metrics'
 
 import { sessionMetrics } from '$lib/server/session-metrics'
 import { traceMetrics } from '$lib/server/forget-trace-metrics'
+import { boardMetrics } from '$lib/server/board-capacity-metrics'
 import { newsMetrics } from '$lib/server/news-metrics'
 import { paginationMetrics } from '$lib/server/pagination'
 import { redis } from '$lib/server/redis'
@@ -27,8 +28,8 @@ export async function GET({ request }) {
 		const provided = request.headers.get('x-scrape-token')
 		if (provided !== expected) error(401, 'Unauthorized')
 	}
-	const [notifications, pagination, news, traces, sessions] = await Promise.all([notificationQueueMetrics(), paginationMetrics(), newsMetrics(), traceMetrics(), sessionMetrics()])
-	return new Response(metrics.serialize() + notifications + pagination + news + traces + sessions, {
+	const [notifications, pagination, news, traces, sessions, boards] = await Promise.all([notificationQueueMetrics(), paginationMetrics(), newsMetrics(), traceMetrics(), sessionMetrics(), boardMetrics()])
+	return new Response(metrics.serialize() + notifications + pagination + news + traces + sessions + boards, {
 		headers: {
 			'content-type': 'text/plain; version=0.0.4; charset=utf-8',
 			'cache-control': 'private, no-store'

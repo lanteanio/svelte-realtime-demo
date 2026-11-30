@@ -31,7 +31,7 @@ declare module "$live/boards/notes" {
   export const rearrangeNotes: (...args: any[]) => Promise<any>;
   export const shuffleNotes: (...args: any[]) => Promise<any>;
   export const groupByAuthor: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "CONFLICT" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION";
+  export type ErrorCode = "CONFLICT" | "FORBIDDEN" | "FULL" | "NOT_FOUND" | "UNAUTHENTICATED" | "UNAVAILABLE" | "VALIDATION";
   export const notes: ((...args: any[]) => StreamStore<any>) & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const editNote: (...args: any[]) => Promise<any>;
   export const createNote: (...args: any[]) => Promise<any>;
@@ -43,7 +43,7 @@ declare module "$live/boards/settings" {
   import type { CurrentReadable } from 'svelte-realtime/client';
 
   export const updateSettings: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "NOT_FOUND" | "VALIDATION";
+  export type ErrorCode = "FULL" | "NOT_FOUND" | "VALIDATION";
   export const settings: ((...args: any[]) => StreamStore<any>) & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const empty: CurrentReadable<undefined>;
 }
@@ -52,7 +52,7 @@ declare module "$live/boards" {
   import type { StreamStore, RpcError } from 'svelte-realtime/client';
   import type { CurrentReadable } from 'svelte-realtime/client';
 
-  export type ErrorCode = "SERVER_ERROR";
+  export type ErrorCode = "FULL" | "SERVER_ERROR" | "UNAUTHENTICATED" | "UNAVAILABLE";
   export const boards: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const createBoard: (...args: any[]) => Promise<any>;
   export const empty: CurrentReadable<undefined>;

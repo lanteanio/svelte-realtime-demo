@@ -1,3 +1,5 @@
+import { BOARD_LIMITS } from './board-capacity.js'
+
 /** A deletion can be compensated once, by its actor, for thirty seconds. */
 export const NOTE_UNDO_MS = 30_000
 
@@ -37,8 +39,8 @@ export function postgresNoteUndo(pool) {
 				          extract(epoch FROM (expires_at - clock_timestamp())) * 1000 AS remaining_ms
 				FROM note_deletion
 				WHERE board_id = $1 AND actor_id = $2 AND expires_at > clock_timestamp()
-				ORDER BY expires_at DESC
-			`, [boardId, actorId])
+				ORDER BY expires_at DESC, receipt_id LIMIT $3
+			`, [boardId, actorId, BOARD_LIMITS.board.notes])
 			return rows.map(receipt)
 		},
 		async restore(boardId, token, actorId) {
@@ -65,16 +67,25 @@ export function postgresNoteUndo(pool) {
 			return rows[0] ?? null
 		},
 		async prune() {
-			await pool.query('DELETE FROM note_deletion WHERE expires_at <= clock_timestamp()')
+			await pool.query(`
+				WITH expired AS MATERIALIZED (
+					SELECT receipt_id FROM note_deletion WHERE expires_at <= clock_timestamp()
+					ORDER BY expires_at, receipt_id LIMIT 128 FOR UPDATE SKIP LOCKED
+				)
+				DELETE FROM note_deletion d USING expired e WHERE d.receipt_id = e.receipt_id
+			`)
 		}
 	}
 }
 
-export function memoryNoteUndo(boards, notes, now = Date.now) {
+export function memoryNoteUndo(boards, notes, now = Date.now, { release = (_note) => {}, removed = (_note) => {}, restored = (_note) => {} } = {}) {
 	const receipts = new Map()
 	const prune = () => {
 		for (const [token, item] of receipts) {
-			if (item.expiresAt <= now() || !boards.has(item.boardId)) receipts.delete(token)
+			if (item.expiresAt <= now() || !boards.has(item.boardId)) {
+				receipts.delete(token)
+				release(item.note)
+			}
 		}
 	}
 	return {
@@ -86,6 +97,7 @@ export function memoryNoteUndo(boards, notes, now = Date.now) {
 			const expiresAt = now() + NOTE_UNDO_MS
 			receipts.set(token, { boardId, actorId, note: structuredClone(note), expiresAt })
 			notes.delete(noteId)
+			removed(note)
 			return { token, noteId, expiresAt, remainingMs: NOTE_UNDO_MS }
 		},
 		list(boardId, actorId) {
@@ -93,15 +105,30 @@ export function memoryNoteUndo(boards, notes, now = Date.now) {
 			return [...receipts].reverse().filter(([, item]) => item.boardId === boardId && item.actorId === actorId)
 				.map(([token, item]) => ({ token, noteId: item.note.note_id, expiresAt: item.expiresAt, remainingMs: Math.max(0, item.expiresAt - now()) }))
 				.sort((a, b) => b.expiresAt - a.expiresAt)
+				.slice(0, BOARD_LIMITS.board.notes)
 		},
 		restore(boardId, token, actorId) {
 			prune()
 			const item = receipts.get(token)
 			if (!item || item.boardId !== boardId || item.actorId !== actorId) return null
 			receipts.delete(token)
-			if (notes.has(item.note.note_id)) return null
-			notes.set(item.note.note_id, structuredClone(item.note))
-			return publicNote(item.note)
+			if (notes.has(item.note.note_id)) {
+				release(item.note)
+				return null
+			}
+			const note = structuredClone(item.note)
+			notes.set(note.note_id, note)
+			restored(note)
+			return publicNote(note)
+		},
+		detachOwner(owner, detach) {
+			let changed = 0
+			for (const item of receipts.values()) {
+				if (item.note.capacity_owner !== owner) continue
+				detach(item.note)
+				changed++
+			}
+			return changed
 		},
 		prune
 	}
