@@ -1,6 +1,16 @@
 import { test, expect } from '@playwright/test'
 import { waitForWS } from './helpers.js'
 
+test('authorized scrape responses are private and cannot be stored', async ({ request }) => {
+	const headers = { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN }
+	for (const url of ['/metrics', '/api/field-performance']) {
+		const response = await request.get(url, { headers })
+		expect(response.status(), url).toBe(200)
+		expect(response.headers()['cache-control'], url).toBe('private, no-store')
+		expect((await request.get(url)).status(), url).toBe(401)
+	}
+})
+
 test('opt-in collection exports aggregate browser performance without identity fields', async ({ page }) => {
 	const apiResponses = []
 	page.on('response', response => {

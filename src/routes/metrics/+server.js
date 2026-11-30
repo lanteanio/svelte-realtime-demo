@@ -25,6 +25,9 @@ export async function GET({ request }) {
 	}
 	const notifications = await notificationQueueMetrics()
 	return new Response(metrics.serialize() + notifications, {
-		headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' }
+		headers: {
+			'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+			'cache-control': 'private, no-store'
+		}
 	})
 }

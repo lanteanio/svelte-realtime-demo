@@ -34,7 +34,9 @@ export async function GET({ request, url }) {
 	if (expected && request.headers.get('x-scrape-token') !== expected) error(401, 'Unauthorized')
 	const day = url.searchParams.get('date') ?? new Date().toISOString().slice(0, 10)
 	try {
-		return Response.json(await readFieldPerformanceDay(redis.redis, day))
+		return Response.json(await readFieldPerformanceDay(redis.redis, day), {
+			headers: { 'cache-control': 'private, no-store' }
+		})
 	} catch (cause) {
 		if (cause?.code === 'FIELD_PERFORMANCE_INVALID') error(400, 'Invalid date')
 		error(503, 'Export unavailable')
