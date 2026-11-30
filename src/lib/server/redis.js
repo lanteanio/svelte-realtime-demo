@@ -77,8 +77,8 @@ export const bus = createPubSubBus(redis, { breaker })
  * single shared budget (and locally, every test context shares 127.0.0.1,
  * which surfaced as spurious RATE_LIMITED denials in serial e2e runs).
  * HTTP-issued identities retain independent budgets. Anonymous sockets share
- * an address-derived budget across reconnects on each worker; IPv6 addresses
- * share their /64. Only a worker-lifetime HMAC reaches Redis, never an address.
+ * a deployment-wide address-derived budget across reconnects and replicas.
+ * IPv6 addresses share their /64. Redis keys contain only a keyed digest.
  */
 export const limiter = createRateLimit(redis, {
 	points: 100,

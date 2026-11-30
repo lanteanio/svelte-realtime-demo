@@ -1,27 +1,47 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { rpcBudgetKey } from '../../src/lib/server/rpc-budget-key.js'
+import { anonymousRpcIdentity, rpcBudgetKey, sourceDigest } from '../../src/lib/server/rpc-budget-key.js'
 
-const connection = (id, remoteAddress, anonymous = true) => ({ getUserData: () => ({ id, remoteAddress, anonymous }) })
+function storage() {
+	const keys = new Map()
+	return {
+		get: async key => keys.get(key) ?? null,
+		async set(key, value) { if (!keys.has(key)) keys.set(key, value) },
+		clear() { keys.clear() }
+	}
+}
+const limitKey = user => rpcBudgetKey({ getUserData: () => ({ ...user }) })
 
-test('cookie-less reconnects cannot renew the abuse key by rotating identities', () => {
-	const keys = new Set(Array.from({ length: 1000 }, (_, id) => rpcBudgetKey(connection(String(id), '192.0.2.1'))))
-	assert.equal(keys.size, 1)
-	const [key] = keys
-	assert.match(key, /^anonymous:[0-9a-f]{64}$/)
-	assert.ok(!key.includes('192.0.2.1'))
-	assert.notEqual(key, rpcBudgetKey(connection('same', '192.0.2.2')))
+test('replicas agree on each new anonymous source credential, including after key replacement', async () => {
+	const shared = storage()
+	const budget = async (id, address) => limitKey(anonymousRpcIdentity({ id }, await sourceDigest(shared, 'secret', address)))
+	const [a, b] = await Promise.all([budget('first', '192.0.2.1'), budget('second', '::ffff:192.0.2.1')])
+	assert.match(a, /^anonymous:[0-9a-f]{64}$/)
+	assert.equal(a, b)
+	assert.notEqual(a, await budget('third', '192.0.2.2'))
+	shared.clear()
+	const newA = await budget('later', '192.0.2.1')
+	assert.notEqual(newA, a)
+	assert.equal(await budget('another', '192.0.2.1'), newA)
+	assert.ok(!JSON.stringify(anonymousRpcIdentity({ id: 'guest' }, newA)).includes(newA))
 })
 
-test('IPv6 aliases and address rotation inside a subnet share the anonymous budget', () => {
-	const key = rpcBudgetKey(connection('a', '2001:db8:1234:abcd::1'))
-	assert.equal(key, rpcBudgetKey(connection('b', '2001:0db8:1234:abcd:0:0:0:ffff')))
-	assert.notEqual(key, rpcBudgetKey(connection('c', '2001:db8:1234:abce::1')))
-	assert.equal(rpcBudgetKey(connection('d', '::ffff:192.0.2.1')), rpcBudgetKey(connection('e', '192.0.2.1')))
+test('IPv6 aliases and addresses inside a subnet share a source digest', async () => {
+	const shared = storage()
+	const digest = address => sourceDigest(shared, 'secret', address)
+	assert.equal(await digest('2001:db8:1234:abcd::1'), await digest('2001:0db8:1234:abcd:0:0:0:ffff'))
+	assert.notEqual(await digest('2001:db8:1234:abce::1'), await digest('2001:db8:1234:abcd::1'))
 })
 
 test('HTTP-issued identities keep independent budgets behind one address', () => {
-	assert.equal(rpcBudgetKey(connection('one', '192.0.2.1', false)), 'user:one')
-	assert.equal(rpcBudgetKey(connection('two', '192.0.2.1', false)), 'user:two')
-	assert.equal(rpcBudgetKey(connection('one', '192.0.2.2', false)), 'user:one')
+	assert.equal(limitKey({ id: 'one', remoteAddress: '192.0.2.1' }), 'user:one')
+	assert.equal(limitKey({ id: 'two', remoteAddress: '192.0.2.1' }), 'user:two')
+})
+
+test('proxy-derived sources require a configured direct-peer allowlist', async () => {
+	const shared = storage()
+	const unsafe = { ADDRESS_HEADER: 'x-forwarded-for' }
+	const trusted = { ...unsafe, TRUSTED_PROXIES: '127.0.0.1/32' }
+	assert.equal(await sourceDigest(shared, 'secret', '192.0.2.1', unsafe), await sourceDigest(shared, 'secret', '192.0.2.2', unsafe))
+	assert.notEqual(await sourceDigest(shared, 'secret', '192.0.2.1', trusted), await sourceDigest(shared, 'secret', '192.0.2.2', trusted))
 })

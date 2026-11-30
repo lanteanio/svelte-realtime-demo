@@ -20,9 +20,9 @@ after(async () => {
 })
 
 async function admit(group, sessionId, userId) {
-	const names = [`${prefix}${group}:session:${sessionId}`, `${prefix}${group}:slots`, `${prefix}${group}:issuance`]
+	const names = [`${prefix}${group}:session:${sessionId}`, `${prefix}${group}:slots`, `${prefix}${group}:issuance`, prefix + 'sources', prefix + 'results']
 	names.forEach((key) => keys.add(key))
-	assert.equal(await redis.eval(CREATE_SESSION, 3, ...names, 100, 1000, 60, sessionId, userId, 'Visitor', '#112233', 'acme'), 1)
+	assert.equal(await redis.eval(CREATE_SESSION, 5, ...names, 100, 1000, 60, sessionId, userId, 'Visitor', '#112233', 'acme', 'test-peer', 100), 1)
 	return { session: names[0], slots: names[1] }
 }
 

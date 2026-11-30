@@ -32,7 +32,8 @@ import { generateIdentity } from '$lib/names'
 import { boundedIntEnv } from '$lib/server/env-int'
 import { isDemoTenant } from '$lib/server/tenants'
 import { isDemoOrg } from '$lib/server/orgs'
-import { CREATE_SESSION, REFRESH_SESSION, REVOKE_SESSION, SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE } from '$lib/server/session-admission'
+import { CREATE_SESSION, REFRESH_SESSION, REVOKE_SESSION, SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE, SESSION_SOURCE_PER_MINUTE } from '$lib/server/session-admission'
+import { sourceDigest, anonymousRpcIdentity } from './rpc-budget-key.js'
 import { createSessionRevocation } from '$lib/server/session-revocation'
 
 const SESSION_TTL_SEC = 60 * 60 * 24 * 30
@@ -143,12 +144,25 @@ export function createEphemeralIdentity(overrides) {
 	return { id, name, color, org, tenant: null }
 }
 
+function digestPeer(address) {
+	return withSessionStore(client => sourceDigest(client, redis.key('identity-source-secret'), address))
+}
+
+/** A socket without a session never creates one. Refuse ambiguous source admission. */
+export async function createAnonymousSocket(profile, address) {
+	try {
+		const digest = await digestPeer(address)
+		return anonymousRpcIdentity(createEphemeralIdentity(profile), digest)
+	} catch { return false }
+}
+
 /**
  * Persist a fresh identity for an HTTP response that can issue its cookie.
+ * @param {string} [address] - peer address resolved by the adapter
  * @param {{ name?: string, color?: string, org?: string } | null} [overrides]
  * @returns {Promise<{ sessionId: string | null, identity: { id: string, name: string, color: string, org: string, tenant: null } }>}
  */
-export async function createSession(overrides) {
+export async function createSession(overrides, address = '') {
 	const identity = createEphemeralIdentity(overrides)
 	const { id, name, color, org } = identity
 	const sessionId = newSessionId()
@@ -156,9 +170,11 @@ export async function createSession(overrides) {
 	// opt-in from /demos/tenants (updateSessionField). Fresh identities are
 	// unscoped.
 	try {
+		const digest = await digestPeer(address)
 		const admitted = await withSessionStore((client) => client.eval(
-			CREATE_SESSION, 3, fullKey(sessionId), redis.key('identity-session-slots'), redis.key('identity-session-issuance'),
-			SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE, SESSION_TTL_SEC, sessionId, id, name, color, org
+			CREATE_SESSION, 5, fullKey(sessionId), redis.key('identity-session-slots'), redis.key('identity-session-issuance'),
+			redis.key('identity-session-sources'), redis.key('identity-session-results'),
+			SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE, SESSION_TTL_SEC, sessionId, id, name, color, org, digest, SESSION_SOURCE_PER_MINUTE
 		))
 		if (admitted !== 1) return { sessionId: null, identity }
 	} catch {

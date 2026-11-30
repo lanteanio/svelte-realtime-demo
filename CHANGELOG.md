@@ -185,6 +185,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Anonymous connections share their source budget across replicas. New cookie issuance now has a per-source limit alongside the deployment limits, with separate metrics for each refusal. Existing sessions keep their own budgets.
+
 - Auction listings and seller reservations share a Redis-clock deadline. Bid updates retain that deadline, failed or abandoned runs release capacity, and already-open auction feeds receive expiry notices.
 
 - Field-performance collection reports the remaining time until the minute or daily budget resets in its HTTP 429 response.

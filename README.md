@@ -1058,6 +1058,12 @@ The copy is removed after a run in which everything passed. When anything failed
 
 ---
 
+## Session admission
+
+Each minute the deployment can issue up to 600 new identity cookies, including up to 120 per source, with 10,000 retained session slots. Existing cookies refresh their own sessions. Anonymous WebSocket reconnects use the same source across workers. IPv6 addresses share a /64. Redis stores keyed digests and creates the shared HMAC key on first use. Each new connection or cookie issuance reads the current key. Replacing it starts new anonymous buckets on subsequent connections.
+
+HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded sources share one anonymous bucket. The `/metrics` endpoint exposes retained sessions and issuance decisions by result.
+
 ## Environment variables
 
 | Variable | Default | Description |

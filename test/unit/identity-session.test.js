@@ -101,14 +101,14 @@ test('cookie-less and legacy upgrades leave no stored sessions or mutated cookie
 		for (let i = 0; i < 20; i++) {
 			const cookies = raw === undefined ? {} : { identity: raw }
 			const original = { ...cookies }
-			const identity = await upgrade({ headers: {}, cookies })
+			const identity = await upgrade({ headers: {}, cookies, remoteAddress: '192.0.2.1' })
 			assert.deepEqual(cookies, original)
 			assert.match(identity.id, /^[0-9a-f-]{36}$/)
 			assert.notEqual(identity.id, victim)
 			assert.equal(identity.tenant, null)
 			assert.equal(identity.anonymous, true)
 			assert.equal(sessionOf(identity), null, 'a connection-local identity names no session')
-			if (raw === legacy) assert.deepEqual({ ...identity }, { id: identity.id, ...profile, tenant: null, anonymous: true })
+			if (raw === legacy) assert.deepEqual(Object.fromEntries(Object.entries(identity)), { id: identity.id, ...profile, tenant: null, anonymous: true })
 			ids.add(identity.id)
 			budgets.add(rpcBudgetKey({ getUserData: () => ({ ...identity, remoteAddress: '192.0.2.1' }) }))
 		}
@@ -123,7 +123,7 @@ test('an upgrade with an HTTP-issued session retains its stored identity', async
 	const before = new Map(hashes)
 	const cookies = Object.freeze({ identity: session.sessionId })
 	for (let i = 0; i < 2; i++) {
-		const upgraded = await upgrade({ headers: {}, cookies })
+		const upgraded = await upgrade({ headers: {}, cookies, remoteAddress: '192.0.2.1' })
 		assert.deepEqual(Object.fromEntries(Object.entries(upgraded)), session.identity)
 		assert.equal(sessionOf(upgraded), session.sessionId, 'the socket keeps the session it was read from')
 	}
@@ -149,4 +149,36 @@ test('an uncertain stored bearer is preserved by HTTP and cannot upgrade as a di
 	const recovered = await upgrade({ headers: {}, cookies: { identity: session.sessionId } })
 	assert.equal(recovered.id, session.identity.id)
 	assert.equal(sessionOf(recovered), session.sessionId)
+})
+
+test('a missing source credential refuses a new anonymous upgrade', async () => {
+	availability.failed = true
+	try {
+		assert.equal(await upgrade({ headers: {}, cookies: {}, remoteAddress: '192.0.2.1' }), false)
+	} finally { availability.failed = false }
+})
+
+test('HTTP issuance uses the unknown source when the adapter cannot resolve the peer address', async () => {
+	const source = readFileSync(new URL('../../src/routes/+layout.server.js', import.meta.url), 'utf8')
+	const load = source.match(/export async function load\([^]*?^}/m)?.[0]
+	assert.ok(load)
+	const peers = []
+	const cookieWrites = []
+	const run = runInNewContext('(' + load.replace('export ', '') + ')', {
+		fieldPerformanceEnabled: () => false,
+		lookupSession: async () => null,
+		tryParseLegacyJsonCookie: () => null,
+		COOKIE_OPTS: {},
+		createSession: async (profile, peer) => {
+			peers.push(peer)
+			return sessions.createSession(profile, peer)
+		}
+	})
+	const response = await run({
+		cookies: { get: () => undefined, set: (name) => cookieWrites.push(name) },
+		getClientAddress() { throw Error('address header missing') }
+	})
+	assert.deepEqual(peers, [''])
+	assert.deepEqual(cookieWrites, ['identity'])
+	assert.ok(response.identity.id)
 })

@@ -1,12 +1,12 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { isIP } from 'node:net'
 
-// Address-derived Redis keys cannot be correlated across worker lifetimes.
-const addressKey = randomBytes(32)
+// An enumerable symbol survives adapter object spreads without appearing in JSON.
+const sourceKey = Symbol.for('demo.rpc-source-budget')
 
 function addressBucket(address) {
 	if (isIP(address) !== 6) return isIP(address) === 4 ? address : 'unknown'
-	const canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1)
+	const canonical = new URL(`http://[${address.split('%', 1)[0]}]/`).hostname.slice(1, -1)
 	const [left, right] = canonical.split('::')
 	const start = left ? left.split(':') : []
 	const end = right ? right.split(':') : []
@@ -22,10 +22,28 @@ function addressBucket(address) {
 // The limiter consumes this same principal that the forget store purges.
 export const identifiedRpcBudgetKey = (userId) => `user:${userId}`
 
-/** Anonymous reconnects share a budget without retaining a source address. */
+/** Read the deployment key on each new connection or issuance so every worker
+ * also observes key loss or rotation. The Redis client never receives an IP. */
+export async function sourceDigest(client, key, address, policy = process.env) {
+	// Both HTTP and WS receive the adapter-resolved peer. A forwarded address
+	// without an explicit trusted-proxy allowlist cannot identify a source.
+	const usesProxy = !!policy.ADDRESS_HEADER || policy.PROXY_PROTOCOL === 'true' || policy.PROXY_PROTOCOL === '1'
+	const peer = usesProxy && !policy.TRUSTED_PROXIES?.trim() ? '' : address ?? ''
+	let secret = await client.get(key)
+	if (secret === null) {
+		await client.set(key, randomBytes(32).toString('hex'), 'NX')
+		secret = await client.get(key)
+	}
+	if (typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(secret)) throw new Error('Source credential unavailable')
+	return createHmac('sha256', Buffer.from(secret, 'hex')).update(addressBucket(peer)).digest('hex')
+}
+
+export function anonymousRpcIdentity(identity, digest) {
+	return { ...identity, anonymous: true, [sourceKey]: digest }
+}
+
 export function rpcBudgetKey(ws) {
 	const user = ws.getUserData?.()
 	if (user?.anonymous !== true && user?.id) return identifiedRpcBudgetKey(user.id)
-	const bucket = addressBucket(user?.remoteAddress ?? '')
-	return `anonymous:${createHmac('sha256', addressKey).update(bucket).digest('hex')}`
+	return 'anonymous:' + (user?.[sourceKey] ?? 'unavailable')
 }

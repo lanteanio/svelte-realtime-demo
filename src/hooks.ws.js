@@ -37,7 +37,7 @@ import { activateTaskInfrastructure, destroyTaskInfrastructure, idempotencyStore
 import { chatIdempotency, checkoutIdempotency, flashIdempotency, offlineIdempotency } from '$lib/server/demo-idempotency'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { startLocalHealthServer, stopLocalHealthServer } from '$lib/server/local-health'
-import { lookupSession, createEphemeralIdentity, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
+import { lookupSession, createAnonymousSocket, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
 import { attachSession } from '$lib/server/session-revocation'
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
@@ -253,7 +253,7 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 	// An upgrade cannot issue a cookie. Keep fresh identities on this socket;
 	// only HTTP creates persistent sessions. Legacy values are profile hints.
 	const legacy = tryParseLegacyJsonCookie(raw)
-	return { ...createEphemeralIdentity(legacy), anonymous: true }
+	return createAnonymousSocket(legacy, remoteAddress)
 }
 
 /**

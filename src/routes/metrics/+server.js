@@ -11,6 +11,7 @@
 import { error } from '@sveltejs/kit'
 import { metrics } from '$lib/server/metrics'
 
+import { sessionMetrics } from '$lib/server/session-metrics'
 import { traceMetrics } from '$lib/server/forget-trace-metrics'
 import { newsMetrics } from '$lib/server/news-metrics'
 import { paginationMetrics } from '$lib/server/pagination'
@@ -26,8 +27,8 @@ export async function GET({ request }) {
 		const provided = request.headers.get('x-scrape-token')
 		if (provided !== expected) error(401, 'Unauthorized')
 	}
-	const [notifications, pagination, news, traces] = await Promise.all([notificationQueueMetrics(), paginationMetrics(), newsMetrics(), traceMetrics()])
-	return new Response(metrics.serialize() + notifications + pagination + news + traces, {
+	const [notifications, pagination, news, traces, sessions] = await Promise.all([notificationQueueMetrics(), paginationMetrics(), newsMetrics(), traceMetrics(), sessionMetrics()])
+	return new Response(metrics.serialize() + notifications + pagination + news + traces + sessions, {
 		headers: {
 			'content-type': 'text/plain; version=0.0.4; charset=utf-8',
 			'cache-control': 'private, no-store'

@@ -2,21 +2,23 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { sourceDigest } from '../../src/lib/server/rpc-budget-key.js'
 import { CREATE_SESSION, REFRESH_SESSION } from '../../src/lib/server/session-admission.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 const redis = createRedisClient({ url: process.env.REDIS_TEST_URL }).redis
+const other = createRedisClient({ url: process.env.REDIS_TEST_URL }).redis
 const prefix = `session-test:${randomUUID()}:`
 const keys = new Set()
 after(async () => {
 	if (keys.size) await redis.del(...keys)
-	await redis.quit()
+	await Promise.all([redis.quit(), other.quit()])
 })
 
-function admit(group, id, capacity, rate = 1000, ttl = 60) {
-	const names = [`${prefix}${group}:session:${id}`, `${prefix}${group}:slots`, `${prefix}${group}:issuance`]
+function admit(group, id, capacity, rate = 1000, ttl = 60, source = 'peer', sourceCap = 1000, client = redis) {
+	const names = [`${prefix}${group}:session:${id}`, `${prefix}${group}:slots`, `${prefix}${group}:issuance`, `${prefix}${group}:sources`, `${prefix}${group}:results`]
 	names.forEach(key => keys.add(key))
-	return redis.eval(CREATE_SESSION, 3, ...names, capacity, rate, ttl, id, randomUUID(), 'Visitor', '#112233', 'acme')
+	return client.eval(CREATE_SESSION, 5, ...names, capacity, rate, ttl, id, randomUUID(), 'Visitor', '#112233', 'acme', source, sourceCap)
 }
 
 test('concurrent cookie-discarding requests cannot exceed session capacity', async () => {
@@ -59,4 +61,29 @@ test('old sessions require capacity before their lifetime can be extended', asyn
 	assert.equal(await redis.zscore(`${prefix}legacy:slots`, 'old'), null)
 	assert.ok(await redis.ttl(old) <= 30)
 	assert.equal(await redis.zcard(`${prefix}legacy:slots`), 1)
+})
+
+test('replicas share source admission while existing sessions remain usable behind the same NAT', async () => {
+	const group = 'shared'
+	const stem = prefix + group + ':'
+	const secret = stem + 'secret'
+	keys.add(secret)
+	const [one, same] = await Promise.all([sourceDigest(redis, secret, '192.0.2.5'), sourceDigest(other, secret, '::ffff:192.0.2.5')])
+	const two = await sourceDigest(other, secret, '192.0.2.6')
+	assert.equal(one, same)
+	const issue = (client, id, digest, cap = 4) => admit(group, id, cap, 3, 60, digest, 1, client)
+	assert.equal(await issue(redis, 'one', one), 1)
+	assert.equal(await issue(other, 'two', same), -2)
+	assert.equal(await issue(other, 'three', two), 1)
+	assert.equal(await issue(redis, 'four', 'third-source'), 1)
+	assert.equal(await issue(other, 'five', 'fourth-source'), -1)
+	assert.equal(await issue(other, 'six', 'fifth-source', 3), 0)
+	assert.deepEqual(await redis.hgetall(stem + 'results'), { created: '3', source: '1', minute: '1', capacity: '1' })
+	assert.equal(await redis.hlen(stem + 'sources'), 4)
+	assert.ok(await other.ttl(stem + 'sources') > 0)
+	assert.ok((await other.eval(REFRESH_SESSION, 2, stem + 'session:one', stem + 'slots', 60, 'one', 3)).length > 0)
+	await other.del(secret)
+	const changed = await sourceDigest(other, secret, '192.0.2.5')
+	assert.notEqual(changed, one)
+	assert.equal(await sourceDigest(redis, secret, '192.0.2.5'), changed)
 })

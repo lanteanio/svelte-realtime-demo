@@ -29,7 +29,7 @@ const COOKIE_OPTS = {
 	maxAge: SESSION_COOKIE_MAX_AGE
 }
 
-export async function load({ cookies }) {
+export async function load({ cookies, getClientAddress }) {
 	const fieldPerformance = fieldPerformanceEnabled()
 	const raw = cookies.get('identity')
 
@@ -45,7 +45,9 @@ export async function load({ cookies }) {
 	// Legacy cookies supply display-profile hints only. Mint a fresh
 	// server-owned identity, then use its opaque session on later requests.
 	const legacy = tryParseLegacyJsonCookie(raw)
-	const { sessionId, identity } = await createSession(legacy)
+	let address = ''
+	try { address = getClientAddress() } catch { /* use the shared unknown-source allowance */ }
+	const { sessionId, identity } = await createSession(legacy, address)
 	if (sessionId) cookies.set('identity', sessionId, COOKIE_OPTS)
 	return { identity, fieldPerformance }
 }

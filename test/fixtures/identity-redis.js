@@ -1,15 +1,24 @@
+const strings = new Map()
 export const hashes = new Map()
 export const availability = { failed: false, full: false }
 
 export const redis = {
 	key: key => `test:${key}`,
 	redis: {
+		async get(key) {
+			if (availability.failed) throw new Error('Session store unavailable')
+			return strings.get(key) ?? null
+		},
+		async set(key, value, mode) {
+			if (availability.failed) throw new Error('Session store unavailable')
+			if (mode !== 'NX' || !strings.has(key)) strings.set(key, value)
+		},
 		async eval(script, keyCount, ...args) {
 			if (availability.failed) throw new Error('Session store unavailable')
 			const [key] = args
 			if (keyCount === 2) return Object.entries(hashes.get(key) ?? {}).flat()
 			if (availability.full) return 0
-			const [, , , , , , , id, name, color, org] = args
+			const [, , , , id, name, color, org] = args.slice(keyCount)
 			hashes.set(key, { id, name, color, org })
 			return 1
 		},
