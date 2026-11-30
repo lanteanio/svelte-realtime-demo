@@ -1,0 +1,132 @@
+/**
+ * The scheduled-notification queue behind /demos/notifications.
+ *
+ * Three keys move together: the entries (id -> JSON), a due-time index (id
+ * scored by fireAt) and each sender's pending count. Every operation that
+ * adds or removes an entry is one script, so the caps hold however many
+ * replicas enqueue at once, and a sender's count is released by the same
+ * call that removes the entry. The scheduler reads only entries that are
+ * due, a bounded number per tick, instead of the whole queue.
+ *
+ * No `$lib` imports: the Redis integration suite runs this module directly.
+ */
+
+export const NOTIFICATION_QUEUE_LIMITS = Object.freeze({
+	/** Pending entries across every sender. */
+	entries: 200,
+	/** Pending entries per sender. */
+	perSender: 5,
+	/** Serialized bytes per entry; validated input stays far below it. */
+	entryBytes: 2048,
+	/** Entries the scheduler takes per tick. */
+	batch: 25,
+	/** Lifetime of the queue keys after the last enqueue. */
+	ttlSeconds: 600
+})
+
+const REMOVE = `
+local function remove(id)
+	local raw = redis.call('HGET', KEYS[1], id)
+	redis.call('ZREM', KEYS[2], id)
+	if not raw then return nil end
+	redis.call('HDEL', KEYS[1], id)
+	local ok, entry = pcall(cjson.decode, raw)
+	local sender = ok and type(entry) == 'table' and entry.fromUserId or nil
+	if type(sender) == 'string' and redis.call('HINCRBY', KEYS[3], sender, -1) <= 0 then
+		redis.call('HDEL', KEYS[3], sender)
+	end
+	return raw
+end
+`
+
+// KEYS: entries, due, senders. ARGV: id, entry JSON, sender, fireAt,
+// entry cap, per-sender cap, key lifetime (s).
+export const ENQUEUE = `
+if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[5]) then return 'QUEUE_FULL' end
+if tonumber(redis.call('HGET', KEYS[3], ARGV[3]) or '0') >= tonumber(ARGV[6]) then return 'SENDER_FULL' end
+if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 0 then return 'DUPLICATE' end
+redis.call('ZADD', KEYS[2], ARGV[4], ARGV[1])
+redis.call('HINCRBY', KEYS[3], ARGV[3], 1)
+for i = 1, 3 do redis.call('EXPIRE', KEYS[i], ARGV[7]) end
+return 'OK'
+`
+
+// ARGV: now (ms), limit.
+export const TAKE_DUE = `${REMOVE}
+local out = {}
+for _, id in ipairs(redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', ARGV[1], 'LIMIT', 0, ARGV[2])) do
+	local raw = remove(id)
+	if raw then table.insert(out, raw) end
+end
+return out
+`
+
+// ARGV: id.
+export const CANCEL = `${REMOVE}
+return remove(ARGV[1]) or false
+`
+
+// ARGV: entry cap. Removes every indexed entry, then the keys themselves,
+// which also drops anything the index does not reference.
+export const PURGE = `${REMOVE}
+local out = {}
+for _, id in ipairs(redis.call('ZRANGE', KEYS[2], 0, tonumber(ARGV[1]) - 1)) do
+	local raw = remove(id)
+	if raw then table.insert(out, raw) end
+end
+redis.call('DEL', KEYS[1], KEYS[2], KEYS[3])
+return out
+`
+
+// ARGV: entry cap.
+export const LIST = `
+local ids = redis.call('ZRANGE', KEYS[2], 0, tonumber(ARGV[1]) - 1)
+if #ids == 0 then return {} end
+return redis.call('HMGET', KEYS[1], unpack(ids))
+`
+
+function parseAll(raws) {
+	const out = []
+	for (const raw of raws ?? []) {
+		if (typeof raw !== 'string') continue
+		try { out.push(JSON.parse(raw)) } catch { /* unreadable entries are dropped by the script that removed them */ }
+	}
+	return out
+}
+
+/**
+ * @param {import('ioredis').Redis} client
+ * @param {string} [prefix]
+ */
+export function createNotificationQueue(client, prefix = 'demos:notifications:scheduled', limits = NOTIFICATION_QUEUE_LIMITS) {
+	const keys = [prefix, `${prefix}:due`, `${prefix}:senders`]
+	const run = (script, ...args) => client.eval(script, keys.length, ...keys, ...args)
+	return {
+		/**
+		 * Resolves 'OK', 'QUEUE_FULL', 'SENDER_FULL', 'DUPLICATE' or
+		 * 'ENTRY_TOO_LARGE'. The entry needs `id`, `fromUserId` and `fireAt`.
+		 */
+		async enqueue(entry) {
+			const raw = JSON.stringify(entry)
+			if (Buffer.byteLength(raw) > limits.entryBytes) return 'ENTRY_TOO_LARGE'
+			return run(ENQUEUE, entry.id, raw, entry.fromUserId, entry.fireAt, limits.entries, limits.perSender, limits.ttlSeconds)
+		},
+		/** Remove and return up to `limit` entries whose fireAt has passed. */
+		async takeDue(now = Date.now(), limit = limits.batch) {
+			return parseAll(await run(TAKE_DUE, now, limit))
+		},
+		/** Remove one entry; resolves it, or null when it was not queued. */
+		async cancel(id) {
+			const [entry] = parseAll([await run(CANCEL, id)])
+			return entry ?? null
+		},
+		/** Remove every entry; resolves the removed entries. */
+		async purge() {
+			return parseAll(await run(PURGE, limits.entries))
+		},
+		/** Pending entries, soonest first. */
+		async list() {
+			return parseAll(await run(LIST, limits.entries))
+		}
+	}
+}

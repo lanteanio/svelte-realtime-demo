@@ -461,6 +461,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Field-performance collection stores each sample in fixed histogram buckets instead of one Redis field per submitted value, and all replicas share a budget of 120 samples per minute and 20,000 per UTC day, admitted in the same script that counts them; a sample past it is answered `429` and not counted. Samples are anonymous, so any sender could previously grow a day's aggregate by one field per distinct value and grow the export with it. The export now reads a fixed set of keys and fields, the request body is read no further than 16 KiB, and the README states that submitted samples are unverified. Exported distribution values are bucket upper bounds, and the collector version is now `2.0.0`. Collection stays off by default.
 
+- `/demos/notifications` accepts only a visitor id as a recipient, and the scheduled queue holds at most 200 pending notifications, 5 per sender, checked in the same Redis script that adds one; a full queue answers `FULL`. Any non-empty string used to be accepted as a recipient and stored with each scheduled entry, so a sender could park close to a megabyte per notification, and the once-a-second scheduler read and parsed the whole queue on every tick. The scheduler now takes only due entries from a due-time index, at most 25 per tick, and a sender's slot is released by the same script that fires, cancels or purges the entry.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13

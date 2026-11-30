@@ -36,8 +36,11 @@
  *      so the tick stays fast even when a recipient is offline and
  *      the push waits the full timeout.
  *
- * Storage is cluster-shared via Redis (HASH for the scheduler queue +
- * capped LIST for the activity log). A scheduled push enqueued on
+ * Storage is cluster-shared via Redis (the bounded scheduler queue in
+ * $lib/server/notification-queue + capped LIST for the activity log). The
+ * queue caps pending entries overall and per sender inside the same Redis
+ * script that adds them, and the tick takes only due entries, a bounded
+ * batch at a time. A scheduled push enqueued on
  * Replica A is visible to the leader-gated tick on Replica B; the
  * activity log appended on any replica is visible to subscribers on
  * every replica via the cluster pub/sub fan-out plus the loader read.
@@ -47,16 +50,26 @@ import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { leader, redis, registry } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
+import { createNotificationQueue } from '$lib/server/notification-queue'
 
 const PUSH_TIMEOUT_MS = 8000
 const ACTIVITY_CAP = 50
 const MAX_TEXT_LEN = 200
 const MAX_SCHEDULE_SEC = 120
+// Identities are UUIDs (src/lib/server/identity-session.js), so anything
+// else cannot name a recipient and is refused before it is copied anywhere.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const deliveryFailures = metrics.counter(
 	'demo_notification_delivery_failures_total',
 	'Notification delivery failures by public outcome.',
 	['outcome']
+)
+
+const scheduleRefusals = metrics.counter(
+	'demo_notification_schedule_refusals_total',
+	'Scheduled notifications refused by the queue, by reason.',
+	['reason']
 )
 
 function publicFailure(err) {
@@ -69,13 +82,10 @@ function publicFailure(err) {
 const SCHEDULED_KEY = 'demos:notifications:scheduled'
 const ACTIVITY_KEY = 'demos:notifications:activity'
 
-async function listScheduled() {
-	const raws = await redis.redis.hvals(SCHEDULED_KEY)
-	const out = []
-	for (const raw of raws) {
-		try { out.push(JSON.parse(raw)) } catch { /* skip corrupt */ }
-	}
-	return out
+let queue = null
+function scheduledQueue() {
+	queue ??= createNotificationQueue(redis.redis, SCHEDULED_KEY)
+	return queue
 }
 
 async function listActivity() {
@@ -217,19 +227,17 @@ async function deliverPush(entry, ctx) {
  * those resolve naturally.
  */
 export async function purge(ctx) {
-	// Snapshot before delete so we can publish 'deleted' per id. A race
-	// with a concurrent schedule is harmless: the new entry survives the
-	// HDEL window and shows up on next subscribe.
-	const scheduledIds = await redis.redis.hkeys(SCHEDULED_KEY)
-	const activityRaws = await redis.redis.lrange(ACTIVITY_KEY, 0, -1)
+	// Each removal returns exactly what it removed, so a 'deleted' goes out
+	// for every entry that left and for nothing that arrived meanwhile.
+	const scheduled = await scheduledQueue().purge()
+	const transaction = redis.redis.multi()
+	transaction.lrange(ACTIVITY_KEY, 0, -1)
+	transaction.del(ACTIVITY_KEY)
+	const results = await transaction.exec()
+	const activityRaws = /** @type {string[]} */ (results?.[0]?.[1] ?? [])
 
-	const pipeline = redis.redis.multi()
-	pipeline.del(SCHEDULED_KEY)
-	pipeline.del(ACTIVITY_KEY)
-	await pipeline.exec()
-
-	for (const id of scheduledIds) {
-		ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id })
+	for (const entry of scheduled) {
+		ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
 	}
 	for (const raw of activityRaws) {
 		try {
@@ -237,7 +245,7 @@ export async function purge(ctx) {
 			ctx.publish(TOPICS.demoNotificationsActivity, 'deleted', { id: entry.id })
 		} catch { /* corrupt entry already gone */ }
 	}
-	return { scheduled: scheduledIds.length, activity: activityRaws.length }
+	return { scheduled: scheduled.length, activity: activityRaws.length }
 }
 
 /**
@@ -258,8 +266,8 @@ export async function purge(ctx) {
  */
 export const sendNotification = live(async (ctx, args) => {
 	const { recipientId, recipientName, text, scheduleSec } = args ?? {}
-	if (typeof recipientId !== 'string' || recipientId.length === 0) {
-		throw new LiveError('VALIDATION', 'recipientId required')
+	if (typeof recipientId !== 'string' || !UUID_RE.test(recipientId)) {
+		throw new LiveError('VALIDATION', 'recipientId must be a visitor id')
 	}
 	if (recipientId === ctx.user?.id) {
 		throw new LiveError('VALIDATION', 'cannot send to yourself')
@@ -278,8 +286,17 @@ export const sendNotification = live(async (ctx, args) => {
 	if (sec > 0) {
 		const id = crypto.randomUUID()
 		const fireAt = Date.now() + sec * 1000
+		if (typeof fromUserId !== 'string' || !UUID_RE.test(fromUserId)) {
+			throw new LiveError('VALIDATION', 'scheduling needs a visitor id')
+		}
 		const entry = { id, fromUserId, fromUserName, fromUserColor, toUserId: recipientId, toUserName, text: cleanText, fireAt }
-		await redis.redis.hset(SCHEDULED_KEY, id, JSON.stringify(entry))
+		const queued = await scheduledQueue().enqueue(entry)
+		if (queued !== 'OK') {
+			scheduleRefusals.inc({ reason: queued.toLowerCase() })
+			if (queued === 'SENDER_FULL') throw new LiveError('FULL', 'You already have the most scheduled notifications allowed; cancel one or wait for one to fire')
+			if (queued === 'QUEUE_FULL') throw new LiveError('FULL', 'The schedule is full; try again when some notifications have fired')
+			throw new LiveError('VALIDATION', 'notification could not be scheduled')
+		}
 		ctx.publish(TOPICS.demoNotificationsScheduled, 'created', entry)
 		await appendActivity({
 			id: crypto.randomUUID(),
@@ -313,13 +330,9 @@ export const sendNotification = live(async (ctx, args) => {
  * activity-log payload (sender / recipient names + the original text).
  */
 export const cancelScheduled = live(async (ctx, id) => {
-	if (typeof id !== 'string') throw new LiveError('VALIDATION', 'id required')
-	const raw = await redis.redis.hget(SCHEDULED_KEY, id)
-	if (!raw) throw new LiveError('NOT_FOUND', 'no such scheduled notification')
-	let entry
-	try { entry = JSON.parse(raw) } catch { throw new LiveError('NOT_FOUND', 'no such scheduled notification') }
-	const removed = await redis.redis.hdel(SCHEDULED_KEY, id)
-	if (removed === 0) throw new LiveError('NOT_FOUND', 'no such scheduled notification')
+	if (typeof id !== 'string' || !UUID_RE.test(id)) throw new LiveError('VALIDATION', 'id required')
+	const entry = await scheduledQueue().cancel(id)
+	if (!entry) throw new LiveError('NOT_FOUND', 'no such scheduled notification')
 	ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id })
 	await appendActivity({
 		id: crypto.randomUUID(),
@@ -340,7 +353,7 @@ export const cancelScheduled = live(async (ctx, id) => {
  */
 export const scheduledNotifications = live.stream(
 	TOPICS.demoNotificationsScheduled,
-	async () => listScheduled(),
+	async () => scheduledQueue().list(),
 	{ merge: 'crud', key: 'id' }
 )
 
@@ -357,8 +370,9 @@ export const recentActivity = live.stream(
 /**
  * Scheduler tick. 6-field cron: every second.
  *
- * Scans for due entries via HVALS, removes them from the queue, and
- * fires each push fire-and-forget. The push's reply (or timeout /
+ * Takes due entries off the queue, at most one bounded batch per tick
+ * (the rest stay due for the next second), and fires each push
+ * fire-and-forget. The push's reply (or timeout /
  * offline) lands in the activity stream when it resolves - the tick
  * itself does NOT await individual deliveries, so a recipient with the
  * inbox closed can't block the next tick.
@@ -367,16 +381,10 @@ export const recentActivity = live.stream(
  * in src/hooks.ws.js init.
  */
 export const tickScheduler = live.cron('* * * * * *', TOPICS.demoNotificationsScheduled, async (ctx) => {
-	const now = Date.now()
-	const all = await listScheduled()
-	const due = all.filter((entry) => entry.fireAt <= now)
-	if (due.length === 0) return
+	// An entry a concurrent cancel removed first is not returned here, so
+	// its 'deleted' is the cancel's to publish.
+	const due = await scheduledQueue().takeDue(Date.now())
 	for (const entry of due) {
-		// HDEL returns 1 if removed, 0 if already gone (race with cancel).
-		// Skip publishing 'deleted' for a race-loser; the cancel path
-		// already published the deletion when it won.
-		const removed = await redis.redis.hdel(SCHEDULED_KEY, entry.id)
-		if (removed === 0) continue
 		ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
 		await appendActivity({
 			id: crypto.randomUUID(),

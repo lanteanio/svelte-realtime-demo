@@ -4,22 +4,39 @@ import test from 'node:test'
 import { parseAst } from 'vite'
 
 async function handlers() {
-	const calls = { activity: [], published: [], failures: [], lookups: [] }
+	const calls = { activity: [], published: [], failures: [], refusals: [], lookups: [], pushes: [], queued: [] }
+	let enqueueOutcome = 'OK'
+	let dueEntries = []
+	// The queue's own bounds are exercised against real Redis in
+	// test/redis/notification-queue.test.js; here it only records calls.
+	const queue = {
+		enqueue: async entry => { calls.queued.push(entry); return enqueueOutcome },
+		takeDue: async () => { const due = dueEntries; dueEntries = []; return due },
+		cancel: async () => null,
+		purge: async () => [],
+		list: async () => []
+	}
 	let pushResult = { ack: 'ok' }
 	let pushError
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const live = Object.assign(handler => handler, {
 		stream: (_topic, handler) => handler,
 		cron: (_schedule, _topic, handler) => handler,
-		push: async () => { if (pushError) throw pushError; return pushResult }
+		push: async (...args) => { calls.pushes.push(args); if (pushError) throw pushError; return pushResult }
 	})
 	const deps = {
 		live, LiveError,
 		TOPICS: { demoNotificationsScheduled: 'scheduled', demoNotificationsActivity: 'activity' },
 		leader: { instanceId: 'worker-one' },
 		registry: { instanceId: 'worker-one', lookup: async id => { calls.lookups.push(id); return { instanceId: 'worker-one' } } },
-		metrics: { counter: () => ({ inc: value => calls.failures.push(value) }) },
-		redis: { redis: { multi: () => {
+		metrics: { counter: name => ({ inc: value => (name.includes('refusals') ? calls.refusals : calls.failures).push(value) }) },
+		createNotificationQueue: () => queue,
+		redis: { redis: {
+			// Direct hash commands only exist so that a handler bypassing the
+			// queue still runs, and fails on its outcome rather than here.
+			hset: async (...args) => { calls.queued.push(args); return 1 },
+			hvals: async () => [], hkeys: async () => [], hget: async () => null, hdel: async () => 0,
+			multi: () => {
 			const pipeline = {
 				lpush: (_key, raw) => { calls.activity.push(JSON.parse(raw)); return pipeline },
 				lrange: () => pipeline, ltrim: () => pipeline,
@@ -41,6 +58,8 @@ async function handlers() {
 	return {
 		module, calls, LiveError,
 		failPush: error => { pushError = error },
+		refuseEnqueue: outcome => { enqueueOutcome = outcome },
+		due: entries => { dueEntries = entries },
 		dismiss: () => { pushResult = { ack: 'dismiss' } },
 		ctx: { user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, publish: (...args) => calls.published.push(args) },
 		args: { recipientId: 'b2222222-2222-4222-8222-222222222222', recipientName: 'Recipient', text: 'Hello', scheduleSec: 0 }
@@ -79,4 +98,41 @@ test('known notification failures use stable allowlisted outcomes', async () => 
 		assert.equal(h.calls.activity[0].error, message)
 		assert.deepEqual(h.calls.failures, [{ outcome: kind }])
 	}
+})
+
+test('a recipient that is not a visitor id is refused before it is queued or pushed', async () => {
+	for (const scheduleSec of [0, 30]) {
+		const h = await handlers()
+		const args = { ...h.args, recipientId: 'x'.repeat(900 * 1024), scheduleSec }
+		await assert.rejects(h.module.sendNotification(h.ctx, args), { code: 'VALIDATION' })
+		assert.deepEqual([h.calls.queued, h.calls.pushes, h.calls.published], [[], [], []])
+	}
+})
+
+test('scheduling goes through the bounded queue and a refusal publishes nothing', async () => {
+	for (const outcome of ['SENDER_FULL', 'QUEUE_FULL']) {
+		const h = await handlers()
+		h.refuseEnqueue(outcome)
+		await assert.rejects(h.module.sendNotification(h.ctx, { ...h.args, scheduleSec: 30 }), { code: 'FULL' })
+		assert.equal(h.calls.queued.length, 1)
+		assert.deepEqual(h.calls.published, [])
+		assert.deepEqual(h.calls.refusals, [{ reason: outcome.toLowerCase() }])
+	}
+	const h = await handlers()
+	const result = await h.module.sendNotification(h.ctx, { ...h.args, scheduleSec: 30 })
+	assert.equal(result.scheduled, true)
+	assert.equal(h.calls.queued[0].fromUserId, h.ctx.user.id)
+	assert.equal(h.calls.queued[0].toUserId, h.args.recipientId)
+	assert.deepEqual(h.calls.published.map(([topic, event]) => [topic, event]), [['scheduled', 'created'], ['activity', 'created']])
+})
+
+test('the scheduler fires what the queue hands it as due', async () => {
+	const h = await handlers()
+	const entry = { id: 'c3333333-3333-4333-8333-333333333333', fromUserId: h.ctx.user.id, fromUserName: 'Visitor', fromUserColor: '#888888', toUserId: h.args.recipientId, toUserName: 'Recipient', text: 'Later', fireAt: Date.now() - 1 }
+	h.due([entry])
+	await h.module.tickScheduler(h.ctx)
+	assert.deepEqual(h.calls.published.filter(([topic]) => topic === 'scheduled'), [['scheduled', 'deleted', { id: entry.id }]])
+	assert.equal(h.calls.activity[0].kind, 'fired')
+	await new Promise(resolve => setImmediate(resolve))
+	assert.equal(h.calls.pushes[0][0].userId, h.args.recipientId)
 })
