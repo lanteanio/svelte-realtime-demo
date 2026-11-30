@@ -88,6 +88,8 @@ test.describe('/demos/jobs', () => {
 	})
 
 	test('fail-always exhausts all three attempts and exposes the terminal error', async ({ page }) => {
+		const frames = []
+		page.on('websocket', (ws) => ws.on('framereceived', (frame) => frames.push(String(frame.payload))))
 		await gotoFreshJobs(page)
 		const row = await enqueue(page, { mode: 'fail-always' })
 		await expect(row).toHaveAttribute('data-status', 'failed', { timeout: 16_000 })
@@ -95,6 +97,15 @@ test.describe('/demos/jobs', () => {
 		await expect(row).toContainText('attempt 3')
 		await expect(row.getByTestId('jobs-row-error')).toContainText('intentional always-fail')
 		await expectStats(page, { pending: 0, running: 0, committed: 0, failed: 1, total: 1 })
+
+		// The list is a public stream: the failed row reaches every visitor
+		// with its message, and without the stored stack.
+		const failedRows = frames.filter((payload) => payload.includes('intentional always-fail'))
+		expect(failedRows.length).toBeGreaterThan(0)
+		for (const payload of failedRows) {
+			expect(payload).not.toContain('stack')
+			expect(payload).not.toContain('node_modules')
+		}
 	})
 
 	test('force takeover aborts a running fence and commits a later attempt', async ({ page }) => {

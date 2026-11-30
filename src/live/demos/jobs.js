@@ -70,6 +70,22 @@ export const myJobsState = live(async () => ({
 }))
 
 /**
+ * The runner persists a failed attempt's Error with its stack, and this
+ * list goes out on a public stream, so only the fields the page renders
+ * leave the server. A stack would show every visitor the build's chunk
+ * paths and the runner's internal call chain.
+ */
+function publicError(error) {
+	if (!error || typeof error !== 'object') return null
+	const out = {
+		name: typeof error.name === 'string' ? error.name : 'Error',
+		message: typeof error.message === 'string' ? error.message : ''
+	}
+	if (typeof error.code === 'string') out.code = error.code
+	return out
+}
+
+/**
  * Read the most recent N task rows. Wraps `tasks.list()` (the
  * public observability API) with the JSON-friendly transform the
  * client expects: Date instances become ms numbers so the wire
@@ -88,7 +104,7 @@ async function readJobs(limit = LIST_LIMIT) {
 		input: r.input,
 		status: r.status,
 		result: r.result,
-		error: r.error,
+		error: publicError(r.error),
 		attempts: r.attempts,
 		createdAt: r.createdAt instanceof Date ? r.createdAt.getTime() : Number(r.createdAt) || 0,
 		updatedAt: r.updatedAt instanceof Date ? r.updatedAt.getTime() : Number(r.updatedAt) || 0,

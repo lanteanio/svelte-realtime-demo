@@ -455,6 +455,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/kanban` draws a card's color dot only from a six-digit hex color and shows the grey fallback for anything else. Card records come from every visitor's replica and the server merges them without reading them, so a modified client could store a color with CSS declarations appended. Svelte writes a style directive into `cssText` unescaped when the element mounts, so those declarations applied on every visitor's board: a full-page overlay, or a background image that reports each visitor to another host.
 
+- The `/demos/jobs` list stream carries only a failed task's error name, message and code. The task runner stores the thrown error with its stack, and the list is public, so every subscriber received the build's server chunk paths and the runner's internal call chain.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13
