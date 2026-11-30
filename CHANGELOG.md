@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Lobby cluster coverage has two members each reload twice, once back onto their replica and once onto the other one. After every rejoin, and again once the presence grace has passed, the table count must equal the roster, and the table must disappear when both leave.
+
 - Chat room cards show live occupancy as members join and leave.
 
 - Board client tests cover acknowledged topic use and cursor suppression before participation is ready.
