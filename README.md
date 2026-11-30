@@ -79,11 +79,13 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `tenants` | Strict per-connection tenant isolation |
 | `flags` | Feature flags: flip once, everywhere |
 | `alarms` | Durable one-shot timers that survive restarts |
-| `forget` | Right to erasure in every tenant scope, with a per-surface audit |
+| `forget` | Right to erasure in every tenant scope, with a per-surface audit. Trace bursts share a 256-visitor, 1 MiB budget. Each visitor can retain up to 96 rows and 8 KiB until one hour after the first write. |
 | `privacy` | k-anonymity + differential privacy aggregates |
 | `ops` | The introspection dashboard |
 | `outbound-webhooks` | Sign, retry, dead-letter, replay |
 | `phases` | Attach lifecycle + atomic publish batch |
+
+The deployment script verifies that every old trace writer has drained, then reconciles retained logs in Redis. The gauge `demo_forget_trace_cutover_complete` becomes 1 when fleet totals are available. For a manual rollout, run `node scripts/reconcile-forget-traces.mjs --begin-rollout` before replacing workers and `node scripts/reconcile-forget-traces.mjs --after-drain` once all writers use the new image, with the application's `REDIS_URL`. Re-run the latter after a Redis index is lost.
 
 News and Top-K controls pair each Redis write with an atomic revision. Their
 pages ignore older stream revisions and reconcile notifications with serialized

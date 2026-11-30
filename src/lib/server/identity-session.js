@@ -79,6 +79,8 @@ async function withSessionStore(operation) {
 	}
 }
 
+export { fullKey as identitySessionKey }
+
 function fullKey(sessionId) {
 	return redis.key(KEY_PREFIX + sessionId)
 }

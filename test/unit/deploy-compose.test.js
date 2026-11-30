@@ -12,7 +12,7 @@ const record = `printf '%s\\t' "$@" >> "$PWD/commands.log"
 printf '\\n' >> "$PWD/commands.log"
 `
 
-for (const mode of ['success', 'smoke failure', 'health timeout', 'jobs schema refused']) {
+for (const mode of ['success', 'smoke failure', 'health timeout', 'jobs schema refused', 'old trace writer']) {
 	test(`deployment selects checked Compose files through ${mode}`, async () => {
 		const fixture = await mkdtemp(join(tmpdir(), 'deploy-compose-'))
 		try {
@@ -31,10 +31,11 @@ if [ "$1" = rev-parse ]; then echo new-revision; fi
 ${record}
 if [ "$1" = compose ]; then
   case " $* " in *" ps "*) echo app-container;; esac
+  case " $* " in *" up "*) touch "$PWD/replicas-replaced";; esac
   case " $* " in *" scripts/check-jobs-schema.mjs "*) if [ "$FAIL_JOBS_SCHEMA" = 1 ]; then exit 1; fi;; esac
 elif [ "$1" = inspect ]; then
   case "$3" in
-    *Config.Image*) echo previous-image;;
+    *Config.Image*) if [ -f "$PWD/replicas-replaced" ] && [ "$KEEP_OLD_TRACE_WRITER" != 1 ]; then echo svelte-realtime-demo-app:new-revision; else echo previous-image; fi;;
     *State.Running*) echo true;;
     *State.Health*) echo healthy;;
     *) exit 2;;
@@ -54,6 +55,7 @@ fi
 					...process.env, COMPOSE_FILE: 'ambient.yml', DEPLOY_BASE_URL: 'https://example.test', APP_REPLICAS: '1',
 					DEPLOY_TIMEOUT_SECONDS: mode === 'health timeout' ? '0' : '3',
 					FAIL_SMOKE: mode === 'smoke failure' ? '1' : '0',
+					KEEP_OLD_TRACE_WRITER: mode === 'old trace writer' ? '1' : '0',
 					FAIL_JOBS_SCHEMA: mode === 'jobs schema refused' ? '1' : '0'
 				}
 			})
@@ -66,6 +68,11 @@ fi
 			const migrate = compose.findIndex(args => args.includes('migrate'))
 			const schemaCheck = compose.findIndex(args => args.includes('run') && args.includes('scripts/check-jobs-schema.mjs'))
 			const firstUp = compose.findIndex(args => args.includes('up'))
+			const beginTraces = compose.findIndex(args => args.includes('--begin-rollout'))
+			const finishTraces = compose.findIndex(args => args.includes('--after-drain'))
+			if (mode !== 'jobs schema refused') assert.ok(schemaCheck < beginTraces && beginTraces < firstUp)
+			if (mode === 'success') assert.ok(finishTraces > firstUp)
+			else assert.equal(finishTraces, -1)
 			assert.ok(migrate >= 0 && schemaCheck > migrate, 'the jobs schema check follows the migrations')
 			if (mode === 'jobs schema refused') {
 				assert.equal(firstUp, -1, 'no replica is recreated after a refused jobs schema')

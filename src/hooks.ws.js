@@ -30,6 +30,7 @@ import {
 import { env } from '$env/dynamic/private'
 import { metrics } from '$lib/server/metrics'
 import { identifiedRpcBudgetKey } from '$lib/server/rpc-budget-key'
+import { warmTraceStorage } from '$lib/server/forget-trace-metrics'
 import { PROTOCOL_VERSION } from '$lib/protocol-version'
 import { activateTaskInfrastructure, destroyTaskInfrastructure, idempotencyStore } from '$lib/server/tasks'
 import { chatIdempotency, checkoutIdempotency, flashIdempotency, offlineIdempotency } from '$lib/server/demo-idempotency'
@@ -331,6 +332,7 @@ export async function init({ platform }) {
 	// from the cluster-wide room-owner hashes and presence rosters and
 	// reports each owner succession - which realtime (next.89+) then
 	// announces on the affected rooms' :owner streams.
+	warmTraceStorage()
 	configureForget({
 		store: createForgetStore({
 			registry,

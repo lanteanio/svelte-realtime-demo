@@ -188,6 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Document synchronization consumes the shared RPC budget. Live edits and mount cleanup remain available independently of that budget.
 
 - Duplicate todo IDs preserve the original item. Toggling retains legacy Unicode text, and cleanup reports how many rows remain when an older list exceeds the cap.
+- Forget demo traces expire an hour after the first write. Per-visitor and shared storage limits cap retained rows and JSON bytes across replicas, and the metrics endpoint reports usage, refusals and erasure time.
 
 - Forget me clears cached chat, checkout, guestbook and coupon results in every tenant scope, along with the visitor's RPC rate-limit buckets, coupon holder record and auction seller index.
 

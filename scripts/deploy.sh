@@ -120,6 +120,10 @@ echo "Checking the jobs tables against the new image's task runner..."
 APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \
 	docker compose -f docker-compose.yml run --rm --no-deps app node scripts/check-jobs-schema.mjs
 
+# Old replicas can still append traces until Compose finishes replacing them.
+APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \
+	docker compose -f docker-compose.yml run --rm --no-deps app node scripts/reconcile-forget-traces.mjs --begin-rollout
+
 echo "Starting $APP_REPLICAS app replicas..."
 rolled_out=1
 APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \
@@ -130,6 +134,22 @@ APP_IMAGE="$new_image" wait_for_app_health "$DEPLOY_TIMEOUT_SECONDS" "$APP_REPLI
 
 echo "Running external HTTP and WebSocket smoke checks against $DEPLOY_BASE_URL..."
 run_deployment_smoke
+
+# Confirm the exact writer image before reconciling shared retention budgets.
+mapfile -t current_images < <(docker compose -f docker-compose.yml ps -q app \
+	| xargs -r docker inspect --format '{{.Config.Image}}')
+if [ "${#current_images[@]}" -ne "$APP_REPLICAS" ]; then
+	echo "ERROR: the expected trace writer replica count has not drained." >&2
+	exit 1
+fi
+for image in "${current_images[@]}"; do
+	if [ "$image" != "$new_image" ]; then
+		echo "ERROR: an older trace writer is still running." >&2
+		exit 1
+	fi
+done
+APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \
+	docker compose -f docker-compose.yml run --rm --no-deps app node scripts/reconcile-forget-traces.mjs --after-drain
 
 trap - EXIT
 echo "Deployed successfully!"

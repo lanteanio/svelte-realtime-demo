@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { createTraceLog } from '../../src/lib/server/forget-traces.js'
 import { callRpc } from './ws-rpc.js'
 import { connect, visitor } from './visitor-sockets.js'
 
@@ -157,6 +158,49 @@ test('erasure removes cached RPC results, rate buckets, coupon membership and se
 		expect(await redis.hexists('demos:auctions:active', subject.lotId)).toBe(1)
 		expect(await redis.exists(...stranger.keys)).toBe(stranger.keys.length)
 		expect(await redis.sismember('demos:flash:coupons:holders', stranger.id)).toBe(1)
+	} finally {
+		for (const ws of sockets) ws.terminate()
+		await redis.quit()
+	}
+})
+
+test('a full retained trace log reports FULL and its storage and erasure metrics', async ({ request, playwright, baseURL }) => {
+	const redis = harnessRedis()
+	const sockets = []
+	const headers = process.env.METRICS_SCRAPE_TOKEN ? { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN } : {}
+	async function metrics() {
+		const response = await request.get('/metrics', { headers })
+		expect(response.status()).toBe(200)
+		const lines = (await response.text()).split('\n')
+		return Object.fromEntries(lines.filter(line => line.startsWith('demo_forget_trace_')).map(line => {
+			const [name, sample] = line.split(' ')
+			return [name, Number(sample)]
+		}))
+	}
+	try {
+		const cookie = await visitor(playwright, baseURL)
+		const id = await identityOf(redis, cookie)
+		const log = `demos:forget:log:${id}`
+		const socket = await connect(baseURL, cookie, sockets)
+		await createTraceLog(redis).reconcileAfterDrain()
+		const before = await metrics()
+		// One legacy fixture fills the configured visitor row budget.
+		const row = JSON.stringify({ ts: Date.now() - 1500, action: 'trace' })
+		await redis.rpush(log, ...Array(96).fill(row))
+		await expect(callRpc(socket.ws, 'demos/forget/leaveTraces', [])).rejects.toMatchObject({ code: 'FULL' })
+		expect(await redis.llen(log)).toBe(96)
+		await expect.poll(async () => {
+			const current = await metrics()
+			return current.demo_forget_trace_cutover_complete === 1
+				&& current.demo_forget_trace_capacity_rejections_total > (before.demo_forget_trace_capacity_rejections_total ?? 0)
+				&& current.demo_forget_trace_rows >= 96 && current.demo_forget_trace_bytes >= 96 * Buffer.byteLength(row)
+				&& current.demo_forget_trace_logs >= 1 && current.demo_forget_trace_oldest_seconds >= 1
+		}).toBe(true)
+		const result = await callRpc(socket.ws, 'demos/forget/forgetMe', [])
+		expect(result.surfaces.appDemoLog).toBe(96)
+		expect(await redis.exists(log)).toBe(0)
+		await expect.poll(async () => (await metrics()).demo_forget_trace_erasure_seconds_count ?? 0)
+			.toBeGreaterThan(before.demo_forget_trace_erasure_seconds_count ?? 0)
 	} finally {
 		for (const ws of sockets) ws.terminate()
 		await redis.quit()

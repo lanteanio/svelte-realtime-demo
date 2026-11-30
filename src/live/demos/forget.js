@@ -41,16 +41,17 @@
  * rate-limit / replay / idempotency / dead-letter) is wired app-wide
  * via configureForget in src/hooks.ws.js.
  *
- * The app-owned trace log carries a TTL so abandoned demo data
- * self-expires even if nobody presses the button.
+ * The trace budget and absolute one-hour lifetime apply across all replicas.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { eraseIdentity } from '$lib/server/forget-cascade'
-import { eraseTraceLog, TRACE_TTL_SECONDS, traceLogKey } from '$lib/server/forget-traces'
-import { sessionRevocation } from '$lib/server/identity-session'
+import { traceLogKey } from '$lib/server/forget-traces'
+import { eraseVisitorTraces as eraseTraceLog, recordTraceRefusal, traceStore, warmTraceStorage } from '$lib/server/forget-trace-metrics'
+import { sessionOf } from '$lib/server/session-revocation'
+import { identitySessionKey, sessionRevocation } from '$lib/server/identity-session'
 import { forgetCouponHolder } from '$lib/server/flash-coupons'
 import { forgetSeller } from '$lib/server/auction-lots'
 import { forgetRoundContributor } from '$lib/server/privacy-round'
@@ -103,18 +104,28 @@ export const saveDraft = live.idempotent(
  * about you" that Forget me erases.
  */
 export const leaveTraces = live(async (ctx) => {
-	const key = traceLogKey(ctx.user.id)
 	const now = Date.now()
 	const entries = ['visited the gallery', 'opened a board', 'submitted a form'].map((action, i) => ({
 		id: crypto.randomUUID(),
 		action,
 		ts: now + i
 	}))
-	const pipeline = redis.redis.multi()
-	for (const e of entries) pipeline.rpush(key, JSON.stringify(e))
-	pipeline.expire(key, TRACE_TTL_SECONDS)
-	await pipeline.exec()
-	const total = await redis.redis.llen(key)
+	const visitor = ctx.ws.getUserData()
+	const sid = sessionOf(visitor)
+	if (!sid && visitor.anonymous !== true) throw new LiveError('UNAUTHENTICATED', 'Your session has ended.')
+	// Cookie-less identities live on just this socket. Queue the write on
+	// this process's Redis connection before yielding to a concurrent erasure.
+	if (sessionRevocation.refuses(ctx.ws, 'demos/forget/leaveTraces')) throw new LiveError('UNAUTHENTICATED', 'Your session has ended.')
+	const { status, total } = await traceStore.append(ctx.user.id, sid && identitySessionKey(sid), entries)
+	if (status === -2) throw new LiveError('UNAUTHENTICATED', 'Your session has ended.')
+	if (status === -1) {
+		warmTraceStorage()
+		throw new LiveError('TRACE_BUSY', 'Trace storage is preparing. Try again shortly.')
+	}
+	if (status === 0) {
+		recordTraceRefusal()
+		throw new LiveError('FULL', 'Trace storage is full. Existing traces expire within an hour.')
+	}
 	return { ok: true, added: entries.length, total }
 })
 
