@@ -37,7 +37,9 @@
 		const offTick = pressureSnapshot.subscribe((v) => {
 			if (!v) return
 			snap = v
-			history = [...history, v.publishRate ?? 0].slice(-SPARK_WINDOW)
+			if (v.sampleStatus !== 'stale' && v.sampleStatus !== 'unavailable' && typeof v.publishRate === 'number') {
+				history = [...history, v.publishRate].slice(-SPARK_WINDOW)
+			}
 		})
 		const offShed = shedEvents.subscribe((v) => { shedRows = (v ?? []).slice().reverse() })
 		return () => { offTick(); offShed() }
@@ -99,78 +101,89 @@
 		<div class="card bg-base-200">
 			<div class="card-body py-3">
 				<h2 class="section-title card-title">Current pressure</h2>
-				<div class="flex items-center gap-3 flex-wrap">
-					<span class="badge {snap ? reasonClass(snap.reason) : 'badge-ghost'}" data-testid="reason">
-						{snap?.reason ?? '...'}
-					</span>
-					<!-- 0.6: the composite 0..1 pressure scalar behind the reason enum -->
-					<span class="text-xs opacity-70">pressure</span>
-					<progress
-						class="progress progress-warning w-24"
-						value={snap?.value ?? 0}
-						max="1"
-						data-testid="pressure-value"
-						title="composite pressure scalar (0..1)"
-					></progress>
-					<span class="text-xs font-mono tabular-nums" data-testid="pressure-scalar">{(snap?.value ?? 0).toFixed(2)} / 1.00</span>
-					<span class="text-xs opacity-60">
-						WS: <span class="font-mono">{$status}</span>
-					</span>
-				</div>
-				<!-- Four fixed columns fuse their labels when this card gets too
-				     narrow; keyed on the content column, four-up waits until the
-				     two-card row gives each stat real room. -->
-				<dl class="grid grid-cols-2 @5xl:grid-cols-4 gap-2 text-xs mt-2">
-					<div>
-						<dt class="opacity-60">subs/conn</dt>
-						<dd class="font-bold tabular-nums" data-testid="subscriber-ratio">{(snap?.subscriberRatio ?? 0).toFixed(2)}</dd>
-					</div>
-					<div>
-						<dt class="opacity-60">{snap?.publishRateSource === 'generated-load-dev' ? 'generated/s' : 'publish/s'}</dt>
-						<dd
-							class="font-bold tabular-nums"
-							data-testid="publish-rate"
-							data-rate-source={snap?.publishRateSource ?? 'adapter'}
-						>{(snap?.publishRate ?? 0).toFixed(0)}</dd>
-					</div>
-					<div>
-						<dt class="opacity-60">heap</dt>
-						<dd class="font-bold tabular-nums" data-testid="heap-pct" title="heapUsed / heapTotal - the MEMORY reason fires when this crosses memoryHeapUsedRatio">{((snap?.heapPct ?? 0) * 100).toFixed(0)}%</dd>
-					</div>
-					<div>
-						<dt class="opacity-60">RSS MB</dt>
-						<dd class="font-bold tabular-nums" data-testid="memory-mb">{(snap?.memoryMB ?? 0).toFixed(0)}</dd>
-					</div>
-					<div>
-						<dt class="opacity-60">backpressured</dt>
-						<dd class="font-bold tabular-nums" data-testid="backpressured-conns" title="connections with a non-empty outbound socket buffer; maxBufferedBytes is the worst one">{snap?.backpressuredConnections ?? 0}</dd>
-					</div>
-					<div>
-						<dt class="opacity-60">max buffered</dt>
-						<dd class="font-bold tabular-nums" data-testid="max-buffered">{((snap?.maxBufferedBytes ?? 0) / 1024).toFixed(0)}KB</dd>
-					</div>
-					<!-- Linux-only kernel signals (cgroup PSI + CFS quota); null
-					     off-Linux and outside quota-limited cgroups, so the prod
-					     deploy shows them while local dev on Windows/macOS hides
-					     them. -->
-					{#if snap?.psi != null}
-						<div>
-							<dt class="opacity-60">PSI cpu-some</dt>
-							<dd class="font-bold tabular-nums" data-testid="psi-cpu" title="pressure-stall: % of the last 10s some task waited on CPU">{(snap.psi.cpuSome10 ?? 0).toFixed(1)}%</dd>
-						</div>
+				{#if !snap || snap.sampleStatus === 'unavailable'}
+					<p class="text-sm" role="status" data-testid="sample-status">
+						{snap ? 'Pressure readings are unavailable. Waiting for the next sample.' : 'Waiting for the first pressure reading...'}
+					</p>
+				{:else}
+					{#if snap.sampleStatus === 'stale'}
+						<p class="text-sm text-warning" role="status" data-testid="sample-status">
+							Showing the last successful reading from {fmtTs(snap.ts)}.
+						</p>
 					{/if}
-					{#if snap?.cpuThrottle != null}
+					<div class="flex items-center gap-3 flex-wrap">
+						<span class="badge {snap.sampleStatus === 'stale' ? 'badge-ghost' : reasonClass(snap.reason)}" data-testid="reason">
+							{snap?.reason ?? '...'}
+						</span>
+						<!-- 0.6: the composite 0..1 pressure scalar behind the reason enum -->
+						<span class="text-xs opacity-70">pressure</span>
+						<progress
+							class="progress progress-warning w-24"
+							value={snap?.value ?? 0}
+							max="1"
+							data-testid="pressure-value"
+							title="composite pressure scalar (0..1)"
+						></progress>
+						<span class="text-xs font-mono tabular-nums" data-testid="pressure-scalar">{(snap?.value ?? 0).toFixed(2)} / 1.00</span>
+						<span class="text-xs opacity-60">
+							WS: <span class="font-mono">{$status}</span>
+						</span>
+					</div>
+					<!-- Four fixed columns fuse their labels when this card gets too
+					     narrow; keyed on the content column, four-up waits until the
+					     two-card row gives each stat real room. -->
+					<dl class="grid grid-cols-2 @5xl:grid-cols-4 gap-2 text-xs mt-2">
 						<div>
-							<dt class="opacity-60">CFS throttled</dt>
-							<dd class="font-bold tabular-nums" data-testid="cpu-throttle" title="fraction of the sample window the process sat suspended by the scheduler quota">{((snap.cpuThrottle.throttledRatio ?? 0) * 100).toFixed(0)}%</dd>
+							<dt class="opacity-60">subs/conn</dt>
+							<dd class="font-bold tabular-nums" data-testid="subscriber-ratio">{(snap?.subscriberRatio ?? 0).toFixed(2)}</dd>
 						</div>
-					{/if}
-				</dl>
-				<p class="text-xs opacity-60 mt-1">
-					pressure is the composite scalar behind the reason badge - admission
-					sheds background work as it reaches 1.00. backpressured counts
-					connections with unsent outbound bytes.
-				</p>
+						<div>
+							<dt class="opacity-60">{snap?.publishRateSource === 'generated-load-dev' ? 'generated/s' : 'publish/s'}</dt>
+							<dd
+								class="font-bold tabular-nums"
+								data-testid="publish-rate"
+								data-rate-source={snap?.publishRateSource ?? 'adapter'}
+							>{(snap?.publishRate ?? 0).toFixed(0)}</dd>
+						</div>
+						<div>
+							<dt class="opacity-60">heap</dt>
+							<dd class="font-bold tabular-nums" data-testid="heap-pct" title="heapUsed / heapTotal - the MEMORY reason fires when this crosses memoryHeapUsedRatio">{((snap?.heapPct ?? 0) * 100).toFixed(0)}%</dd>
+						</div>
+						<div>
+							<dt class="opacity-60">RSS MB</dt>
+							<dd class="font-bold tabular-nums" data-testid="memory-mb">{(snap?.memoryMB ?? 0).toFixed(0)}</dd>
+						</div>
+						<div>
+							<dt class="opacity-60">backpressured</dt>
+							<dd class="font-bold tabular-nums" data-testid="backpressured-conns" title="connections with a non-empty outbound socket buffer; maxBufferedBytes is the worst one">{snap?.backpressuredConnections ?? 0}</dd>
+						</div>
+						<div>
+							<dt class="opacity-60">max buffered</dt>
+							<dd class="font-bold tabular-nums" data-testid="max-buffered">{((snap?.maxBufferedBytes ?? 0) / 1024).toFixed(0)}KB</dd>
+						</div>
+						<!-- Linux-only kernel signals (cgroup PSI + CFS quota); null
+						     off-Linux and outside quota-limited cgroups, so the prod
+						     deploy shows them while local dev on Windows/macOS hides
+						     them. -->
+						{#if snap?.psi != null}
+							<div>
+								<dt class="opacity-60">PSI cpu-some</dt>
+								<dd class="font-bold tabular-nums" data-testid="psi-cpu" title="pressure-stall: % of the last 10s some task waited on CPU">{(snap.psi.cpuSome10 ?? 0).toFixed(1)}%</dd>
+							</div>
+						{/if}
+						{#if snap?.cpuThrottle != null}
+							<div>
+								<dt class="opacity-60">CFS throttled</dt>
+								<dd class="font-bold tabular-nums" data-testid="cpu-throttle" title="fraction of the sample window the process sat suspended by the scheduler quota">{((snap.cpuThrottle.throttledRatio ?? 0) * 100).toFixed(0)}%</dd>
+							</div>
+						{/if}
+					</dl>
+					<p class="text-xs opacity-60 mt-1">
+						pressure is the composite scalar behind the reason badge - admission
+						sheds background work as it reaches 1.00. backpressured counts
+						connections with unsent outbound bytes.
+					</p>
+				{/if}
 			</div>
 		</div>
 
@@ -178,7 +191,7 @@
 			<div class="card-body py-3">
 				<h2 class="section-title card-title">
 					{snap?.publishRateSource === 'generated-load-dev' ? 'generatedRate (dev)' : 'publishRate'}
-					(last {SPARK_WINDOW * 0.5}s)
+					(last {SPARK_WINDOW} readings)
 				</h2>
 				<div class="flex items-end h-16 gap-px" data-testid="sparkline">
 					{#each history as v, i (i + ':' + v)}
@@ -193,7 +206,7 @@
 					{/each}
 				</div>
 				<div class="text-xs opacity-60">
-					peak: {(history.length ? Math.max(...history) : 0).toFixed(0)} pub/s
+					{#if history.length}peak: {Math.max(...history).toFixed(0)} pub/s{/if}
 				</div>
 			</div>
 		</div>

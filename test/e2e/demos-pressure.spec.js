@@ -33,6 +33,53 @@ async function runLoad(page, count) {
 }
 
 test.describe('/demos/pressure', () => {
+	test('shows missing and stale samples without recording them as fresh publish rates', async ({ page }) => {
+		let mode = 'fresh'
+		let staleCount = 0
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			const server = socket.connectToServer()
+			server.onMessage((payload) => {
+				let frame
+				try { frame = JSON.parse(String(payload)) } catch { socket.send(payload); return }
+				function setSample(value) {
+					if (Array.isArray(value)) { value.forEach(setSample); return }
+					if (!value || typeof value !== 'object') return
+					if (value.batch) setSample(value.batch)
+					if (value.events) setSample(value.events)
+					if (value.topic !== 'demos:pressure:tick' || value.event !== 'set') return
+					if (mode === 'unavailable') {
+						value.data = { sampleStatus: 'unavailable', ts: null, instanceId: 'replica' }
+					} else if (mode === 'stale') {
+						value.data = { ...value.data, sampleStatus: 'stale', ts: 1_000_000, publishRate: 37 }
+						staleCount++
+					}
+				}
+				setSample(frame)
+				socket.send(JSON.stringify(frame))
+			})
+		})
+		await open(page)
+		await expect(page.getByTestId('heap-pct')).toBeVisible()
+		mode = 'unavailable'
+		const status = page.getByTestId('sample-status')
+		await expect(status).toContainText('Pressure readings are unavailable')
+		await expect(page.getByTestId('pressure-scalar')).toHaveCount(0)
+		await expect(page.getByTestId('heap-pct')).toHaveCount(0)
+		const bars = page.getByTestId('sparkline').locator('.bg-primary')
+		const before = await bars.count()
+		mode = 'stale'
+		await expect(status).toContainText('last successful reading')
+		const time = await page.evaluate(() => new Date(1_000_000).toLocaleTimeString())
+		await expect(status).toContainText(time)
+		await expect(page.getByTestId('publish-rate')).toHaveText('37')
+		await expect.poll(() => staleCount).toBeGreaterThanOrEqual(2)
+		await expect(bars).toHaveCount(before)
+		mode = 'fresh'
+		await expect(status).toHaveCount(0)
+		await expect(page.getByTestId('heap-pct')).toBeVisible()
+		await expect.poll(() => bars.count()).toBeGreaterThan(before)
+	})
+
 	test('renders the complete live snapshot, bounded scalar, numeric telemetry, sparkline, and every control', async ({ page }) => {
 		await open(page)
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Admission-shedding control panel')
