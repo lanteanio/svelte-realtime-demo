@@ -52,6 +52,19 @@
 		board.destroy()
 	})
 
+	// Card records come from every peer's replica, and the server merges
+	// opaque CRDT bytes it cannot inspect, so a modified client can store
+	// any string as a color. Svelte writes a style directive on first mount
+	// by concatenating cssText without escaping: a ';' in the value would
+	// end the declaration and append the writer's own CSS for every visitor.
+	// Only a plain six-digit hex color reaches the style sink.
+	const CARD_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+	const FALLBACK_CARD_COLOR = '#888888'
+	function cardColor(card) {
+		const color = card?.color
+		return typeof color === 'string' && CARD_COLOR_RE.test(color) ? color : FALLBACK_CARD_COLOR
+	}
+
 	const COLUMN_IDS = ['todo', 'doing', 'done']
 	const COLUMN_LABELS = { todo: 'Todo', doing: 'Doing', done: 'Done' }
 
@@ -320,7 +333,8 @@
 									<div class="flex items-center gap-2">
 										<span
 											class="inline-block w-2 h-2 rounded-full shrink-0"
-											style:background={card?.color ?? '#888888'}
+											style:background={cardColor(card)}
+											data-testid="kb-color-{id}"
 										></span>
 										<!-- Per-card controls: compact on fine pointers, 44px where taps land. -->
 										<input

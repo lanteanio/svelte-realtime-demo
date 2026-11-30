@@ -40,6 +40,44 @@ export async function addCard(page, column, title, submitWithEnter = false) {
 	return id
 }
 
+const KANBAN_STUB_RE = /([\w$]+)\s*=\s*\{\s*_sync\s*:\s*[\w$.]+\(\s*["'`]demos\/kanban\/kanban\/__doc\/sync["'`]/
+
+/**
+ * Make the page's generated `kanban` stub reachable from the console, the
+ * way a modified client would: the client chunk that defines it is served
+ * with one assignment appended. Property names and RPC paths survive
+ * minification; the stub's local name is read from the chunk. Call before
+ * the page loads. Resolves to a function reporting whether a chunk matched.
+ */
+export async function exposeKanbanDoc(page) {
+	let exposed = false
+	await page.route('**/_app/immutable/**/*.js', async (route) => {
+		const response = await route.fetch()
+		const body = await response.text()
+		const match = KANBAN_STUB_RE.exec(body)
+		if (!match) return route.fulfill({ response, body })
+		exposed = true
+		await route.fulfill({ response, body: `${body}\n;globalThis.__kanbanDoc = ${match[1]};\n` })
+	})
+	return () => exposed
+}
+
+/**
+ * Write a card record straight into the shared document from the console,
+ * bypassing the page's forms. The stub's `doc()` returns the page's own
+ * reference-counted replica, so the write goes out on the live channel like
+ * any edit. Needs `exposeKanbanDoc` installed before the page loaded.
+ */
+export function writeCardThroughReplica(page, { id, title, color, column }) {
+	return page.evaluate((card) => {
+		const board = globalThis.__kanbanDoc.doc()
+		board.transact(() => {
+			board.map('cards').set(card.id, { title: card.title, color: card.color })
+			board.array(`order-${card.column}`).push(card.id)
+		})
+	}, { id, title, color, column })
+}
+
 export async function waitInColumn(page, id, column) {
 	await expect(page.getByTestId(`kb-cards-${column}`).getByTestId(`kb-card-${id}`)).toBeVisible({ timeout: 10_000 })
 	for (const other of ['todo', 'doing', 'done'].filter((candidate) => candidate !== column)) {

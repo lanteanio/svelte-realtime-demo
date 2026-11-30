@@ -453,6 +453,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Responses carry `Content-Security-Policy: frame-ancestors 'self'`, and a request whose `Host` is neither the canonical name nor a loopback name is refused with 400.** The framing directive is the half that stands on its own: an origin comparison can say nothing about a page embedded in a frame, because the socket such a page opens is same-origin by construction and correct on every check. Only the framing directive addresses that shape. The `Host` check is the weaker half and is worth being plain about - anything sitting in front of the server rewrites `Host` trivially, and the common proxy default already sends the upstream's own name, which passes unchanged. What it catches is a front end that forwards the client's `Host` verbatim. Loopback names are always accepted so container health probes, the local e2e tier and `npm run preview` address the server directly as before, and both checks are inert until `ORIGIN` is set.
 
+- `/demos/kanban` draws a card's color dot only from a six-digit hex color and shows the grey fallback for anything else. Card records come from every visitor's replica and the server merges them without reading them, so a modified client could store a color with CSS declarations appended. Svelte writes a style directive into `cssText` unescaped when the element mounts, so those declarations applied on every visitor's board: a full-page overlay, or a background image that reports each visitor to another host.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13

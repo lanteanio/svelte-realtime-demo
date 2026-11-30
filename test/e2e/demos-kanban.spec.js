@@ -7,13 +7,15 @@ import {
 	cardTitle,
 	columnCardIds,
 	deleteCard,
+	exposeKanbanDoc,
 	moveCard,
 	openKanban,
 	renameCard,
 	undoDeleteCard,
 	undoToast,
 	waitForCard,
-	waitInColumn
+	waitInColumn,
+	writeCardThroughReplica
 } from './kanban-helpers.js'
 import { expectTouchTarget, openTouchPage } from './helpers.js'
 
@@ -227,6 +229,37 @@ test.describe('/demos/kanban', () => {
 			await ctxA.setOffline(false).catch(() => {})
 			for (const id of ids) await deleteCard(b, id)
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
+		}
+	})
+
+	test('a peer card color that carries CSS declarations renders as the fallback dot', async ({ browser }) => {
+		// The writer stores a color with declarations appended, the way anyone
+		// can from the console: the server merges CRDT bytes it cannot read.
+		// The other visitor must get a plain fallback dot.
+		const hostile = '#000000; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none'
+		const ctxWriter = await browser.newContext()
+		const ctxReader = await browser.newContext()
+		const writer = await ctxWriter.newPage()
+		const reader = await ctxReader.newPage()
+		const id = crypto.randomUUID()
+		const title = `e2e-hostile-color-${Date.now()}-${Math.random().toString(16).slice(2)}`
+		let written = false
+		try {
+			const exposed = await exposeKanbanDoc(writer)
+			await Promise.all([openKanban(writer), openKanban(reader)])
+			expect(exposed(), 'the writer page was served the kanban stub').toBe(true)
+			await writeCardThroughReplica(writer, { id, title, color: hostile, column: 'todo' })
+			written = true
+			await waitInColumn(reader, id, 'todo')
+			await expect(cardTitle(reader, id)).toHaveValue(title)
+
+			const dot = reader.getByTestId(`kb-color-${id}`)
+			await expect(dot).toHaveCSS('background-color', 'rgb(136, 136, 136)')
+			await expect(dot).toHaveCSS('position', 'static')
+			expect(await dot.getAttribute('style')).not.toContain('position')
+		} finally {
+			if (written) await deleteCard(reader, id)
+			await Promise.allSettled([ctxWriter.close(), ctxReader.close()])
 		}
 	})
 
