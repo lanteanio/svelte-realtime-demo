@@ -15,9 +15,8 @@ test.describe.configure({ mode: 'serial' })
  * polling that alone is insufficient.
  */
 async function waitForPushReady(...pages) {
-	for (const p of pages) {
-		await expect(p.getByTestId('push-ready')).toBeAttached({ timeout: 10_000 })
-	}
+	await Promise.all(pages.map(page => waitForWS(page)))
+	await Promise.all(pages.map(page => expect(page.getByTestId('push-ready')).toBeAttached({ timeout: 10_000 })))
 }
 
 test.describe('/demos/auctions', () => {
@@ -78,7 +77,6 @@ test.describe('/demos/auctions', () => {
 		// the path a listing actually travels; `waitForWS` runs first so a page
 		// that never booted reports its connection timeline instead of timing
 		// out on a hidden marker.
-		await waitForWS(page)
 		await waitForPushReady(page)
 		await expect(page.getByTestId('alone-badge')).toBeVisible({ timeout: 5_000 })
 		await expect(page.getByTestId('inbox-empty')).toBeVisible()
@@ -106,11 +104,11 @@ test.describe('/demos/auctions', () => {
 			// Match any non-zero bidder count - parallel test workers may
 			// have other identities in presence, so the seller's listing
 			// form shows >= 1 bidder once B is in the global presence roster.
+			await waitForPushReady(a, b)
 			await expect.poll(
 				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
 				{ timeout: 8_000 }
 			).toMatch(/[1-9]\d* bidder/)
-			await waitForPushReady(a, b)
 
 			const item = `lot-${RUN}-happy`
 			await a.getByTestId('list-item-input').fill(item)
@@ -164,6 +162,7 @@ test.describe('/demos/auctions', () => {
 			])
 
 			// At least 3 bidders (parallel test workers may add more).
+			await waitForPushReady(a, b, c, d)
 			await expect.poll(
 				async () => {
 					const text = (await a.getByTestId('list-submit').textContent()) ?? ''
@@ -172,7 +171,6 @@ test.describe('/demos/auctions', () => {
 				},
 				{ timeout: 10_000 }
 			).toBeGreaterThanOrEqual(3)
-			await waitForPushReady(a, b, c, d)
 
 			const item = `lot-${RUN}-race`
 			await a.getByTestId('list-item-input').fill(item)
@@ -244,11 +242,11 @@ test.describe('/demos/auctions', () => {
 		try {
 			await a.goto('/demos/auctions')
 			await b.goto('/demos/auctions')
+			await waitForPushReady(a, b)
 			await expect.poll(
 				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
 				{ timeout: 8_000 }
 			).toMatch(/[1-9]\d* bidder/)
-			await waitForPushReady(a, b)
 
 			const item = `lot-${RUN}-max-duration`
 			await a.getByTestId('list-item-input').fill(item)
@@ -302,11 +300,11 @@ test.describe('/demos/auctions', () => {
 			try {
 				await a.goto('/demos/auctions')
 				await b.goto('/demos/auctions')
+				await waitForPushReady(a, b)
 				await expect.poll(
 					async () => (await a.getByTestId('list-submit').textContent()) ?? '',
 					{ timeout: 8_000 }
 				).toMatch(/[1-9]\d* bidder/)
-				await waitForPushReady(a, b)
 
 				const item = `lot-${RUN}-contrast-${colorScheme}`
 				await a.getByTestId('list-item-input').fill(item)
@@ -355,11 +353,11 @@ test.describe('/demos/auctions', () => {
 			// Match any non-zero bidder count - parallel test workers may
 			// have other identities in presence, so the seller's listing
 			// form shows >= 1 bidder once B is in the global presence roster.
+			await waitForPushReady(a, b)
 			await expect.poll(
 				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
 				{ timeout: 8_000 }
 			).toMatch(/[1-9]\d* bidder/)
-			await waitForPushReady(a, b)
 
 			const item = `lot-${RUN}-noreserve`
 			await a.getByTestId('list-item-input').fill(item)
@@ -394,11 +392,11 @@ test.describe('/demos/auctions', () => {
 		const b = await ctxB.newPage()
 		try {
 			await Promise.all([a.goto('/demos/auctions'), b.goto('/demos/auctions')])
+			await waitForPushReady(a, b)
 			await expect.poll(
 				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
 				{ timeout: 8_000 }
 			).toMatch(/[1-9]\d* bidder/)
-			await waitForPushReady(a, b)
 			const item = `lot-${RUN}-pass`
 			await a.getByTestId('list-item-input').fill(item)
 			await a.getByTestId('list-start-input').fill('10')
@@ -430,11 +428,11 @@ test.describe('/demos/auctions', () => {
 			// Match any non-zero bidder count - parallel test workers may
 			// have other identities in presence, so the seller's listing
 			// form shows >= 1 bidder once B is in the global presence roster.
+			await waitForPushReady(a, b)
 			await expect.poll(
 				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
 				{ timeout: 8_000 }
 			).toMatch(/[1-9]\d* bidder/)
-			await waitForPushReady(a, b)
 
 			const item = `lot-${RUN}-timeout`
 			await a.getByTestId('list-item-input').fill(item)
