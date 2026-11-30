@@ -105,7 +105,8 @@ test('a recipient that is not a visitor id is refused before it is queued or pus
 		const h = await handlers()
 		const args = { ...h.args, recipientId: 'x'.repeat(900 * 1024), scheduleSec }
 		await assert.rejects(h.module.sendNotification(h.ctx, args), { code: 'VALIDATION' })
-		assert.deepEqual([h.calls.queued, h.calls.pushes, h.calls.published], [[], [], []])
+		// Counts only: a recorded call would carry the 900 KiB id into the diff.
+		assert.deepEqual([h.calls.queued.length, h.calls.pushes.length, h.calls.published.length], [0, 0, 0])
 	}
 })
 
