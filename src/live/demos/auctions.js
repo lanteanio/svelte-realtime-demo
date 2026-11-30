@@ -21,13 +21,16 @@
  * events arriving after their subscribe).
  *
  * Storage is cluster-shared via Redis (HASH for active lots, LIST for
- * recent results). The per-seller active-lot cap also reads from the
- * HASH, so a seller cannot bypass it by hopping between replicas.
+ * recent results). The per-seller active-lot cap is a reservation set per
+ * seller in $lib/server/auction-lots, checked and written in the same
+ * script that lists the lot, so neither concurrent calls nor hopping
+ * between replicas get a seller past it.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
+import { AUCTION_LIMITS, createAuctionLots } from '$lib/server/auction-lots'
 
 const PUSH_EVENT = 'demos:auction:bid-request'
 
@@ -36,14 +39,24 @@ const MAX_PRICE = 1_000_000
 const MIN_DURATION_SEC = 3
 const MAX_DURATION_SEC = 30
 const MAX_RECIPIENTS = 50
-const MAX_ACTIVE_PER_SELLER = 3
+const MAX_ACTIVE_PER_SELLER = AUCTION_LIMITS.activePerSeller
 const RECENT_CAP = 30
 const PUSH_GRACE_MS = 1500
+// A run settles its lot right after the deadline plus the push grace. A
+// reservation that outlives this margin past that point belongs to a run
+// that died, and stops counting against its seller.
+const SETTLE_MARGIN_MS = 30_000
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 const ACTIVE_KEY = 'demos:auctions:active'
+
+let activeLots = null
+function lots() {
+	activeLots ??= createAuctionLots(redis.redis)
+	return activeLots
+}
 const RECENT_KEY = 'demos:auctions:recent'
 
 function publicLot(lot) {
@@ -79,15 +92,6 @@ async function listRecent() {
 		try { out.push(JSON.parse(raw)) } catch { /* skip corrupt */ }
 	}
 	return out
-}
-
-async function countActiveBySeller(sellerId) {
-	const all = await listActive()
-	let n = 0
-	for (const lot of all) {
-		if (lot.sellerId === sellerId) n++
-	}
-	return n
 }
 
 async function archive(lot, status, winner, soldPrice, ctx) {
@@ -178,8 +182,7 @@ async function runAuction(ctx, lot, recipientIds) {
 			// Persist the new bid into the cluster-shared lot record so a
 			// spectator joining mid-auction on any replica sees the bid via
 			// the loader, not only via subsequently-arriving live events.
-			await redis.redis.hset(ACTIVE_KEY, id, JSON.stringify(publicLot(lot)))
-			ctx.publish(TOPICS.demoAuctionsActive, 'updated', publicLot(lot))
+			if (await lots().update(publicLot(lot))) ctx.publish(TOPICS.demoAuctionsActive, 'updated', publicLot(lot))
 		} catch {
 			// NOT_FOUND, timeout, handler-error: silent. Treated as pass.
 		}
@@ -195,7 +198,7 @@ async function runAuction(ctx, lot, recipientIds) {
 		await new Promise((resolve) => setTimeout(resolve, remaining))
 	}
 
-	await redis.redis.hdel(ACTIVE_KEY, id)
+	await lots().settle(lot)
 	ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
 
 	if (lot.bids.length === 0) {
@@ -278,11 +281,6 @@ export const createAuction = live(async (ctx, args) => {
 		if (recipientIds.length >= MAX_RECIPIENTS) break
 	}
 
-	const activeCount = await countActiveBySeller(sellerId)
-	if (activeCount >= MAX_ACTIVE_PER_SELLER) {
-		throw new LiveError('VALIDATION', `max ${MAX_ACTIVE_PER_SELLER} active lots per seller`)
-	}
-
 	const id = crypto.randomUUID()
 	const startedAt = Date.now()
 	const deadlineAt = startedAt + durationSec * 1000
@@ -301,11 +299,14 @@ export const createAuction = live(async (ctx, args) => {
 		bids: []
 	}
 
-	await redis.redis.hset(ACTIVE_KEY, id, JSON.stringify(publicLot(lot)))
+	const settleBy = deadlineAt + PUSH_GRACE_MS + SETTLE_MARGIN_MS
+	if (!(await lots().list(publicLot(lot), settleBy))) {
+		throw new LiveError('VALIDATION', `max ${MAX_ACTIVE_PER_SELLER} active lots per seller`)
+	}
 	ctx.publish(TOPICS.demoAuctionsActive, 'created', publicLot(lot))
 
 	if (recipientIds.length === 0) {
-		await redis.redis.hdel(ACTIVE_KEY, id)
+		await lots().settle(lot)
 		ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
 		await archive(lot, 'no-bidders', null, null, ctx)
 		return { ok: true, status: 'no-bidders', id, soldPrice: null, winnerId: null, winnerName: null }
@@ -320,7 +321,7 @@ export const createAuction = live(async (ctx, args) => {
 	runAuction(ctx, lot, recipientIds).catch(async (err) => {
 		console.error(`[auctions] bidding run for lot ${id} failed:`, err)
 		try {
-			await redis.redis.hdel(ACTIVE_KEY, id)
+			await lots().settle(lot)
 			ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
 		} catch { /* redis is down; the record is unreachable either way */ }
 	})

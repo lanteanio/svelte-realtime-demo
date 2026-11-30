@@ -471,6 +471,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/todos-rollback` checks its 200-todo cap in the same Redis script that adds a todo, so concurrent adds on several replicas can no longer all pass the check and overshoot it. Toggle and remove are single scripts too: a toggle no longer writes back a todo that a concurrent remove or purge has just deleted, and the purge announces exactly the todos it removed, where an add landing between its read and its delete used to vanish without a deleted event.
 
+- `/demos/auctions` holds a seller to three active lots under concurrent listing. The cap counted the seller's lots in one call and listed the new lot in another, so six simultaneous listings from one seller could all see room and five got through. A per-seller reservation set is now checked and written in the same Redis script that lists the lot, and released by the script that settles it; a reservation stops counting 30 seconds after its lot should have settled, so a run that died with its replica no longer holds the slot. A bid arriving after its lot settled no longer writes the lot back into the active list.
+
 ---
 
 ## [0.6.0-next.0] - 2026-07-13
