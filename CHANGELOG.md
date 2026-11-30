@@ -179,6 +179,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/demos/privacy` opens with the mood picker directly under the title, with the intro and the "Submitting as" line after it. The first mood button is on the first screen of small and landscape phones in wide system fonts too.
 
+- `/demos/schema-evolution` shows the "Watching as" line and server version under the two panels, and on phones each panel lists its rows before its description. A live counter is on the first screen of a small phone in wide system fonts too.
+
 - Visitors whose session carries a tenant get `/demos/from-seq`'s live ticks, replay fill and fromSeq gap fill. The cron publishes each tick unscoped and into every tenant's scope, from one shared list of the demo's tenants.
 
 - Board arrangements (tidy, rearrange, shuffle, group by author) by a visitor whose session carries a tenant reach the other visitors of that tenant, and the arrangement and its activity entry no longer reach unscoped visitors of the same board. Unscoped visitors keep receiving arrangements as one batch frame.

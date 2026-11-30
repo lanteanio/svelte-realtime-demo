@@ -126,6 +126,24 @@ test.describe('/demos/schema-evolution', () => {
 		const firstRow = await page.getByTestId('v2-value-alpha').evaluate((el) => el.getBoundingClientRect().top)
 		expect(firstRow, 'a live counter must be above the fold').toBeLessThan(568)
 
+		// The row's place comes from the order, not from the text happening to
+		// be short: between the clamped intro and the first row there is only
+		// the panel's heading. The panel's description is drawn after its rows
+		// and the identity line after both panels. A narrow system font fits
+		// either one above the first row inside this viewport as well, so the
+		// row's position alone does not notice one placed there, while a wide
+		// font puts the row under the fold.
+		const top = (locator) => locator.evaluate((el) => el.getBoundingClientRect().top)
+		const bottom = (locator) => locator.evaluate((el) => el.getBoundingClientRect().bottom)
+		expect(
+			await top(page.getByTestId('v2-panel').locator('p').first()),
+			'the panel description must be drawn after its rows on a phone'
+		).toBeGreaterThanOrEqual(await bottom(page.getByTestId('v2-list')))
+		expect(
+			await top(page.getByText('Watching as')),
+			'the identity line must be drawn after the panels'
+		).toBeGreaterThanOrEqual(await bottom(page.getByTestId('panels')))
+
 		// And nothing is lost: the clamp is a fold, not a deletion.
 		await expect(page.getByTestId('intro')).toHaveAttribute('data-clamped', 'true')
 		await page.getByTestId('intro-toggle').click()

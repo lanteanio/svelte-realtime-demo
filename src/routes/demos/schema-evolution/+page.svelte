@@ -164,17 +164,6 @@
 		>
 			{introOpen ? 'Show less' : 'Show more'}
 		</button>
-		{#if me}
-			<p class="text-xs opacity-50 mt-1">
-				Watching as
-				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
-				<strong>{me.name}</strong>
-				<span class="font-mono">({me.id.slice(0, 8)})</span>
-				{#if stateLoaded}
-					<span class="ml-2 badge badge-sm badge-outline" data-testid="server-version">server version: {state.serverVersion}</span>
-				{/if}
-			</p>
-		{/if}
 	</header>
 
 	<!-- Two panels side by side -->
@@ -186,9 +175,16 @@
 			     left panel opened a blank band and Alpha/Beta/Gamma sat at different
 			     heights in the two panels - which is exactly the row-to-row
 			     comparison a side-by-side layout promises. -->
-			<div class="card-body py-3 space-y-2 justify-start @2xl:grid @2xl:grid-rows-subgrid @2xl:row-span-3 @2xl:space-y-0 @2xl:gap-2">
+			<!-- Below the two-column rung the description is drawn after the
+			     rows (`order-last`), so the only text between the page intro and
+			     the first live row is this panel's heading. That keeps a live
+			     row on the first screen of a 320x568 phone even where a wide
+			     system font runs the heading to three lines. The gap is `gap-4`
+			     rather than sibling margins so the spacing stays even whichever
+			     order the children are drawn in. -->
+			<div class="card-body py-3 gap-4 justify-start @2xl:grid @2xl:grid-rows-subgrid @2xl:row-span-3 @2xl:gap-2">
 				<h2 class="section-title card-title">Live (v2): subscribed normally</h2>
-				<p class="text-xs opacity-60 grow-0">no <code>schemaVersion</code> on the wire; migrate chain skipped.</p>
+				<p class="text-xs opacity-60 grow-0 order-last @2xl:order-none">no <code>schemaVersion</code> on the wire; migrate chain skipped.</p>
 				<ul class="space-y-2" data-testid="v2-list">
 					{#each v2List as c (c.id)}
 						<li class="flex items-center gap-2" data-testid="v2-card">
@@ -205,9 +201,9 @@
 		</div>
 
 		<div class="card bg-base-100 border border-base-300 @2xl:row-span-3 @2xl:grid @2xl:grid-rows-subgrid" data-testid="v1mig-panel">
-			<div class="card-body py-3 space-y-2 justify-start @2xl:grid @2xl:grid-rows-subgrid @2xl:row-span-3 @2xl:space-y-0 @2xl:gap-2">
+			<div class="card-body py-3 gap-4 justify-start @2xl:grid @2xl:grid-rows-subgrid @2xl:row-span-3 @2xl:gap-2">
 				<h2 class="section-title card-title">subscribeAt &#123; schemaVersion: 1 &#125;: migrate chain ran</h2>
-				<p class="text-xs opacity-60 grow-0">wire envelope claims v1; server runs <code>migrate[1]</code> on the loader output.</p>
+				<p class="text-xs opacity-60 grow-0 order-last @2xl:order-none">wire envelope claims v1; server runs <code>migrate[1]</code> on the loader output.</p>
 				<ul class="space-y-2" data-testid="v1mig-list">
 					{#each v1List as c (c.id)}
 						<li class="flex items-center gap-2" data-testid="v1mig-card">
@@ -223,6 +219,22 @@
 			</div>
 		</div>
 	</section>
+
+	<!-- Identity and server version follow the panels instead of sitting in
+	     the header: the line wraps to two at phone widths, and the height
+	     above the panels is what decides whether a live row reaches the
+	     first screen of a phone. -->
+	{#if me}
+		<p class="text-xs opacity-50">
+			Watching as
+			<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
+			<strong>{me.name}</strong>
+			<span class="font-mono">({me.id.slice(0, 8)})</span>
+			{#if stateLoaded}
+				<span class="ml-2 badge badge-sm badge-outline" data-testid="server-version">server version: {state.serverVersion}</span>
+			{/if}
+		</p>
+	{/if}
 
 	<!-- Increment controls -->
 	<section class="card bg-base-200" data-testid="controls-section">
