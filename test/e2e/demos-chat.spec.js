@@ -303,7 +303,7 @@ test.describe('/demos/chat room names', () => {
 				if (joins.length === 0) return server.send(frame)
 				for (const join of joins) {
 					refused++
-					ws.send(JSON.stringify({ topic: '__rpc', event: join.id, data: { ok: false, code: 'FULL', error: 'Too many chat rooms are open right now' } }))
+					ws.send(JSON.stringify({ topic: '__rpc', event: join.id, data: { ok: false, code: 'FULL', error: 'The chat room or message allowance is full' } }))
 				}
 				const rest = entries.filter((entry) => !joins.includes(entry))
 				if (rest.length > 0) server.send(JSON.stringify(Array.isArray(request.batch) ? { ...request, batch: rest } : rest[0]))
@@ -311,10 +311,15 @@ test.describe('/demos/chat room names', () => {
 			server.onMessage((frame) => ws.send(frame))
 		})
 		await page.goto(`/demos/chat/${room}`)
-		await expect(page.getByTestId('room-full-banner')).toBeVisible({ timeout: 10_000 })
+		const banner = page.getByTestId('room-full-banner')
+		await expect(banner).toBeVisible({ timeout: 10_000 })
 		expect(refused).toBeGreaterThan(0)
-		await expect(page.getByTestId('room-full-banner')).toContainText('room or message allowance is full')
+		await expect(banner).toContainText('storage is full or being checked')
+		await expect(banner).toContainText('Reload to try again')
+		await expect(banner.getByRole('link', { name: 'room list' })).toHaveAttribute('href', '/demos/chat')
 		await expect(page.getByTestId('message-input')).toBeDisabled()
 		await expect(page.getByTestId('message-input')).toHaveAttribute('placeholder', 'This room is not available')
+		await expect(page.getByTestId('send-button')).toBeDisabled()
+		await expect(page.getByTestId('retry-five-button')).toBeDisabled()
 	})
 })

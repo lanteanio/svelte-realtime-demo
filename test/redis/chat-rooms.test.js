@@ -383,3 +383,17 @@ test('surplus legacy data leaves the inventory incomplete until bounded purge ca
 	assert.deepEqual(await store.tracked(), ['occupied'])
 	assert.equal(await store.admit('replacement', 'bob'), false)
 })
+
+
+test('post-drain inventory restarts even if an older pass was halfway through', async () => {
+	const [seconds] = await a.time()
+	await a.hset('demos:chat:reconcile', 'ready', 0, 'phase', 'data', 'cursor', 0)
+	// The outgoing writer admitted this room after the earlier index phase.
+	await b.zadd('demos:chat:rooms', Number(seconds) * 1000, 'late-reservation')
+	const store = createChatRooms(a)
+	assert.equal(await store.reconcile({ restart: true }), true)
+	const stats = await store.stats()
+	assert.equal(stats.ready, true)
+	assert.equal(stats.legacyRooms, 1)
+	assert.equal(stats.rooms, 1)
+})

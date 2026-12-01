@@ -121,13 +121,16 @@ export function createChatRooms(client, overrides = {}) {
 			if (!validOwner(ownerId)) return 0
 			return Number(await run(CHAT_DETACH, '', ownerId))
 		},
-		async reconcile() {
+		async reconcile({ restart = false } = {}) {
 			// A maintenance caller can request a complete pass after the last
 			// older writer drains. A clean pass attests to the observed lists
 			// and index at that time. A later old write is discovered on
 			// subsequent access/maintenance and makes the inventory incomplete
 			// until the pass following its repair is clean.
-			await client.eval("if redis.call('HGET', KEYS[1], 'ready') == '1' then redis.call('HSET', KEYS[1], 'ready', 0, 'cursor', 0, 'phase', 'rooms') end", 1, 'demos:chat:reconcile')
+			await client.eval(
+				"if ARGV[1] == '1' or redis.call('HGET', KEYS[1], 'ready') == '1' then redis.call('HSET', KEYS[1], 'ready', 0, 'cursor', 0, 'phase', 'rooms') end",
+				1, 'demos:chat:reconcile', restart ? 1 : 0
+			)
 			return prepare()
 		}
 	}

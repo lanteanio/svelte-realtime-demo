@@ -71,7 +71,7 @@ COPY scripts/entrypoint.sh ./
 COPY migrations ./migrations/
 COPY scripts/container-healthcheck.mjs scripts/deployment-smoke.mjs scripts/migrate.mjs scripts/migration-files.mjs scripts/check-jobs-schema.mjs scripts/reconcile-forget-traces.mjs ./scripts/
 # The jobs schema check imports the same comparison the server bundle runs.
-COPY src/lib/server/task-schema.js src/lib/server/forget-traces.js ./src/lib/server/
+COPY src/lib/server/task-schema.js src/lib/server/forget-traces.js src/lib/server/chat-rooms.js src/lib/server/chat-accounting.js ./src/lib/server/
 RUN chmod +x entrypoint.sh
 
 # Bind directly on host:443. Host networking (see docker-compose.yml) means

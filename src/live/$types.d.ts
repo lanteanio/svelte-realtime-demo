@@ -104,7 +104,7 @@ declare module "$live/demos/chat" {
   import type { StreamStore, RpcError } from 'svelte-realtime/client';
   import type { CurrentReadable } from 'svelte-realtime/client';
 
-  export type ErrorCode = "VALIDATION";
+  export type ErrorCode = "FORBIDDEN" | "FULL" | "UNAUTHENTICATED" | "UNAVAILABLE" | "VALIDATION";
   export const sendMessage: (...args: any[]) => Promise<any>;
   export const chat: { data: (...args: any[]) => StreamStore<any>, presence?: (...args: any[]) => StreamStore<any>, cursors?: (...args: any[]) => StreamStore<any>, owner?: (...args: any[]) => StreamStore<any>, [action: string]: (...args: any[]) => Promise<any> | ((...args: any[]) => StreamStore<any>) };
   export const empty: CurrentReadable<undefined>;
