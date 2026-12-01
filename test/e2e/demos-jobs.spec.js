@@ -1,6 +1,13 @@
 import { test, expect } from '@playwright/test'
+import pg from 'pg'
 import { confirmAndClick, waitForWS } from './helpers.js'
 import { forget, openForget } from './forget-helpers.js'
+
+function loopbackDatabaseUrl() {
+	if (process.env.LOCAL_E2E !== '1' || !process.env.DATABASE_URL) return null
+	const parsed = new URL(process.env.DATABASE_URL)
+	return ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname) ? process.env.DATABASE_URL : null
+}
 
 test.describe.configure({ mode: 'serial' })
 
@@ -82,15 +89,118 @@ test.describe('/demos/jobs', () => {
 	test('Forget removes the submitted job and its durable receipt through the live app', async ({ page }) => {
 		await gotoFreshJobs(page)
 		await enqueue(page)
-		await expect(page.getByTestId('jobs-receipt')).toBeVisible()
+		const receiptLine = page.getByTestId('jobs-receipt')
+		await expect(receiptLine).toBeVisible()
+		const taskId = (await receiptLine.textContent())?.match(/Receipt for job ([0-9a-f-]{36})/)?.[1]
+		expect(taskId, 'receipt line must name the created taskId').toBeTruthy()
 		await expectStats(page, { total: 1 })
-		await openForget(page)
-		const result = await forget(page, 0)
-		expect(result.counts.durable).toBeGreaterThanOrEqual(2)
+
+		const dbUrl = loopbackDatabaseUrl()
+		const pool = dbUrl ? new pg.Pool({ connectionString: dbUrl }) : null
+		try {
+			if (pool) {
+				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(1)
+				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(1)
+			}
+			await openForget(page)
+			const result = await forget(page, 0)
+			expect(result.counts.durable).toBeGreaterThanOrEqual(2)
+			if (pool) {
+				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(0)
+				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(0)
+			}
+		} finally {
+			await pool?.end()
+		}
+
 		await page.goto('/demos/jobs')
 		await waitForWS(page)
 		await expect(page.getByTestId('jobs-list-empty')).toBeVisible()
 		await expect(page.getByTestId('jobs-receipt')).toHaveCount(0)
+	})
+
+	test('an expired unconfirmed submission reports expiry on check and lets the visitor start a new submission', async ({ page }) => {
+		let blockedEnqueue = false
+		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			const server = ws.connectToServer()
+			ws.onMessage((frame) => {
+				const text = String(frame)
+				if (!blockedEnqueue && text.includes('demos/jobs/enqueueJob')) {
+					blockedEnqueue = true
+					// Drop the outbound enqueue so no receipt exists, then close the socket so the call rejects as unconfirmed.
+					ws.close()
+					return
+				}
+				server.send(frame)
+			})
+			server.onMessage((frame) => {
+				const text = String(frame)
+				if (text.includes('"receiptLifetimeMs"')) {
+					ws.send(text.replace(/"receiptLifetimeMs"\s*:\s*\d+/, '"receiptLifetimeMs":120'))
+					return
+				}
+				ws.send(frame)
+			})
+		})
+		await gotoFreshJobs(page)
+		await setDuration(page, 0.4)
+		await page.getByTestId('jobs-enqueue-button').click()
+		await expect(page.getByTestId('jobs-error')).toContainText('Submission unconfirmed', { timeout: 15_000 })
+		await expect(page.getByTestId('jobs-check-receipt')).toBeVisible()
+
+		// Let the shortened receipt window expire, then exercise both the retry-click and check-receipt expired paths.
+		await page.waitForTimeout(250)
+		await page.getByTestId('jobs-enqueue-button').click()
+		await expect(page.getByTestId('jobs-error')).toHaveText('The retry window has ended. Check for a receipt before starting another job.')
+		await expect(page.getByTestId('jobs-enqueue-button')).toBeDisabled()
+		await page.getByTestId('jobs-check-receipt').click()
+		await expect(page.getByTestId('jobs-error')).toHaveText('The receipt window has ended. The earlier job may have run.')
+		await expect(page.getByTestId('jobs-enqueue-button')).toBeDisabled()
+		const startNew = page.getByTestId('jobs-start-new')
+		await expect(startNew).toBeVisible()
+		await startNew.click()
+		await expect(startNew).toHaveCount(0)
+		await expect(page.getByTestId('jobs-enqueue-button')).toBeEnabled()
+		await expect(page.getByTestId('jobs-enqueue-button')).toHaveText('Enqueue')
+		const row = await enqueue(page)
+		await expect(row).toHaveAttribute('data-status', 'committed', { timeout: 10_000 })
+	})
+
+	test('reconnecting refreshes receiptScope after an initial older-replica answer without reloading', async ({ page }) => {
+		let strippedOnce = false
+		let firstSocket = null
+		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			if (!firstSocket) firstSocket = ws
+			const server = ws.connectToServer()
+			ws.onMessage((frame) => server.send(frame))
+			server.onMessage((frame) => {
+				const text = String(frame)
+				if (!strippedOnce && text.includes('"receiptScope"')) {
+					const parsed = JSON.parse(text)
+					if (parsed?.data?.data && 'receiptScope' in parsed.data.data) {
+						strippedOnce = true
+						delete parsed.data.data.receiptScope
+						ws.send(JSON.stringify(parsed))
+						return
+					}
+				}
+				ws.send(frame)
+			})
+		})
+		await page.goto('/demos/jobs')
+		await waitForWS(page)
+		if (await page.getByTestId('jobs-unavailable').isVisible().catch(() => false)) {
+			test.skip(true, 'DATABASE_URL not configured; /demos/jobs requires Postgres')
+		}
+		await expect.poll(() => strippedOnce).toBe(true)
+		await expect(page.getByTestId('jobs-enqueue-button')).toBeDisabled()
+
+		// Close the first socket so the client reconnects to a replica that returns receiptScope.
+		firstSocket.close()
+		await expect(page.getByTestId('jobs-enqueue-button')).toBeEnabled({ timeout: 10_000 })
+		await clearJobs(page)
+		const row = await enqueue(page)
+		await expect(row).toHaveAttribute('data-status', 'committed', { timeout: 10_000 })
 	})
 
 	test('renders exact empty stats, slider bounds, all modes, fence state, and controls', async ({ page }) => {

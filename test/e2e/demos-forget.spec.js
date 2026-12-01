@@ -29,6 +29,7 @@ test.describe('/demos/forget', () => {
 		await expect(page.getByTestId('fg-consequence')).toContainText("revokes this identity's session")
 		await expect(page.getByTestId('fg-consequence')).toContainText('all three scopes (no tenant, Acme and Globex)')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('your trace log from step 1')
+		await expect(page.getByTestId('fg-erased-list')).toContainText('your submitted jobs and durable submission receipts from /demos/jobs')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('what the framework stores about you')
 		const prompt = await dismissConfirmation(page.getByTestId('fg-forget'))
 		expect(prompt).toContain("End this identity's session and erase its traces, listed account records, and framework state in every scope? Shared-list entries listed below stay until they expire.")

@@ -17,7 +17,7 @@
 	+ live.cron, all wired in src/lib/server/tasks.js.
 -->
 <script>
-	import { onMount } from 'svelte'
+	import { status } from 'svelte-adapter-uws/client'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 	import {
 		jobsList,
@@ -93,15 +93,37 @@
 		} catch { /* ignore an unreadable saved submission */ }
 	}
 
-	onMount(async () => {
-		const s = await myJobsState()
-		available = Boolean(s?.available)
-		stoppedReason = s?.unavailable && s.unavailable.reason !== 'postgres' ? String(s.unavailable.message ?? '') : ''
-		fenceEnabled = Boolean(s?.fenceEnabled)
-		modes = Array.isArray(s?.modes) ? s.modes : modes
-		scope = s?.receiptScope ?? ''
-		receiptLifetimeMs = s?.receiptLifetimeMs ?? 0
-		if (scope) restore()
+	let stateRequest = 0
+	async function refreshJobsState() {
+		const seq = ++stateRequest
+		try {
+			const s = await myJobsState()
+			if (seq !== stateRequest) return
+			available = Boolean(s?.available)
+			stoppedReason = s?.unavailable && s.unavailable.reason !== 'postgres' ? String(s.unavailable.message ?? '') : ''
+			fenceEnabled = Boolean(s?.fenceEnabled)
+			modes = Array.isArray(s?.modes) ? s.modes : modes
+			const nextScope = s?.receiptScope ?? ''
+			receiptLifetimeMs = s?.receiptLifetimeMs ?? 0
+			if (nextScope !== scope) {
+				scope = nextScope
+				submission = null
+				expired = false
+				lastError = ''
+				if (scope) restore()
+			}
+		} catch { /* a later reconnect retries state sync */ }
+	}
+
+	$effect(() => {
+		let previousStatus = null
+		const off = status.subscribe((value) => {
+			if (value === 'open' && previousStatus !== 'open') {
+				refreshJobsState()
+			}
+			previousStatus = value
+		})
+		return () => { stateRequest++; off() }
 	})
 
 	async function handleEnqueue(e) {
@@ -121,35 +143,44 @@
 				retryUntil: Date.now() + receiptLifetimeMs
 			})
 		}
+		const current = submission
 		busy = true
 		lastError = ''
 		try {
-			const { idempotencyKey, receiptScope, durationMs, mode } = submission
+			const { idempotencyKey, receiptScope, durationMs, mode } = current
 			const receipt = await enqueueJob({ idempotencyKey, receiptScope, durationMs, mode })
-			remember({ ...submission, receipt, retryUntil: receipt.dedupExpiresAt })
+			if (scope === current.receiptScope) {
+				remember({ ...current, receipt, retryUntil: receipt.dedupExpiresAt })
+			}
 		} catch (err) {
-			lastError = err?.code === 'CONFLICT' || err?.code === 'SCOPE_CHANGED'
-				? err.message : 'Submission unconfirmed. Check its receipt or retry the same job.'
+			if (scope === current.receiptScope) {
+				if (err?.code === 'FULL' && !pending) remember(null)
+				lastError = err?.code === 'CONFLICT' || err?.code === 'SCOPE_CHANGED' || err?.code === 'FULL'
+					? err.message : 'Submission unconfirmed. Check its receipt or retry the same job.'
+			}
 		} finally { busy = false }
 	}
 
 	async function checkReceipt() {
 		if (busy || !submission) return
+		const current = submission
 		busy = true
 		try {
 			const receipt = await lookupJobReceipt({
-				idempotencyKey: submission.idempotencyKey, receiptScope: submission.receiptScope
+				idempotencyKey: current.idempotencyKey, receiptScope: current.receiptScope
 			})
+			if (scope !== current.receiptScope) return
 			if (receipt) {
-				remember({ ...submission, receipt, retryUntil: receipt.dedupExpiresAt })
+				remember({ ...current, receipt, retryUntil: receipt.dedupExpiresAt })
 				lastError = ''
 			} else {
-				expired = Date.now() >= submission.retryUntil
+				expired = Date.now() >= current.retryUntil
 				lastError = expired ? 'The receipt window has ended. The earlier job may have run.'
 					: 'No receipt is visible yet. Retry uses the same key and settings.'
 			}
-		} catch { lastError = 'The receipt could not be checked. Try again.' }
-		finally { busy = false }
+		} catch {
+			if (scope === current.receiptScope) lastError = 'The receipt could not be checked. Try again.'
+		} finally { busy = false }
 	}
 
 	async function handleForceTakeover(taskId) {
@@ -304,7 +335,7 @@
 					<div class="flex flex-wrap gap-2">
 						<button class="btn btn-sm" type="button" disabled={busy} onclick={checkReceipt} data-testid="jobs-check-receipt">Check receipt</button>
 						{#if expired}
-							<button class="btn btn-sm" type="button" disabled={busy} onclick={() => { remember(null); expired = false; lastError = '' }}>Start a new submission</button>
+							<button class="btn btn-sm" type="button" disabled={busy} onclick={() => { remember(null); expired = false; lastError = '' }} data-testid="jobs-start-new">Start a new submission</button>
 						{/if}
 					</div>
 				{/if}

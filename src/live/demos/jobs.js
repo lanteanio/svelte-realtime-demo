@@ -49,6 +49,7 @@ import { createHash } from 'node:crypto'
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { tasks, pgClient, TASKS_TABLE, jobsStatus } from '$lib/server/tasks'
+import { countLiveTaskReceipts, purgeTaskReceiptsByName } from '$lib/server/task-schema'
 
 const VALID_MODES = new Set(['succeed', 'fail-once', 'fail-always'])
 const TASK_NAME = 'simulate-work'
@@ -86,7 +87,12 @@ function requireAvailable() {
  * job runner is stopped. Shape mirrors the other demos' my{Foo}State
  * convention.
  */
-const RECEIPT_MS = 24 * 60 * 60 * 1000
+// Match the 10-minute task row retention so receipts age out on the same
+// timescale. The pre-check below bounds steady-state receipt growth per visitor
+// scope and across the deployment (concurrent bursts can overshoot by in-flight
+// width while same-key retries and conflict checks remain available at capacity).
+const RECEIPT_MS = 10 * 60 * 1000
+const RECEIPT_LIMITS = Object.freeze({ perVisitor: 32, total: 2048 })
 
 // The browser uses this opaque scope to avoid replaying a pending submission
 // after changing tenant or identity. Authorization always uses the live context.
@@ -199,6 +205,13 @@ export const enqueueJob = live(async (ctx, args) => {
 	// Older callers without a key still get a new, individually owned job.
 	const key = args?.idempotencyKey ?? crypto.randomUUID()
 	const query = receiptQuery(ctx, key, args?.receiptScope)
+	const { visitorLive, totalLive } = await countLiveTaskReceipts(pgClient, query.tenantId, ctx.user.id)
+	if (visitorLive >= RECEIPT_LIMITS.perVisitor || totalLive >= RECEIPT_LIMITS.total) {
+		const existing = await tasks.lookupEnqueueReceipt(TASK_NAME, query)
+		if (!existing) {
+			throw new LiveError('FULL', 'Job receipt storage is full. Existing receipts expire within 10 minutes.')
+		}
+	}
 	let receipt
 	try {
 		receipt = await tasks.enqueueOnce(TASK_NAME, {
@@ -274,9 +287,10 @@ export const clearJobs = live(async (ctx) => {
 export async function purge(ctx) {
 	if (!pgClient) return { available: false }
 	const res = await pgClient.query(`DELETE FROM ${TASKS_TABLE} WHERE name = $1`, [TASK_NAME])
+	const deletedReceipts = await purgeTaskReceiptsByName(pgClient, TASK_NAME)
 	ctx.publish(TOPICS.demoJobsList, 'set', [])
 	ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
-	return { deleted: res?.rowCount ?? 0 }
+	return { deleted: res?.rowCount ?? 0, deletedReceipts }
 }
 
 /**

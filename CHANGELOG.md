@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Collaborative-editor cluster tests verify cold-replica document hydration inside the persist debounce window and pre-join selections across replicas in both offset and CRDT modes.
 - Pressure-ticker unit tests exercise genuine Linux descriptor exhaustion under a 128-FD limit across leader-active, initial-unavailable, follower, and healthy-control paths, verifying recovery without a crash.
 
-- The jobs demo records a PostgreSQL submission receipt and can recover a lost reply using the same key and settings.
+- The jobs demo records a PostgreSQL submission receipt (10-minute retention matching task row retention, bounded to 32 live receipts per visitor scope and 2,048 across the deployment, with scheduled purges also clearing demo receipts) and can recover a lost reply using the same key and settings. The page refreshes its receipt scope on reconnect so tabs initially served by an older replica recover without reloading.
+- PostgreSQL migration `007_demo_jobs_anonymous_identity.sql` (now required by readiness and deployment checks) qualifies legacy ownerless `simulate-work` rows and keeps rolling-deploy older writers qualified, while leaving keyed or ambiguous historical rows unqualified.
+- Forget me now erases a visitor's submitted jobs, durable submission receipts, and job idempotency records in every scope, querying PostgreSQL directly even while the task runner is stopped for an additive schema mismatch and answering `FORGET_INCOMPLETE` if PostgreSQL cannot service the erasure or ambiguous legacy rows remain.
 
 - Metrics scrapes report the scheduled notification queue's depth, serialized payload bytes and oldest overdue time across replicas. One slow activity write no longer holds up the other due pushes.
 

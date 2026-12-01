@@ -21,11 +21,151 @@
 import { validateSchema } from 'svelte-adapter-uws-extensions/postgres'
 
 export const TASKS_TABLE = 'demos_jobs_tasks'
+export const TASKS_RECEIPTS_TABLE = `${TASKS_TABLE}_receipts`
 export const TASKS_IDEMPOTENCY_TABLE = 'demos_jobs_idempotency'
 export const TASK_SCHEMA_STORES = Object.freeze([
 	Object.freeze({ store: 'tasks', table: TASKS_TABLE }),
 	Object.freeze({ store: 'idempotency', table: TASKS_IDEMPOTENCY_TABLE })
 ])
+
+const TENANT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
+const TASK_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/
+
+/**
+ * Direct PostgreSQL erasure for task rows and enqueue receipts when the task
+ * runner is stopped (for example during an expand-compatible rollback where
+ * the schema is ahead of the installed extension). Matches the extension's
+ * advisory-lock fencing and legacy-residue refusal, and commits eligible owned
+ * deletions even when unqualified legacy rows force an incomplete status.
+ *
+ * @param {any} client
+ * @param {string | null} tenantId
+ * @param {string} userId
+ * @returns {Promise<number>}
+ */
+export async function purgeTaskIdentityDirect(client, tenantId, userId) {
+	if (typeof userId !== 'string' || userId.length === 0) return 0
+	if (tenantId !== null && (typeof tenantId !== 'string' || !TENANT_ID_RE.test(tenantId))) {
+		throw new TypeError('postgres tasks: purgeUser tenantId must be null or 1-64 characters of [a-zA-Z0-9_-]')
+	}
+	const untenanted = tenantId === null
+	const conn = typeof client.connect === 'function' ? await client.connect() : await client.pool.connect()
+	let unsafe
+	const onError = (err) => { unsafe ??= err }
+	try {
+		if (typeof conn.on === 'function') conn.on('error', onError)
+		try { await conn.query('BEGIN') } catch (err) { unsafe = err; throw err }
+		let row
+		try {
+			await conn.query(
+				`SELECT pg_advisory_xact_lock(hashtextextended($1::regclass::oid::text || ':' || $2::text, 0))`,
+				[TASKS_TABLE, JSON.stringify([tenantId, userId])]
+			)
+			const res = await conn.query(
+				`WITH removed AS (
+				   DELETE FROM ${TASKS_TABLE}
+				    WHERE identity_version = 1 AND ${untenanted ? 'tenant_id IS NULL' : 'tenant_id = $2'} AND user_id = $1
+				RETURNING 1
+				 ), erased_receipts AS (
+				   DELETE FROM ${TASKS_RECEIPTS_TABLE}
+				    WHERE identity_version = 1 AND ${untenanted ? 'tenant_id IS NULL' : 'tenant_id = $2'} AND user_id = $1
+				RETURNING 1
+				 )
+				 SELECT ((SELECT count(*) FROM removed) + (SELECT count(*) FROM erased_receipts))::int AS removed,
+				        (EXISTS (SELECT 1 FROM ${TASKS_TABLE} WHERE identity_version IS NULL AND tenant_id IS NULL AND user_id = $1)
+				         OR EXISTS (SELECT 1 FROM ${TASKS_TABLE} WHERE identity_version IS NULL AND tenant_id IS NULL AND user_id IS NULL)
+				         OR EXISTS (SELECT 1 FROM ${TASKS_RECEIPTS_TABLE} WHERE identity_version IS NULL AND tenant_id IS NULL AND user_id = $1)
+				         OR EXISTS (SELECT 1 FROM ${TASKS_RECEIPTS_TABLE} WHERE identity_version IS NULL AND tenant_id IS NULL AND user_id IS NULL)) AS residue`,
+				untenanted ? [userId] : [userId, tenantId]
+			)
+			row = res.rows[0] ?? {}
+		} catch (err) {
+			try { await conn.query('ROLLBACK') } catch (rbErr) { unsafe = rbErr }
+			throw err
+		}
+		try { await conn.query('COMMIT') } catch (err) { unsafe = err; throw err }
+		const removed = Number(row.removed) || 0
+		if (row.residue === true) {
+			throw Object.assign(
+				new Error('postgres tasks: rows written without forgetIdentity name no tenant and may hold this user'),
+				{ code: 'ERASURE_INCOMPLETE', erasureIncomplete: true, legacyResidue: true, removed }
+			)
+		}
+		return removed
+	} finally {
+		if (typeof conn.removeListener === 'function') conn.removeListener('error', onError)
+		conn.release(unsafe)
+	}
+}
+
+/**
+ * Direct PostgreSQL erasure for cached task idempotency rows while the runner
+ * is stopped, keeping idempotency and receipt erasure symmetric.
+ *
+ * @param {any} client
+ * @param {string | null} tenantId
+ * @param {string} userId
+ * @returns {Promise<number>}
+ */
+export async function purgeIdempotencyDirect(client, tenantId, userId) {
+	if (typeof userId !== 'string' || userId.length === 0) return 0
+	const res = await client.query(
+		`DELETE FROM ${TASKS_IDEMPOTENCY_TABLE} WHERE user_id = $2 AND tenant_id IS NOT DISTINCT FROM $1`,
+		[tenantId ?? null, userId]
+	)
+	return res?.rowCount || 0
+}
+
+/**
+ * Count unexpired enqueue receipts for one visitor scope and across the table
+ * using PostgreSQL's own clock, matching the runner's expiry semantics.
+ *
+ * @param {any} client
+ * @param {string | null} tenantId
+ * @param {string} userId
+ * @returns {Promise<{ visitorLive: number, totalLive: number }>}
+ */
+export async function countLiveTaskReceipts(client, tenantId, userId) {
+	if (tenantId !== null && (typeof tenantId !== 'string' || !TENANT_ID_RE.test(tenantId))) {
+		throw new TypeError('postgres tasks: countLiveTaskReceipts tenantId must be null or 1-64 characters of [a-zA-Z0-9_-]')
+	}
+	const untenanted = tenantId === null
+	const res = await client.query(
+		`WITH t AS (SELECT floor(extract(epoch FROM now()) * 1000)::bigint AS now_ms)
+		 SELECT
+		   (SELECT count(*)::int FROM ${TASKS_RECEIPTS_TABLE}
+		     WHERE identity_version = 1 AND ${untenanted ? 'tenant_id IS NULL' : 'tenant_id = $2'}
+		       AND user_id = $1 AND dedup_expires_at > t.now_ms) AS visitor_live,
+		   (SELECT count(*)::int FROM ${TASKS_RECEIPTS_TABLE}
+		     WHERE dedup_expires_at > t.now_ms) AS total_live
+		 FROM t`,
+		untenanted ? [userId] : [userId, tenantId]
+	)
+	const row = res?.rows?.[0]
+	if (!row) throw new Error('Job receipt capacity query returned no row')
+	return { visitorLive: Number(row.visitor_live), totalLive: Number(row.total_live) }
+}
+
+/**
+ * Delete enqueue receipts belonging to one task name (matching the JSON array
+ * scope `[tenantId, taskName, key]`) as well as any already-expired receipts.
+ *
+ * @param {any} client
+ * @param {string} taskName
+ * @returns {Promise<number>}
+ */
+export async function purgeTaskReceiptsByName(client, taskName) {
+	if (typeof taskName !== 'string' || !TASK_NAME_RE.test(taskName)) {
+		throw new TypeError(`postgres tasks: invalid task name "${taskName}"`)
+	}
+	const res = await client.query(
+		`DELETE FROM ${TASKS_RECEIPTS_TABLE}
+		  WHERE scope ~ ('^\\[(null|"[a-zA-Z0-9_-]{1,64}"),' || to_json($1::text)::text || ',')
+		     OR dedup_expires_at <= floor(extract(epoch FROM now()) * 1000)::bigint`,
+		[taskName]
+	)
+	return res?.rowCount ?? 0
+}
 
 /** How often a running process compares the tables again. */
 export const TASK_SCHEMA_RECHECK_MS = 30_000

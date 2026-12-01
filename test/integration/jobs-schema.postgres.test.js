@@ -6,7 +6,15 @@ import pg from 'pg'
 import { createPgClient } from 'svelte-adapter-uws-extensions/postgres'
 import { createTaskRunner } from 'svelte-adapter-uws-extensions/postgres/tasks'
 import { loadMigrations } from '../../scripts/migration-files.mjs'
-import { TaskSchemaError, createTaskSchemaWatch, validateTaskSchema } from '../../src/lib/server/task-schema.js'
+import {
+	TaskSchemaError,
+	countLiveTaskReceipts,
+	createTaskSchemaWatch,
+	purgeIdempotencyDirect,
+	purgeTaskIdentityDirect,
+	purgeTaskReceiptsByName,
+	validateTaskSchema
+} from '../../src/lib/server/task-schema.js'
 
 const connectionString = process.env.POSTGRES_TEST_DATABASE_URL
 assert.ok(connectionString, 'POSTGRES_TEST_DATABASE_URL must name a disposable PostgreSQL database')
@@ -288,4 +296,90 @@ test('durable receipts outlive task cleanup, isolate tenants, expire, and erase 
 		assert.notEqual(next.taskId, expired.taskId)
 		assert.equal(await tasks.purgeUser(owner.tenantId, owner.userId), 3)
 	} finally { tasks.destroy() }
+})
+
+test('direct erasure works on a schema-ahead rollback database and enforces legacy residue refusal', async () => {
+	const { pool, client } = await schemaWith()
+	const tasks = createTaskRunner(client, {
+		table: 'demos_jobs_tasks', autoMigrate: false,
+		forgetIdentity: input => input.owner,
+		recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0
+	})
+	const name = 'simulate-work'
+	const alice = { tenantId: 'acme', userId: 'alice' }
+	const bob = { tenantId: 'acme', userId: 'bob' }
+	const carol = { tenantId: null, userId: 'carol' }
+	try {
+		await tasks.enqueueOnce(name, { tenantId: alice.tenantId, idempotencyKey: 'a1', input: { durationMs: 400, mode: 'succeed', owner: alice } })
+		await tasks.enqueueOnce(name, { tenantId: bob.tenantId, idempotencyKey: 'b1', input: { durationMs: 400, mode: 'succeed', owner: bob } })
+		await tasks.enqueueOnce(name, { tenantId: null, idempotencyKey: 'c1', input: { durationMs: 400, mode: 'succeed', owner: carol } })
+		await pool.query(
+			`INSERT INTO demos_jobs_idempotency (svti_idempotency_key, status, expires_at, user_id, tenant_id, owner_token)
+			 VALUES ('k-alice', 'committed', now() + interval '1 hour', 'alice', 'acme', 'tok-a'),
+			        ('k-bob', 'committed', now() + interval '1 hour', 'bob', 'acme', 'tok-b'),
+			        ('k-carol', 'committed', now() + interval '1 hour', 'carol', NULL, 'tok-c')`
+		)
+	} finally { tasks.destroy() }
+
+	// Move schema ahead so validateTaskSchema refuses to start the runner (rollback state).
+	await pool.query('ALTER TABLE demos_jobs_tasks ADD CONSTRAINT chk_demos_jobs_tasks_future CHECK (attempts < 1000000)')
+	assert.equal((await differences(client)).length, 1)
+
+	// Direct erasure handles both tenanted and untenanted scopes and leaves other owners intact.
+	assert.equal(await purgeTaskIdentityDirect(client, 'acme', 'alice'), 2)
+	assert.equal(await purgeIdempotencyDirect(client, 'acme', 'alice'), 1)
+	assert.equal(await purgeTaskIdentityDirect(client, null, 'carol'), 2)
+	assert.equal(await purgeIdempotencyDirect(client, null, 'carol'), 1)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks WHERE user_id IN ('alice', 'carol')")).rows[0].n), 0)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE user_id IN ('alice', 'carol')")).rows[0].n), 0)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_idempotency WHERE user_id IN ('alice', 'carol')")).rows[0].n), 0)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks WHERE user_id = 'bob'")).rows[0].n), 1)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE user_id = 'bob'")).rows[0].n), 1)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_idempotency WHERE user_id = 'bob'")).rows[0].n), 1)
+
+	// Unqualified legacy row forces ERASURE_INCOMPLETE (with erasureIncomplete: true) while committing bob's eligible deletions.
+	await pool.query(
+		`INSERT INTO demos_jobs_tasks (svti_tasks_id, name, input, svti_idempotency_key, status, fence, fence_expires_at, attempts)
+		 VALUES (gen_random_uuid(), 'simulate-work', '{"durationMs":400,"mode":"succeed"}'::jsonb, 'legacy-key', 'pending', gen_random_uuid(), now(), 0)`
+	)
+	await assert.rejects(
+		purgeTaskIdentityDirect(client, 'acme', 'bob'),
+		{ code: 'ERASURE_INCOMPLETE', erasureIncomplete: true, legacyResidue: true, removed: 2 }
+	)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks WHERE user_id = 'bob'")).rows[0].n), 0)
+	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE user_id = 'bob'")).rows[0].n), 0)
+})
+
+test('countLiveTaskReceipts and purgeTaskReceiptsByName use PostgreSQL time and reject invalid names', async () => {
+	const { pool, client } = await schemaWith()
+	const now = Date.now()
+	const live = now + 600_000
+	const expired = now - 60_000
+	await pool.query(
+		`INSERT INTO demos_jobs_tasks_receipts (scope, svti_tasks_id, input, identity_version, tenant_id, user_id, created_at, dedup_expires_at)
+		 VALUES ($1, gen_random_uuid(), '{}', 1, NULL, 'alice', $6, $7),
+		        ($2, gen_random_uuid(), '{}', 1, 'acme', 'alice', $6, $7),
+		        ($3, gen_random_uuid(), '{}', 1, 'acme', 'alice', $6, $8),
+		        ($4, gen_random_uuid(), '{}', 1, 'acme', 'bob', $6, $7),
+		        ($5, gen_random_uuid(), '{}', NULL, NULL, NULL, $6, $7)`,
+		[
+			JSON.stringify([null, 'simulate-work', 'k1']),
+			JSON.stringify(['acme', 'simulate-work', 'k2']),
+			JSON.stringify(['acme', 'simulate-work', 'k-expired']),
+			JSON.stringify(['acme', 'other-task', 'k3']),
+			'non-json-live',
+			now - 120_000,
+			live,
+			expired
+		]
+	)
+	assert.deepEqual(await countLiveTaskReceipts(client, null, 'alice'), { visitorLive: 1, totalLive: 4 })
+	assert.deepEqual(await countLiveTaskReceipts(client, 'acme', 'alice'), { visitorLive: 1, totalLive: 4 })
+	assert.deepEqual(await countLiveTaskReceipts(client, 'globex', 'alice'), { visitorLive: 0, totalLive: 4 })
+
+	await assert.rejects(purgeTaskReceiptsByName(client, 'bad.name'), TypeError)
+	const deleted = await purgeTaskReceiptsByName(client, 'simulate-work')
+	assert.equal(deleted, 3)
+	const { rows } = await pool.query('SELECT scope FROM demos_jobs_tasks_receipts ORDER BY scope')
+	assert.deepEqual(rows.map((r) => r.scope), [JSON.stringify(['acme', 'other-task', 'k3']), 'non-json-live'])
 })

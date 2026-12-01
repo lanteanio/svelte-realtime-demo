@@ -60,7 +60,10 @@ difference in either direction, a table behind the installed extension or one
 ahead of it after a rollback, stops only the task runner: `/demos/jobs`
 answers unavailable and names the table, `/healthz` keeps answering 200 and
 reports the difference as `checks.jobs`, and the log names the table and what
-differs. A comparison that cannot run (no connection, a timeout) changes
+differs. While the runner is stopped, Forget me still erases a visitor's jobs,
+receipts and job-idempotency rows directly through PostgreSQL and fails closed
+only if PostgreSQL cannot service the erasure or ambiguous legacy rows remain.
+A comparison that cannot run (no connection, a timeout) changes
 nothing. `scripts/deploy.sh` runs the same comparison with the new image
 (`node scripts/check-jobs-schema.mjs`, read-only) after migrating and before
 replacing any replica, and stops the deploy on a difference. An extension

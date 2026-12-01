@@ -242,6 +242,7 @@
 				<li>your trace log from step 1</li>
 				<li>your entry in the privacy demo's round of contributors</li>
 				<li>your flash-sale coupon holder record, active auction seller index and board storage ownership stamps</li>
+				<li>your submitted jobs and durable submission receipts from /demos/jobs</li>
 				<li>the link between your identity and retained chat storage reservations</li>
 				<li>your RPC rate-limit counter and cached results of chat posts, checkouts, guestbook entries and coupon claims</li>
 				<li>

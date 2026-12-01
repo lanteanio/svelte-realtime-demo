@@ -29,7 +29,8 @@
  * The runner and the idempotency store exist only while the job tables match
  * what the installed extension expects (src/lib/server/task-schema.js). On a
  * difference `tasks` is null, the demo answers unavailable, and the rest of
- * the site keeps serving.
+ * the site keeps serving. Erasure still queries PostgreSQL directly while the
+ * runner is stopped and fails closed only when PostgreSQL cannot service it.
  *
  * Runtime init registers `simulate-work` before any RPC is accepted. The
  * handler honors AbortSignal so a heartbeat-detected fence loss bails
@@ -44,9 +45,17 @@ import { env } from '$env/dynamic/private'
 import { databasePool } from '$lib/server/db'
 import { redis } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
-import { TASKS_IDEMPOTENCY_TABLE, TASKS_TABLE, createTaskSchemaWatch, validateTaskSchema } from '$lib/server/task-schema'
+import {
+	TASKS_IDEMPOTENCY_TABLE,
+	TASKS_RECEIPTS_TABLE,
+	TASKS_TABLE,
+	createTaskSchemaWatch,
+	purgeIdempotencyDirect,
+	purgeTaskIdentityDirect,
+	validateTaskSchema
+} from '$lib/server/task-schema'
 
-export { TASKS_IDEMPOTENCY_TABLE, TASKS_TABLE }
+export { TASKS_IDEMPOTENCY_TABLE, TASKS_RECEIPTS_TABLE, TASKS_TABLE }
 
 /**
  * PgClient for the demo. Null if DATABASE_URL is empty - the demo
@@ -59,9 +68,17 @@ let activationPromise = null
 let schemaWatch = null
 
 // The forget composer in hooks.ws.js captures this object once at init, while
-// the store behind it is created and destroyed with the runner.
+// the store behind it is created and destroyed with the runner. When the runner
+// is stopped (for example on a schema-ahead rollback), fall back to direct
+// PostgreSQL erasure through pgClient and fail closed if storage is unreachable.
 const idempotencyForget = {
-	purgeUser: (tenantId, userId) => idempotency ? idempotency.purgeUser(tenantId, userId) : 0
+	async purgeUser(tenantId, userId) {
+		if (!env.DATABASE_URL) return 0
+		if (typeof userId !== 'string' || userId.length === 0) return 0
+		if (idempotency) return idempotency.purgeUser(tenantId, userId)
+		if (!pgClient) throw new Error('Job idempotency storage is unavailable')
+		return purgeIdempotencyDirect(pgClient, tenantId ?? null, userId)
+	}
 }
 
 /**
@@ -184,7 +201,8 @@ export function jobsStatus() {
 /**
  * The idempotency store's erasure hook, or null without Postgres. Composed
  * into the forget-store so live.forget can purge a user's cached RPC
- * results; it purges nothing while the runner is stopped.
+ * results; while the runner is stopped it queries PostgreSQL directly and
+ * fails closed if the database cannot service the erasure.
  */
 export function idempotencyStore() {
 	return env.DATABASE_URL ? idempotencyForget : null
@@ -196,12 +214,16 @@ export function destroyTaskInfrastructure() {
 	else stopTasks()
 }
 
-// A stopped runner with configured storage may still have durable receipts.
-// Report an incomplete erasure until the database can service the request.
+// Erase a visitor's tasks and durable receipts. When the runner is stopped
+// (such as during an expand-compatible rollback), query PostgreSQL directly
+// through pgClient; fail closed when storage is unavailable or unqualified
+// legacy rows remain.
 export const taskReceiptForget = {
 	async purgeUser(tenantId, userId) {
 		if (!env.DATABASE_URL) return 0
-		if (!tasks) throw new Error('Job receipt storage is unavailable')
-		return tasks.purgeUser(tenantId, userId)
+		if (typeof userId !== 'string' || userId.length === 0) return 0
+		if (tasks) return tasks.purgeUser(tenantId, userId)
+		if (!pgClient) throw new Error('Job receipt storage is unavailable')
+		return purgeTaskIdentityDirect(pgClient, tenantId, userId)
 	}
 }
