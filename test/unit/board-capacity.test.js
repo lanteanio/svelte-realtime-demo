@@ -42,3 +42,17 @@ test('fallback accounting rejects multibyte growth atomically and returns capaci
 	budget.change('note',null,unicode)
 	assert.equal(budget.samples().find(x=>x.kind==='fleet').notes,2)
 })
+
+test('fallback accounting exempts visitor:legacy from the visitor cap while enforcing board and fleet caps', () => {
+	const limits = { fleet:{boards:3,notes:4,bytes:100000},board:{boards:1,notes:2,bytes:100000},visitor:{boards:1,notes:1,bytes:100000} }
+	const budget = createMemoryBoardCapacity(limits)
+	for (const id of ['b1','b2','b3']) budget.change('board',null,{ board_id:id, capacity_owner:null, title:'t', slug:id, background:'' })
+	assert.throws(()=>budget.change('board',null,{ board_id:'b4', capacity_owner:null, title:'t', slug:'b4', background:'' }),{code:'P0B01',detail:'fleet'})
+	budget.change('note',null,{ board_id:'b1', capacity_owner:null, content:'a', color:'', creator_name:'' })
+	budget.change('note',null,{ board_id:'b1', capacity_owner:null, content:'b', color:'', creator_name:'' })
+	assert.throws(()=>budget.change('note',null,{ board_id:'b1', capacity_owner:null, content:'c', color:'', creator_name:'' }),{code:'P0B01',detail:'board'})
+	assert.equal(budget.samples().find(x=>x.kind==='visitor').boards,0)
+	assert.equal(budget.samples().find(x=>x.kind==='visitor').notes,0)
+	assert.equal(budget.samples().find(x=>x.kind==='fleet').boards,3)
+	assert.equal(budget.samples().find(x=>x.kind==='fleet').notes,2)
+})

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { isIP } from 'node:net'
 
 // An enumerable symbol survives adapter object spreads without appearing in JSON.
@@ -46,6 +46,21 @@ export function attachSourceDigest(identity, digest) {
 export function sourceDigestOf(userData) {
 	const digest = userData?.[sourceKey]
 	return typeof digest === 'string' && digest.length > 0 ? digest : null
+}
+
+/**
+ * Derive a deterministic non-zero version-5-shaped UUID (SHA-256 with version
+ * 5 and RFC 4122 variant bits) from a peer source digest so anonymous sockets
+ * share one UUID-typed storage quota across reconnects without colliding with
+ * random v4 visitor IDs or the detached zero UUID.
+ */
+export function anonymousSourceUuid(digest, namespace = 'anonymous-source') {
+	if (typeof digest !== 'string' || !digest) throw new TypeError('Source digest required')
+	const bytes = createHash('sha256').update(`${namespace}:${digest}`).digest().subarray(0, 16)
+	bytes[6] = (bytes[6] & 0x0f) | 0x50
+	bytes[8] = (bytes[8] & 0x3f) | 0x80
+	const hex = bytes.toString('hex')
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
 export function anonymousRpcIdentity(identity, digest) {

@@ -43,7 +43,7 @@ export function issuedIdentityCookie(setCookie) {
  */
 export async function connect(baseURL, cookie, sockets) {
 	const address = toWebSocketURL(baseURL)
-	const ws = new WebSocket(address, { origin: toHandshakeOrigin(address), headers: { Cookie: cookie }, handshakeTimeout: 10_000 })
+	const ws = new WebSocket(address, { origin: toHandshakeOrigin(address), ...(cookie ? { headers: { Cookie: cookie } } : {}), handshakeTimeout: 10_000 })
 	sockets.push(ws)
 	/** @type {string[]} */
 	const frames = []

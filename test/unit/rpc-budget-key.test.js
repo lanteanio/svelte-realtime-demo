@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { anonymousRpcIdentity, attachSourceDigest, rpcBudgetKey, sourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
+import { anonymousRpcIdentity, anonymousSourceUuid, attachSourceDigest, rpcBudgetKey, sourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 
 function storage() {
 	const keys = new Map()
@@ -51,4 +51,17 @@ test('proxy-derived sources require a configured direct-peer allowlist', async (
 	const trusted = { ...unsafe, TRUSTED_PROXIES: '127.0.0.1/32' }
 	assert.equal(await sourceDigest(shared, 'secret', '192.0.2.1', unsafe), await sourceDigest(shared, 'secret', '192.0.2.2', unsafe))
 	assert.notEqual(await sourceDigest(shared, 'secret', '192.0.2.1', trusted), await sourceDigest(shared, 'secret', '192.0.2.2', trusted))
+})
+
+test('anonymousSourceUuid derives a deterministic non-zero v5 UUID per source and namespace', () => {
+	const a = anonymousSourceUuid('a'.repeat(64), 'board-capacity')
+	const b = anonymousSourceUuid('a'.repeat(64), 'board-capacity')
+	const otherSource = anonymousSourceUuid('b'.repeat(64), 'board-capacity')
+	const otherNs = anonymousSourceUuid('a'.repeat(64), 'other-scope')
+	assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+	assert.equal(a, b)
+	assert.notEqual(a, otherSource)
+	assert.notEqual(a, otherNs)
+	assert.notEqual(a, '00000000-0000-0000-0000-000000000000')
+	assert.throws(() => anonymousSourceUuid(''), TypeError)
 })

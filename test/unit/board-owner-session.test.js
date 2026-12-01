@@ -2,16 +2,22 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { LiveError } from 'svelte-realtime/server'
+import { anonymousRpcIdentity, anonymousSourceUuid, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 
 const file = new URL('../../src/lib/server/board-owner-session.js',import.meta.url)
 const body = (await readFile(file,'utf8')).replace(/^import .*$/gm,'').replace('export function','function')
-function fixture({ anonymous = false, lookup = async ()=>'id', status = 'ready' } = {}) {
+function fixture({ id = 'id', anonymous = false, source = 'a'.repeat(64), lookup = async ()=>id, status = 'ready' } = {}) {
 	let revoked = false
-	const visitor = { id:'id', anonymous }
-	const bind = new Function('LiveError','redis','identitySessionKey','sessionRevocation','sessionOf', body + '; return boardOwnerBinding')(
-		LiveError,{redis:{status,hget:lookup}},sid=>'session:'+sid,{refuses:()=>revoked},()=>anonymous ? null : 'sid'
+	const visitor = anonymous
+		? (source ? anonymousRpcIdentity({ id }, source) : { id, anonymous: true })
+		: { id, anonymous: false }
+	const bind = new Function(
+		'LiveError','redis','identitySessionKey','sessionRevocation','anonymousSourceUuid','sourceDigestOf','sessionOf',
+		body + '; return boardOwnerBinding'
+	)(
+		LiveError,{redis:{status,hget:lookup}},sid=>'session:'+sid,{refuses:()=>revoked},anonymousSourceUuid,sourceDigestOf,()=>anonymous ? null : 'sid'
 	)
-	const ctx = { user:{id:'id'},ws:{getUserData:()=>visitor} }
+	const ctx = { user:{id},ws:{getUserData:()=>visitor} }
 	return { bind:()=>bind(ctx), revoke:()=>{ revoked=true } }
 }
 test('new ownership checks the authoritative session and rechecks local revocation after its read', async () => {
@@ -25,8 +31,15 @@ test('new ownership checks the authoritative session and rechecks local revocati
 	await assert.rejects(verify,{code:'UNAUTHENTICATED'})
 	await assert.rejects(fixture({lookup:async()=>null}).bind().verifyActive(),{code:'UNAUTHENTICATED'})
 	await assert.rejects(fixture({status:'reconnecting'}).bind().verifyActive(),{code:'UNAVAILABLE'})
-	const local = fixture({anonymous:true,lookup:()=>{ throw new Error('no Redis read for a local identity') }})
-	await local.bind().verifyActive()
+	const local = fixture({id:'ephemeral-1',anonymous:true,source:'1'.repeat(64),lookup:()=>{ throw new Error('no Redis read for a local identity') }})
+	const reconnected = fixture({id:'ephemeral-2',anonymous:true,source:'1'.repeat(64),lookup:()=>{ throw new Error('no Redis read for a local identity') }})
+	const otherSource = fixture({id:'ephemeral-3',anonymous:true,source:'2'.repeat(64)})
+	const firstAnon = local.bind()
+	assert.equal(firstAnon.ownerId, reconnected.bind().ownerId)
+	assert.notEqual(firstAnon.ownerId, 'ephemeral-1')
+	assert.notEqual(firstAnon.ownerId, otherSource.bind().ownerId)
+	await firstAnon.verifyActive()
+	assert.throws(()=>fixture({anonymous:true,source:null}).bind(),{code:'UNAUTHENTICATED'})
 	local.revoke()
 	assert.throws(()=>local.bind(),{code:'UNAUTHENTICATED'})
 })

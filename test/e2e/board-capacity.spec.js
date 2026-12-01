@@ -79,3 +79,43 @@ test('Forget detaches the creator quota stamps and retains shared notes from bot
 		finally { await db.end() }
 	}
 })
+
+test('cookie-less reconnect churn shares one anonymous source quota without collapsing cookie-backed visitors', async ({ playwright, baseURL }) => {
+	test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable local PostgreSQL harness')
+	const url = new URL(process.env.DATABASE_URL)
+	expect(['127.0.0.1', 'localhost', '[::1]']).toContain(url.hostname)
+	const db = new pg.Pool({ connectionString: url.href })
+	const sockets = []
+	const slugs = []
+	try {
+		for (let index = 0; index < 8; index++) {
+			const anon = await connect(baseURL, '', sockets)
+			const created = await callRpc(anon.ws, 'boards/createBoard', ['Anon churn ' + index], { idempotencyKey: crypto.randomUUID() })
+			slugs.push(created.slug)
+			anon.ws.close()
+		}
+		const owners = (await db.query('SELECT DISTINCT capacity_owner FROM board WHERE slug = ANY($1::text[])', [slugs])).rows
+		expect(owners).toHaveLength(1)
+		expect(owners[0].capacity_owner).toBeTruthy()
+		expect(owners[0].capacity_owner).not.toBe('00000000-0000-0000-0000-000000000000')
+
+		const forgetter = await connect(baseURL, '', sockets)
+		const forgotten = await callRpc(forgetter.ws, 'demos/forget/forgetMe', [])
+		expect(forgotten.ok).toBe(true)
+		expect(forgotten.surfaces.boardCapacityOwner).toBe(0)
+		forgetter.ws.close()
+
+		const ninth = await connect(baseURL, '', sockets)
+		await expect(callRpc(ninth.ws, 'boards/createBoard', ['Anon churn 8'], { idempotencyKey: crypto.randomUUID() }))
+			.rejects.toMatchObject({ code: 'FULL' })
+
+		const identified = await connect(baseURL, await visitor(playwright, baseURL), sockets)
+		const separate = await callRpc(identified.ws, 'boards/createBoard', ['Identified behind same source'], { idempotencyKey: crypto.randomUUID() })
+		slugs.push(separate.slug)
+		expect(separate.slug).toBeTruthy()
+	} finally {
+		for (const socket of sockets) socket.terminate()
+		try { if (slugs.length) await db.query('DELETE FROM board WHERE slug = ANY($1::text[])', [slugs]) }
+		finally { await db.end() }
+	}
+})

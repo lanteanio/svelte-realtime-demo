@@ -183,23 +183,27 @@ test.describe('FAB arrangements on a large board', () => {
 		}
 	}
 
-	/** A new board holding the seeded notes, all at 200,200, open in `page`. */
-	async function seededBoard(page) {
+	/** Charge seeded notes to the board creator and retire the fixture after the check. */
+	async function withSeededBoard(page, verify) {
 		const path = await createBoard(page, `FAB Large ${Date.now()}`);
 		const slug = path.split('/').pop();
-		await query(`
-			INSERT INTO note (board_id, content, x, y, color, creator_name, z_index)
-			SELECT b.board_id, '', 200, 200,
-			       CASE WHEN g <= $2 THEN '#fef08a' ELSE '#bfdbfe' END,
-			       CASE WHEN g <= $2 THEN 'Bulk Author' ELSE 'Author ' || g END,
-			       0
-			  FROM board AS b, generate_series(1, $2::int + $3::int) AS g
-			 WHERE b.slug = $1
-		`, [slug, BULK, AUTHORS]);
-		await page.goto(path);
-		await waitForBoardReady(page);
-		await expect(getNotes(page)).toHaveCount(BULK + AUTHORS);
-		return slug;
+		try {
+			await query(`
+				INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner)
+				SELECT b.board_id, '', 200, 200,
+				       CASE WHEN g <= $2 THEN '#fef08a' ELSE '#bfdbfe' END,
+				       CASE WHEN g <= $2 THEN 'Bulk Author' ELSE 'Author ' || g END,
+				       0, b.capacity_owner
+				  FROM board AS b, generate_series(1, $2::int + $3::int) AS g
+				 WHERE b.slug = $1 AND b.capacity_owner IS NOT NULL
+			`, [slug, BULK, AUTHORS]);
+			await page.goto(path);
+			await waitForBoardReady(page);
+			await expect(getNotes(page)).toHaveCount(BULK + AUTHORS);
+			await verify(slug);
+		} finally {
+			await query('DELETE FROM board WHERE slug = $1', [slug]);
+		}
 	}
 
 	const storedPositions = async (slug) => new Set((await query(`
@@ -213,17 +217,18 @@ test.describe('FAB arrangements on a large board', () => {
 	for (const label of ['Re-arrange by color', 'Group by author']) {
 		test(`${label} gives every note a place of its own`, async ({ page }) => {
 			test.setTimeout(90_000);
-			const slug = await seededBoard(page);
-			const pageErrors = [];
-			page.on('pageerror', (error) => pageErrors.push(error));
+			await withSeededBoard(page, async (slug) => {
+				const pageErrors = [];
+				page.on('pageerror', (error) => pageErrors.push(error));
 
-			await clickFabAction(page, label);
-			// Seeded on one spot, so a distinct position per note is the layout
-			// having been written: an arrangement that fails writes nothing.
-			await expect.poll(() => storedPositions(slug), { timeout: 15_000, message: 'stored positions' }).toBe(BULK + AUTHORS);
-			await expect.poll(() => shownPositions(page), { timeout: 15_000, message: 'positions on the page' }).toBe(BULK + AUTHORS);
-			await expect(page.getByTestId('arrange-error')).toHaveCount(0);
-			expect(pageErrors).toEqual([]);
+				await clickFabAction(page, label);
+				// Seeded on one spot, so a distinct position per note is the layout
+				// having been written: an arrangement that fails writes nothing.
+				await expect.poll(() => storedPositions(slug), { timeout: 15_000, message: 'stored positions' }).toBe(BULK + AUTHORS);
+				await expect.poll(() => shownPositions(page), { timeout: 15_000, message: 'positions on the page' }).toBe(BULK + AUTHORS);
+				await expect(page.getByTestId('arrange-error')).toHaveCount(0);
+				expect(pageErrors).toEqual([]);
+			});
 		});
 	}
 

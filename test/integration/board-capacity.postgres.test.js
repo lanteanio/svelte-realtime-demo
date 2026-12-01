@@ -210,3 +210,29 @@ test('an in-flight older deletion moves the ownership stamp before Forget detach
 		assert.equal((await count('visitor:'+owner)).bytes,0)
 	} finally { await older.query('ROLLBACK'); older.release() }
 })
+
+test('unowned legacy writers bypass the visitor cap while remaining bounded by board and fleet caps', async () => {
+	await pool.query("UPDATE board_capacity_limit SET boards=1,notes=2 WHERE kind='visitor'")
+	await pool.query("UPDATE board_capacity_limit SET notes=3 WHERE kind='board'")
+	await pool.query("UPDATE board_capacity_limit SET boards=3,notes=4 WHERE kind='fleet'")
+	const first = await board(null)
+	const second = await board(null)
+	const third = await board(null)
+	await assert.rejects(board(null), { code: 'P0B01', detail: 'fleet' })
+	await note(first, null, 'one')
+	await note(first, null, 'two')
+	await note(first, null, 'three')
+	await assert.rejects(note(first, null, 'four'), { code: 'P0B01', detail: 'board' })
+	await note(second, null, 'four')
+	await assert.rejects(note(third, null, 'five'), { code: 'P0B01', detail: 'fleet' })
+	assert.equal((await count('visitor:legacy')).boards, 3)
+	assert.equal((await count('visitor:legacy')).notes, 4)
+	const samples = await app.boardCapacitySamples()
+	assert.deepEqual(samples.find(x => x.kind === 'visitor'), {
+		kind: 'visitor', boards: 0, notes: 0, bytes: 0,
+		limits: { boards: 1, notes: 2, bytes: BOARD_LIMITS.visitor.bytes }
+	})
+	assert.equal(samples.find(x => x.kind === 'fleet').boards, 3)
+	assert.equal(samples.find(x => x.kind === 'fleet').notes, 4)
+	assert.equal(samples.find(x => x.kind === 'board').notes, 3)
+})

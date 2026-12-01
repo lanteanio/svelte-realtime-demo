@@ -103,13 +103,17 @@ async function boardTransaction(write) {
 	} finally { client.release() }
 }
 
+// Advisory-lock namespace serializing per-owner board/note quota writes with
+// Forget me detachment without colliding with other pg_advisory_xact_lock keys.
+const BOARD_OWNER_LOCK_NS = 2271
+
 // Check the session after any previous erasure of this owner and before
 // taking shared storage locks. A later erasure waits for this write to commit.
 async function withBoardOwner(ownerId, verifyActive, write) {
 	if (!ownerId) return write(pool)
 	return boardTransaction(async client => {
 		await client.query("SET LOCAL lock_timeout = '2s'")
-		await client.query('SELECT pg_advisory_xact_lock(2271, hashtext($1))', [ownerId])
+		await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [BOARD_OWNER_LOCK_NS, ownerId])
 		if (verifyActive) await verifyActive()
 		return write(client)
 	})
@@ -606,7 +610,8 @@ export async function boardCapacitySamples() {
 	const rows = await sql(`
 		SELECT l.kind, l.boards AS board_cap, l.notes AS note_cap, l.bytes AS byte_cap,
 		       coalesce(max(u.boards), 0) AS boards, coalesce(max(u.notes), 0) AS notes, coalesce(max(u.bytes), 0) AS bytes
-		  FROM board_capacity_limit l LEFT JOIN board_capacity_usage u ON split_part(u.scope, ':', 1) = l.kind
+		  FROM board_capacity_limit l LEFT JOIN board_capacity_usage u
+		    ON split_part(u.scope, ':', 1) = l.kind AND u.scope <> 'visitor:legacy'
 		 GROUP BY l.kind, l.boards, l.notes, l.bytes
 	`)
 	return rows.map(row => ({ kind: row.kind, boards: Number(row.boards), notes: Number(row.notes), bytes: Number(row.bytes),

@@ -88,7 +88,10 @@ BEGIN
         ON CONFLICT (scope) DO UPDATE SET boards = u.boards + EXCLUDED.boards,
             notes = u.notes + EXCLUDED.notes, bytes = u.bytes + EXCLUDED.bytes
         RETURNING * INTO used;
-        IF NOT transfer AND (change.boards > 0 OR change.notes > 0 OR change.bytes > 0) THEN
+        -- Unowned rows (pre-migration data and older/rollback writers) share
+        -- visitor:legacy; exempt it from the single-visitor cap while keeping
+        -- board and fleet caps enforced so rollback images stay usable.
+        IF NOT transfer AND change.scope <> 'visitor:legacy' AND (change.boards > 0 OR change.notes > 0 OR change.bytes > 0) THEN
             SELECT * INTO STRICT cap FROM board_capacity_limit WHERE kind = split_part(change.scope, ':', 1);
             IF (change.boards > 0 AND used.boards > cap.boards) OR
                (change.notes > 0 AND used.notes > cap.notes) OR

@@ -42,7 +42,7 @@ export function createMemoryBoardCapacity(limits = BOARD_LIMITS) {
 			const next = empty()
 			for (const metric of dimensions) {
 				next[metric] = current[metric] + delta[metric]
-				if (delta[metric] > 0 && next[metric] > limits[family][metric]) {
+				if (scope !== 'visitor:legacy' && delta[metric] > 0 && next[metric] > limits[family][metric]) {
 					throw Object.assign(new Error('Board storage capacity reached'), { code: 'P0B01', detail: family })
 				}
 			}
@@ -58,6 +58,7 @@ export function createMemoryBoardCapacity(limits = BOARD_LIMITS) {
 		samples() {
 			const maxima = { fleet: empty(), board: empty(), visitor: empty() }
 			for (const [scope, counts] of usage) {
+				if (scope === 'visitor:legacy') continue
 				const family = scope.split(':', 1)[0]
 				for (const metric of dimensions) maxima[family][metric] = Math.max(maxima[family][metric], counts[metric])
 			}

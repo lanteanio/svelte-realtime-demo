@@ -1,20 +1,22 @@
 import { LiveError } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { identitySessionKey, sessionRevocation } from '$lib/server/identity-session'
+import { anonymousSourceUuid, sourceDigestOf } from '$lib/server/rpc-budget-key'
 import { sessionOf } from '$lib/server/session-revocation'
 
 /** Called immediately before a storage write, including each slug retry. */
 export function boardOwnerBinding(ctx) {
 	const visitor = ctx.ws.getUserData()
 	const sid = sessionOf(visitor)
+	const source = sid ? null : sourceDigestOf(visitor)
 	function checkLocal() {
-		if (!ctx.user?.id || visitor.id !== ctx.user.id || (!sid && visitor.anonymous !== true) || sessionRevocation.refuses(ctx.ws)) {
+		if (!ctx.user?.id || visitor.id !== ctx.user.id || (!sid && (visitor.anonymous !== true || !source)) || sessionRevocation.refuses(ctx.ws)) {
 			throw new LiveError('UNAUTHENTICATED', 'Your session has ended.')
 		}
 	}
 	checkLocal()
 	return {
-		ownerId: ctx.user.id,
+		ownerId: sid ? ctx.user.id : anonymousSourceUuid(source, 'board-capacity'),
 		async verifyActive() {
 			checkLocal()
 			if (!sid) return
