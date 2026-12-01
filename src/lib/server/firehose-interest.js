@@ -8,19 +8,25 @@
  * watches costs one in-memory read per tick, and an observer on any replica
  * wakes it with that replica's next broadcast.
  *
- * While the Redis breaker is not healthy, or the aggregator has not managed to
- * subscribe yet, the answer is yes: the firehose then runs exactly as it would
- * without this gate.
+ * On the cron leader, while the Redis breaker is not healthy or the aggregator
+ * has not managed to subscribe yet, `observed()` returns true so the firehose
+ * fails open and runs as it would without this gate.
  *
  * A worker joins the aggregator when it gets its first observer or is asked
- * as the leader. Once joined it checks every IDLE_LEAVE_MS and leaves when it
- * has had no observer and has not been asked for at least that long, so an
- * idle cluster carries the aggregator on the leader alone. It never leaves
- * while a join is still in flight: the aggregator resets itself synchronously
- * on deactivate, so a later join always starts from a clean slate.
+ * as the leader. On a non-leader worker whose join fails while it still has
+ * observers, the join retries with bounded backoff (RETRY_BASE_MS up to
+ * RETRY_MAX_MS) until the worker subscribes or its last observer leaves, so
+ * watchers on a non-leader replica are reported once Redis recovers without
+ * waiting for another subscribe. Once joined it checks every IDLE_LEAVE_MS and
+ * leaves when it has had no observer and has not been asked for at least that
+ * long, so an idle cluster carries the aggregator on the leader alone. It never
+ * leaves while a join is still in flight: the aggregator resets itself
+ * synchronously on deactivate, so a later join always starts from a clean slate.
  */
 
 const IDLE_LEAVE_MS = 10_000
+const RETRY_BASE_MS = 1_000
+const RETRY_MAX_MS = 5_000
 
 /**
  * @param {{
@@ -45,24 +51,58 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 	/** @type {Promise<void> | null} */
 	let activation = null
 	let subscribed = false
+	/** @type {any} */
+	let lastPlatform = null
 	// The last time this worker was asked as the leader or lost its last
 	// observer. While it has observers it is busy regardless.
 	let lastBusy = -Infinity
 	/** @type {ReturnType<typeof setTimeout> | null} */
 	let idleCheck = null
+	/** @type {ReturnType<typeof setTimeout> | null} */
+	let retryTimer = null
+	let retryDelay = RETRY_BASE_MS
+
+	function clearRetry() {
+		if (!retryTimer) return
+		clearTimeout(retryTimer)
+		retryTimer = null
+	}
+
+	function scheduleRetry() {
+		if (retryTimer || subscribed || activation || observersHere() === 0 || !lastPlatform) return
+		const wait = retryDelay
+		retryDelay = Math.min(RETRY_MAX_MS, retryDelay * 2)
+		retryTimer = setTimeout(() => {
+			retryTimer = null
+			if (subscribed || activation || observersHere() === 0 || !lastPlatform) return
+			activate(lastPlatform)
+		}, wait)
+		retryTimer.unref?.()
+	}
 
 	function activate(platform) {
-		if (activation || !platform) return
+		if (platform) lastPlatform = platform
+		if (activation || subscribed || !lastPlatform) return
+		clearRetry()
 		/** @type {Promise<void>} */
-		const attempt = aggregator.activate(platform).then(
+		let started
+		try {
+			started = Promise.resolve(aggregator.activate(lastPlatform))
+		} catch (error) {
+			started = Promise.reject(error)
+		}
+		const attempt = started.then(
 			() => {
 				if (activation !== attempt) return
 				subscribed = true
+				retryDelay = RETRY_BASE_MS
+				clearRetry()
 				scheduleIdleCheck()
 			},
 			(error) => {
 				if (activation === attempt) activation = null
 				onError(error)
+				if (!subscribed && !activation && observersHere() > 0) scheduleRetry()
 			}
 		)
 		activation = attempt
@@ -89,6 +129,9 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 		}
 		activation = null
 		subscribed = false
+		lastPlatform = null
+		clearRetry()
+		retryDelay = RETRY_BASE_MS
 		aggregator.deactivate().catch(onError)
 	}
 
@@ -106,19 +149,26 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 			return {
 				hooks: {
 					onSubscribe(ctx, topic) {
-						activate(ctx?.platform)
 						topics.set(topic, (topics.get(topic) ?? 0) + 1)
+						if (ctx?.platform) lastPlatform = ctx.platform
+						if (!retryTimer) activate(ctx?.platform)
 					},
 					onUnsubscribe(_ctx, topic, remaining) {
 						const others = Number(remaining)
 						if (others > 0) topics.set(topic, others)
 						else topics.delete(topic)
-						if (observersHere() === 0) lastBusy = now()
+						if (observersHere() === 0) {
+							lastBusy = now()
+							clearRetry()
+							retryDelay = RETRY_BASE_MS
+							if (!subscribed && !activation) lastPlatform = null
+						}
 					}
 				},
 				/** Whether anyone in the cluster watches this firehose. */
 				observed(ctx) {
 					lastBusy = now()
+					clearRetry()
 					activate(ctx?.platform)
 					if (!subscribed || breaker.state !== 'healthy') return true
 					return aggregator.subscribersOf(name) > 0

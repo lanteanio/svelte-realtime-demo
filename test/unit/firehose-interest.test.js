@@ -8,6 +8,8 @@ import { createFirehoseInterest } from '../../src/lib/server/firehose-interest.j
 function harness({ breakerState = 'healthy', failActivation = 0 } = {}) {
 	const remote = new Map()
 	const calls = { activate: 0, deactivate: 0 }
+	const broadcasts = []
+	const platforms = []
 	const errors = []
 	const breaker = { state: breakerState }
 	const held = []
@@ -15,7 +17,7 @@ function harness({ breakerState = 'healthy', failActivation = 0 } = {}) {
 	let subjects = () => []
 	let failuresLeft = failActivation
 	const h = {
-		remote, calls, errors, breaker,
+		remote, calls, broadcasts, platforms, errors, breaker,
 		holding: false,
 		subjects: () => subjects(),
 		release() { for (const resolve of held.splice(0)) resolve() },
@@ -28,13 +30,15 @@ function harness({ breakerState = 'healthy', failActivation = 0 } = {}) {
 		createAggregator: (fromWorker) => {
 			subjects = fromWorker
 			return {
-				async activate() {
+				async activate(platform) {
 					calls.activate++
+					platforms.push(platform)
 					if (failuresLeft > 0) {
 						failuresLeft--
 						throw new Error('SUBSCRIBE failed')
 					}
 					if (h.holding) await new Promise((resolve) => held.push(resolve))
+					broadcasts.push(subjects())
 				},
 				async deactivate() { calls.deactivate++ },
 				subscribersOf(topic) {
@@ -205,4 +209,110 @@ test('an idle check never tears down a join that is still in flight', async (t) 
 	assert.deepEqual(h.subjects(), [{ topic: 'demos:topk', count: 1 }])
 	h.advance(30_000)
 	assert.equal(h.calls.deactivate, 0, 'a worker with an observer stays joined')
+})
+
+test('a non-leader whose onSubscribe join fails retries until subscribed without another subscribe', async (t) => {
+	fakeTimers(t)
+	const h = harness({ failActivation: 2 })
+	const topk = h.interest.firehose('demos:topk')
+	// Only onSubscribe runs on a non-leader; observed() is never called here.
+	topk.hooks.onSubscribe(ctx, 'demos:topk:last10s')
+	await settle()
+	assert.equal(h.calls.activate, 1)
+	assert.equal(h.errors.length, 1)
+
+	// First retry at 1s fails too (failActivation: 2).
+	h.advance(1_000)
+	await settle()
+	assert.equal(h.calls.activate, 2)
+	assert.equal(h.errors.length, 2)
+
+	// Second retry backs off to 2s and succeeds without any second subscribe.
+	h.advance(1_000)
+	await settle()
+	assert.equal(h.calls.activate, 2, 'must wait for the backed-off retry window')
+	h.advance(1_000)
+	await settle()
+	assert.equal(h.calls.activate, 3)
+	assert.deepEqual(h.platforms, [ctx.platform, ctx.platform, ctx.platform])
+	assert.deepEqual(h.broadcasts, [[{ topic: 'demos:topk', count: 1 }]])
+	assert.deepEqual(h.subjects(), [{ topic: 'demos:topk', count: 1 }])
+
+	// Once subscribed, idle leave still works after the observer goes away.
+	topk.hooks.onUnsubscribe(ctx, 'demos:topk:last10s', 0)
+	h.advance(20_000)
+	assert.equal(h.calls.deactivate, 1)
+})
+
+test('a pending join retry is cancelled when the last observer leaves', async (t) => {
+	fakeTimers(t)
+	const h = harness({ failActivation: 5 })
+	const topk = h.interest.firehose('demos:topk')
+	topk.hooks.onSubscribe(ctx, 'demos:topk:last10s')
+	await settle()
+	assert.equal(h.calls.activate, 1)
+
+	topk.hooks.onUnsubscribe(ctx, 'demos:topk:last10s', 0)
+	h.advance(60_000)
+	await settle()
+	assert.equal(h.calls.activate, 1, 'an idle non-leader must not keep retrying')
+})
+
+test('subscribes arriving while a retry is scheduled do not stampede activate, and backoff caps at 5s', async (t) => {
+	fakeTimers(t)
+	const h = harness({ failActivation: 5 })
+	const topk = h.interest.firehose('demos:topk')
+	topk.hooks.onSubscribe(ctx, 'demos:topk:last10s')
+	await settle()
+	assert.equal(h.calls.activate, 1)
+
+	// More subscribers while retry is armed reuse the scheduled retry instead of hammering Redis.
+	topk.hooks.onSubscribe(ctx, 'demos:topk:lifetime')
+	topk.hooks.onSubscribe(ctx, 'demos:topk:last1min')
+	await settle()
+	assert.equal(h.calls.activate, 1)
+	assert.deepEqual(h.subjects(), [{ topic: 'demos:topk', count: 3 }])
+
+	// Backoff schedule: 1s, 2s, 4s, 5s (capped), then 5s succeeds.
+	for (const [step, wait] of [[2, 1_000], [3, 2_000], [4, 4_000], [5, 5_000], [6, 5_000]]) {
+		h.advance(wait - 1)
+		await settle()
+		assert.equal(h.calls.activate, step - 1)
+		h.advance(1)
+		await settle()
+		assert.equal(h.calls.activate, step)
+	}
+	assert.equal(h.errors.length, 5)
+	assert.deepEqual(h.subjects(), [{ topic: 'demos:topk', count: 3 }])
+})
+
+test('an in-flight join that rejects after the last observer leaves does not schedule a retry', async (t) => {
+	fakeTimers(t)
+	let rejectInFlight
+	let activateCalls = 0
+	const errors = []
+	let clock = 0
+	const interest = createFirehoseInterest({
+		breaker: { state: 'healthy' },
+		now: () => clock,
+		onError: (e) => errors.push(e),
+		createAggregator: () => ({
+			activate() {
+				activateCalls++
+				return new Promise((_resolve, reject) => { rejectInFlight = reject })
+			},
+			async deactivate() {},
+			subscribersOf() { return 0 }
+		})
+	})
+	const topk = interest.firehose('demos:topk')
+	topk.hooks.onSubscribe(ctx, 'demos:topk:last10s')
+	topk.hooks.onUnsubscribe(ctx, 'demos:topk:last10s', 0)
+	rejectInFlight(new Error('late failure'))
+	await settle()
+	assert.equal(errors.length, 1)
+	clock += 30_000
+	mock.timers.tick(30_000)
+	await settle()
+	assert.equal(activateCalls, 1)
 })

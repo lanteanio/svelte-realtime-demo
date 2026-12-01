@@ -302,7 +302,7 @@ test.describe('cluster: /demos/topk cross-replica', () => {
 			// taken from the lower replica (false pass), and a perfectly healthy
 			// pair can need offset/rate seconds to pass a baseline taken from the
 			// higher one (false failure). Two attempts to hedge this with a
-			// sampled maximum were both unsound; the record is on the card.
+			// sampled maximum were both unsound.
 			// A sound formulation does exist and is worth naming so it is not
 			// mistaken for impossible: if both slices were frozen, every rendered
 			// frame would carry one of exactly two fixed vectors, so observing

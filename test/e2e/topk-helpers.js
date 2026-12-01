@@ -69,11 +69,10 @@ export async function setBias(page, id, opts) {
 // gating straight on the name would burn the full timeout and report a
 // hydration fault for a firehose that had simply not produced an event yet -
 // the exact misattribution this helper exists to prevent. On the passing path
-// it costs nothing - though NOT because every caller has already witnessed
-// live rows: some call sites run it as their first read after a load. What
-// makes it free is that the lifetime slice has no boundary timer and the
-// firehose has been running since process boot, so that panel is non-empty by
-// the time any test opens the page.
+// this wait clears as soon as the firehose wakes for the subscriber and
+// publishes its first lifetime rows (within a couple of seconds on an
+// otherwise idle cluster, or immediately when the lifetime slice already has
+// entries).
 // NOTE ON THE TWO 10s WAITS: the afterEach hooks in both specs derive an exact
 // worst case for themselves and this helper is 20s of it. Raising either
 // timeout pushes those hooks toward their slot, and the arithmetic that would
