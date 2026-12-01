@@ -191,6 +191,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Newly issued HTTP identity sessions now start with a 5-minute probation TTL inside a 3,000-slot unconfirmed pool and per-source retained limits (120 unconfirmed and 1,000 total per source), extending to the 30-day sliding TTL only once a returning request or WebSocket upgrade presents the cookie; `/metrics` adds `demo_identity_sessions_unconfirmed` and `unconfirmed` / `source_capacity` issuance outcomes.
 - The `/demos/forget` trace-log ledger now enforces a per-source visitor share (16 of the 256 fleet visitor slots, keyed by the shared source address digest attached to both cookie-backed and anonymous sockets) so one source minting fresh identities cannot exhaust trace storage for other visitors.
 - Newsroom webhook requests now verify HMAC signatures, timestamps, and story IDs before charging the shared 120/min publish budget; unsigned, forged, or expired requests consume only a separate per-source invalid allowance (20/min keyed by the shared source address digest) and cannot starve legitimate publishes. Scheduled purges also restore any evicted seed stories so the newsroom never remains empty after visitor traffic fills the 24-story cap.
 - Non-leader workers whose firehose-interest aggregator join fails now retry with bounded backoff (1s to 5s) while they still have observers, so their watchers wake the cluster firehose once Redis recovers without waiting for another subscribe.

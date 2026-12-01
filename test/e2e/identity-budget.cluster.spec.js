@@ -28,14 +28,16 @@ test('two replicas charge one anonymous principal and independent cookie-backed 
 		const reply = await fetch(origin + '/metrics', { headers })
 		expect(reply.ok).toBe(true)
 		const text = await reply.text()
-		for (const result of ['source', 'minute', 'capacity']) {
+		for (const result of ['source', 'minute', 'capacity', 'unconfirmed', 'source_capacity']) {
 			expect(text).toContain('demo_identity_session_issuance_total{result="' + result + '"}')
 		}
 		const created = text.match(/^demo_identity_session_issuance_total\{result="created"\} (\d+)$/m)
 		expect(created).toBeTruthy()
 		const active = text.match(/^demo_identity_sessions (\d+)$/m)
 		expect(active).toBeTruthy()
-		return { created: Number(created[1]), active: Number(active[1]) }
+		const unconfirmed = text.match(/^demo_identity_sessions_unconfirmed (\d+)$/m)
+		expect(unconfirmed).toBeTruthy()
+		return { created: Number(created[1]), active: Number(active[1]), unconfirmed: Number(unconfirmed[1]) }
 	}
 	try {
 		const before = await issuance(origins[0])
@@ -48,8 +50,8 @@ test('two replicas charge one anonymous principal and independent cookie-backed 
 			cookies.push(header.split(';', 1)[0])
 		}
 		expect(cookies[0]).not.toBe(cookies[1])
-		const after = { created: before.created + 2, active: before.active + 2 }
-		for (const origin of origins) await expect.poll(() => issuance(origin)).toEqual(after)
+		const afterIssue = { created: before.created + 2, active: before.active + 2, unconfirmed: before.unconfirmed + 2 }
+		for (const origin of origins) await expect.poll(() => issuance(origin)).toEqual(afterIssue)
 
 		const secret = client.key('identity-source-secret')
 		expect(await client.redis.exists(secret)).toBe(1)
@@ -70,7 +72,9 @@ test('two replicas charge one anonymous principal and independent cookie-backed 
 		expect((await visit(origins[1], cookies[0])).id).toBe(ownerA.id)
 		expect(await balance(ownerA)).toBe(remaining - 1)
 		expect(await balance(ownerB)).toBe(remaining)
-		expect(await issuance(origins[1])).toEqual(after)
+		// Presenting both cookies on WebSocket upgrade promoted them out of probation.
+		const afterConfirm = { created: before.created + 2, active: before.active + 2, unconfirmed: before.unconfirmed }
+		await expect.poll(() => issuance(origins[1])).toEqual(afterConfirm)
 		expect(await balance(source)).toBe(start - 2)
 	} finally { await client.redis.quit() }
 })

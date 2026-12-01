@@ -20,13 +20,25 @@ after(async () => {
 })
 
 async function admit(group, sessionId, userId) {
-	const names = [`${prefix}${group}:session:${sessionId}`, `${prefix}${group}:slots`, `${prefix}${group}:issuance`, prefix + 'sources', prefix + 'results']
+	const srcSlotsPrefix = `${prefix}${group}:src-slots:`
+	const srcUnconfirmedPrefix = `${prefix}${group}:src-unconfirmed:`
+	const names = [
+		`${prefix}${group}:session:${sessionId}`, `${prefix}${group}:slots`, `${prefix}${group}:issuance`,
+		prefix + 'sources', prefix + 'results', `${prefix}${group}:unconfirmed`,
+		`${srcSlotsPrefix}test-peer`, `${srcUnconfirmedPrefix}test-peer`
+	]
 	names.forEach((key) => keys.add(key))
-	assert.equal(await redis.eval(CREATE_SESSION, 5, ...names, 100, 1000, 60, sessionId, userId, 'Visitor', '#112233', 'acme', 'test-peer', 100), 1)
-	return { session: names[0], slots: names[1] }
+	assert.equal(await redis.eval(
+		CREATE_SESSION, 8, ...names,
+		100, 1000, 60, sessionId, userId, 'Visitor', '#112233', 'acme', 'test-peer', 100, 100, 100, 100
+	), 1)
+	return { session: names[0], slots: names[1], unconfirmed: names[5], srcSlotsPrefix, srcUnconfirmedPrefix }
 }
 
-const revoke = (keysOf, sessionId, userId) => redis.eval(REVOKE_SESSION, 2, keysOf.session, keysOf.slots, userId, sessionId)
+const revoke = (keysOf, sessionId, userId) => redis.eval(
+	REVOKE_SESSION, 3, keysOf.session, keysOf.slots, keysOf.unconfirmed,
+	userId, sessionId, keysOf.srcSlotsPrefix, keysOf.srcUnconfirmedPrefix
+)
 
 test('revoking deletes the session and its capacity slot once, and only for its own identity', async () => {
 	const userId = randomUUID()
@@ -34,10 +46,16 @@ test('revoking deletes the session and its capacity slot once, and only for its 
 	assert.equal(await revoke(stored, 'one', randomUUID()), -1)
 	assert.equal(await redis.exists(stored.session), 1, 'another identity leaves the session alone')
 	assert.notEqual(await redis.zscore(stored.slots, 'one'), null)
+	assert.notEqual(await redis.zscore(stored.unconfirmed, 'one'), null)
+	assert.notEqual(await redis.zscore(`${stored.srcSlotsPrefix}test-peer`, 'one'), null)
+	assert.notEqual(await redis.zscore(`${stored.srcUnconfirmedPrefix}test-peer`, 'one'), null)
 
 	assert.equal(await revoke(stored, 'one', userId), 1)
 	assert.equal(await redis.exists(stored.session), 0)
 	assert.equal(await redis.zscore(stored.slots, 'one'), null)
+	assert.equal(await redis.zscore(stored.unconfirmed, 'one'), null)
+	assert.equal(await redis.zscore(`${stored.srcSlotsPrefix}test-peer`, 'one'), null)
+	assert.equal(await redis.zscore(`${stored.srcUnconfirmedPrefix}test-peer`, 'one'), null)
 	assert.equal(await revoke(stored, 'one', userId), 0, 'a repeat finds nothing')
 })
 

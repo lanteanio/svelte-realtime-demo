@@ -20,8 +20,10 @@
  *     bigger) failure mode that the HMAC pattern did not defend against
  *     anyway.
  *
- * Sessions expire after 30 days of inactivity (TTL refreshed on every
- * read). Cookie maxAge mirrors the TTL.
+ * New sessions start in a 5-minute probation window until a returning
+ * request or WebSocket upgrade presents the cookie, which promotes them
+ * to a 30-day sliding expiry (refreshed on every read). Cookie maxAge
+ * matches the 30-day confirmed TTL.
  *
  * @module identity-session
  */
@@ -32,7 +34,19 @@ import { generateIdentity } from '$lib/names'
 import { boundedIntEnv } from '$lib/server/env-int'
 import { isDemoTenant } from '$lib/server/tenants'
 import { isDemoOrg } from '$lib/server/orgs'
-import { CREATE_SESSION, REFRESH_SESSION, REVOKE_SESSION, SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE, SESSION_SOURCE_PER_MINUTE } from '$lib/server/session-admission'
+import {
+	CREATE_SESSION,
+	REFRESH_SESSION,
+	REVOKE_SESSION,
+	SESSION_CAPACITY,
+	SESSION_ISSUANCE_PER_MINUTE,
+	SESSION_PROBATION_TTL_SEC,
+	SESSION_SOURCE_CAPACITY,
+	SESSION_SOURCE_PER_MINUTE,
+	SESSION_SOURCE_UNCONFIRMED_CAPACITY,
+	SESSION_UNCONFIRMED_CAPACITY,
+	UPDATE_SESSION_FIELD
+} from '$lib/server/session-admission'
 import { sourceDigest, anonymousRpcIdentity, attachSourceDigest } from './rpc-budget-key.js'
 import { createSessionRevocation } from '$lib/server/session-revocation'
 
@@ -113,10 +127,15 @@ function validate(hash) {
  * @param {string | undefined | null} sessionId
  * @returns {Promise<{ id: string, name: string, color: string, org: string | null, tenant: string | null } | null>}
  */
+const SRC_SLOTS_PREFIX = 'identity-session-src-slots:'
+const SRC_UNCONFIRMED_PREFIX = 'identity-session-src-unconfirmed:'
+
 export async function lookupSession(sessionId) {
 	if (!sessionId || typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId)) return null
 	const values = await withSessionStore((client) => client.eval(
-		REFRESH_SESSION, 2, fullKey(sessionId), redis.key('identity-session-slots'), SESSION_TTL_SEC, sessionId, SESSION_CAPACITY
+		REFRESH_SESSION, 3,
+		fullKey(sessionId), redis.key('identity-session-slots'), redis.key('identity-session-unconfirmed'),
+		SESSION_TTL_SEC, sessionId, SESSION_CAPACITY, redis.key(SRC_SLOTS_PREFIX), redis.key(SRC_UNCONFIRMED_PREFIX)
 	))
 	const hash = Object.fromEntries(Array.from({ length: values.length / 2 }, (_, i) => [values[i * 2], values[i * 2 + 1]]))
 	if (!hash || Object.keys(hash).length === 0) return null
@@ -178,9 +197,12 @@ export async function createSession(overrides, address = '') {
 	try {
 		const digest = await digestPeer(address)
 		const admitted = await withSessionStore((client) => client.eval(
-			CREATE_SESSION, 5, fullKey(sessionId), redis.key('identity-session-slots'), redis.key('identity-session-issuance'),
+			CREATE_SESSION, 8,
+			fullKey(sessionId), redis.key('identity-session-slots'), redis.key('identity-session-issuance'),
 			redis.key('identity-session-sources'), redis.key('identity-session-results'),
-			SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE, SESSION_TTL_SEC, sessionId, id, name, color, org, digest, SESSION_SOURCE_PER_MINUTE
+			redis.key('identity-session-unconfirmed'), redis.key(SRC_SLOTS_PREFIX + digest), redis.key(SRC_UNCONFIRMED_PREFIX + digest),
+			SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE, SESSION_PROBATION_TTL_SEC, sessionId, id, name, color, org,
+			digest, SESSION_SOURCE_PER_MINUTE, SESSION_UNCONFIRMED_CAPACITY, SESSION_SOURCE_UNCONFIRMED_CAPACITY, SESSION_SOURCE_CAPACITY
 		))
 		if (admitted !== 1) return { sessionId: null, identity }
 	} catch {
@@ -207,19 +229,13 @@ export async function updateSessionField(sessionId, field, value) {
 	try {
 		const key = fullKey(sessionId)
 		// One atomic script refuses to resurrect an expired session, applies
-		// the mutation, and refreshes the sliding TTL.
-		const updated = await withSessionStore((client) => client.eval(`
-			if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-			local time = redis.call('TIME')
-			local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-			redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
-			if not redis.call('ZSCORE', KEYS[2], ARGV[4]) and redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[5]) then return 0 end
-			redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
-			redis.call('EXPIRE', KEYS[1], ARGV[3])
-			redis.call('ZADD', KEYS[2], now + tonumber(ARGV[3]) * 1000, ARGV[4])
-			redis.call('EXPIRE', KEYS[2], ARGV[3])
-			return 1
-		`, 2, key, redis.key('identity-session-slots'), field, value, SESSION_TTL_SEC, sessionId, SESSION_CAPACITY))
+		// the mutation, confirms probation, and refreshes the sliding TTL.
+		const updated = await withSessionStore((client) => client.eval(
+			UPDATE_SESSION_FIELD, 3,
+			key, redis.key('identity-session-slots'), redis.key('identity-session-unconfirmed'),
+			field, value, SESSION_TTL_SEC, sessionId, SESSION_CAPACITY,
+			redis.key(SRC_SLOTS_PREFIX), redis.key(SRC_UNCONFIRMED_PREFIX)
+		))
 		return updated === 1
 	} catch {
 		return false
@@ -249,7 +265,9 @@ export async function sessionExists(sessionId) {
 export async function revokeSession(sessionId, userId) {
 	if (!SESSION_ID_RE.test(sessionId)) return -1
 	return Number(await withSessionStore((client) => client.eval(
-		REVOKE_SESSION, 2, fullKey(sessionId), redis.key('identity-session-slots'), userId, sessionId
+		REVOKE_SESSION, 3,
+		fullKey(sessionId), redis.key('identity-session-slots'), redis.key('identity-session-unconfirmed'),
+		userId, sessionId, redis.key(SRC_SLOTS_PREFIX), redis.key(SRC_UNCONFIRMED_PREFIX)
 	)))
 }
 

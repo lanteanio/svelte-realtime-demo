@@ -18,7 +18,7 @@ export const redis = {
 		async eval(script, keyCount, ...args) {
 			if (availability.failed) throw new Error('Session store unavailable')
 			const [key] = args
-			if (keyCount === 2) return Object.entries(hashes.get(key) ?? {}).flat()
+			if (keyCount === 3) return Object.entries(hashes.get(key) ?? {}).flat()
 			if (availability.full) return 0
 			const [, , , , id, name, color, org] = args.slice(keyCount)
 			hashes.set(key, { id, name, color, org })
