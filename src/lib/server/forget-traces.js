@@ -5,33 +5,60 @@
  */
 export const TRACE_TTL_SECONDS = 3600
 export const TRACE_LIMITS = Object.freeze({
-	rows: 96, bytes: 8192, users: 256, fleetBytes: 1024 * 1024, lifetimeMs: TRACE_TTL_SECONDS * 1000
+	rows: 96, bytes: 8192, users: 256, perSourceUsers: 16, fleetBytes: 1024 * 1024, lifetimeMs: TRACE_TTL_SECONDS * 1000
 })
 const PREFIX = 'demos:forget:'
 export const traceLogKey = (userId) => PREFIX + 'log:' + userId
 
 const LEDGER = `
-local totals, sizes, expires, starts = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
+local totals, sizes, expires, starts, sources, owners = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[6]
 local prefix = ARGV[1]
-local rowCap, byteCap, userCap, fleetCap, lifetime = tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5]), tonumber(ARGV[6])
+local rowCap, byteCap, userCap, fleetCap, lifetime, sourceCap = tonumber(ARGV[2]), tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5]), tonumber(ARGV[6]), tonumber(ARGV[7])
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 
 -- A Redis restart, selective key eviction or a missing index must trigger a
 -- fresh adoption pass before a writer can reserve from an incomplete ledger.
 local size = redis.call('HLEN', sizes)
+local hasSourced = redis.call('HEXISTS', totals, 'sourced') == 1
+local sourced = 0
+if hasSourced then sourced = tonumber(redis.call('HGET', totals, 'sourced')) end
+local sourceEntries = redis.call('HLEN', sources)
+local ownerEntries = redis.call('HLEN', owners)
 if redis.call('HEXISTS', totals, 'cursor') == 0 or redis.call('HEXISTS', totals, 'rows') == 0 or
-	redis.call('HEXISTS', totals, 'bytes') == 0 or size ~= redis.call('ZCARD', expires) or
-	size ~= redis.call('ZCARD', starts) or (size == 0 and tonumber(redis.call('HGET', totals, 'rows')) ~= 0) then
-	redis.call('UNLINK', totals, sizes, expires, starts)
-	redis.call('HSET', totals, 'cursor', '0', 'rows', 0, 'bytes', 0)
+	redis.call('HEXISTS', totals, 'bytes') == 0 or sourced == nil or sourced < 0 or
+	size ~= redis.call('ZCARD', expires) or size ~= redis.call('ZCARD', starts) or
+	(size == 0 and tonumber(redis.call('HGET', totals, 'rows')) ~= 0) or
+	(not hasSourced and (ownerEntries > 0 or sourceEntries > 0)) or
+	ownerEntries ~= sourced or (sourced > 0 and sourceEntries == 0) or
+	(sourced == 0 and sourceEntries > 0) then
+	redis.call('UNLINK', totals, sizes, expires, starts, sources, owners)
+	redis.call('HSET', totals, 'cursor', '0', 'rows', 0, 'bytes', 0, 'sourced', 0)
+elseif not hasSourced then
+	redis.call('HSET', totals, 'sourced', 0)
 end
 
 local function usage(key)
 	local value = redis.call('HGET', sizes, key)
-	if not value then return 0, 0 end
+	local src = redis.call('HGET', owners, key) or ''
+	if not value then return 0, 0, nil, src end
 	local rows, bytes, head = string.match(value, '^(%d+):(%d+):(%x+)$')
-	return tonumber(rows), tonumber(bytes), head
+	return tonumber(rows), tonumber(bytes), head, src
+end
+local function claimSource(key, src)
+	if src == '' then return end
+	redis.call('HSET', owners, key, src)
+	redis.call('HINCRBY', sources, 's:' .. src, 1)
+	redis.call('HINCRBY', totals, 'sourced', 1)
+end
+local function releaseSource(key)
+	local src = redis.call('HGET', owners, key)
+	if not src or src == '' then return end
+	redis.call('HDEL', owners, key)
+	local left = redis.call('HINCRBY', sources, 's:' .. src, -1)
+	if left <= 0 then redis.call('HDEL', sources, 's:' .. src) end
+	local total = redis.call('HINCRBY', totals, 'sourced', -1)
+	if total < 0 then redis.call('HSET', totals, 'sourced', 0) end
 end
 local function forgetUsage(key)
 	local rows, bytes = usage(key)
@@ -39,6 +66,7 @@ local function forgetUsage(key)
 		redis.call('HINCRBY', totals, 'rows', -rows)
 		redis.call('HINCRBY', totals, 'bytes', -bytes)
 	end
+	releaseSource(key)
 	redis.call('HDEL', sizes, key)
 	redis.call('ZREM', expires, key)
 	redis.call('ZREM', starts, key)
@@ -69,9 +97,9 @@ end
 const ADOPT = `
 local function adopt(key)
 	local n = redis.call('LLEN', key)
-	local known, _, head = usage(key)
+	local known, _, head, prevSrc = usage(key)
 	if n == 0 then
-		if known > 0 then forgetUsage(key) end
+		if known > 0 or prevSrc ~= '' then forgetUsage(key) end
 		return
 	end
 	local first = redis.call('LINDEX', key, 0)
@@ -83,6 +111,7 @@ local function adopt(key)
 		if ttl < 0 or now + ttl > previousDeadline then redis.call('PEXPIREAT', key, previousDeadline) end
 		return
 	end
+	local keepSrc = sameLog and prevSrc or ''
 	forgetUsage(key)
 	local born = previousStart or now
 	if not previousStart and first and #first <= byteCap then
@@ -111,22 +140,34 @@ local function adopt(key)
 	redis.call('PEXPIREAT', key, deadline)
 	redis.call('ZADD', expires, deadline, key)
 	redis.call('ZADD', starts, born, key)
+	claimSource(key, keepSrc)
 	charge(key, keep, bytes, keep, bytes)
 end
 `
 // The deploy-side confirmation follows retirement of the final old writer.
-// HSCAN the already charged lists first to reclaim stale reservations.
+// Reclaim orphaned source owners and HSCAN the already charged lists first.
 const BEGIN_ROLLOUT = LEDGER + `return redis.call('HDEL', totals, 'complete', 'cutting')`
 const BEGIN_CUTOVER = LEDGER + `
 if not redis.call('HGET', totals, 'cutting') then
 	redis.call('HDEL', totals, 'ready', 'complete')
-	redis.call('HSET', totals, 'cursor', '0', 'recheck', '0', 'cutting', '1')
+	redis.call('HSET', totals, 'cursor', '0', 'recheckOwners', '0', 'recheck', '0', 'cutting', '1')
 end
 return 1
 `
 const ADOPT_PAGE = LEDGER + ADOPT + `
 if redis.call('HGET', totals, 'ready') then return 1 end
 expireSome()
+local recheckOwners = redis.call('HGET', totals, 'recheckOwners')
+if recheckOwners then
+	local previous = redis.call('HSCAN', owners, recheckOwners, 'COUNT', 16)
+	for i = 1, #previous[2], 2 do
+		local key = previous[2][i]
+		if redis.call('HEXISTS', sizes, key) == 0 then releaseSource(key) end
+	end
+	if previous[1] == '0' then redis.call('HDEL', totals, 'recheckOwners')
+	else redis.call('HSET', totals, 'recheckOwners', previous[1]) end
+	return 0
+end
 local recheck = redis.call('HGET', totals, 'recheck')
 if recheck then
 	local previous = redis.call('HSCAN', sizes, recheck, 'COUNT', 16)
@@ -147,36 +188,44 @@ end
 return 0
 `
 const APPEND = LEDGER + ADOPT + `
-local key = KEYS[5]
-if ARGV[8] == 'session' and redis.call('HGET', KEYS[6], 'id') ~= ARGV[7] then return {-2,0} end
+local key = KEYS[7]
+if ARGV[9] == 'session' and redis.call('HGET', KEYS[8], 'id') ~= ARGV[8] then return {-2,0} end
 if not redis.call('HGET', totals, 'ready') then return {-1,0} end
+local src = ARGV[10]
 expireSome()
 local deadline = tonumber(redis.call('ZSCORE', expires, key))
 if deadline and deadline <= now then releaseExpired(key) end
 adopt(key)
 local rows, bytes = usage(key)
-local added = #ARGV - 8
+local added = #ARGV - 10
 local delta = 0
-for i = 9, #ARGV do delta = delta + #ARGV[i] end
+for i = 11, #ARGV do delta = delta + #ARGV[i] end
+while (rows == 0 and redis.call('ZCARD', expires) >= userCap) or
+	(rows == 0 and src ~= '' and tonumber(redis.call('HGET', sources, 's:' .. src) or '0') >= sourceCap) or
+	tonumber(redis.call('HGET', totals, 'bytes') or '0') + delta > fleetCap do
+	if expireSome() == 0 then break end
+end
 if rows + added > rowCap or bytes + delta > byteCap or
 	(rows == 0 and redis.call('ZCARD', expires) >= userCap) or
+	(rows == 0 and src ~= '' and tonumber(redis.call('HGET', sources, 's:' .. src) or '0') >= sourceCap) or
 	tonumber(redis.call('HGET', totals, 'bytes') or '0') + delta > fleetCap then return {0,rows} end
 if rows == 0 then
 	deadline = now + lifetime
 	redis.call('ZADD', expires, deadline, key)
 	redis.call('ZADD', starts, now, key)
+	claimSource(key, src)
 else
 	deadline = tonumber(redis.call('ZSCORE', expires, key))
 end
-redis.call('RPUSH', key, unpack(ARGV, 9))
+redis.call('RPUSH', key, unpack(ARGV, 11))
 redis.call('PEXPIREAT', key, deadline)
 charge(key, rows + added, bytes + delta, added, delta)
 return {1,rows + added}
 `
 const ERASE = LEDGER + `
-local n = redis.call('LLEN', KEYS[5])
-redis.call('UNLINK', KEYS[5])
-forgetUsage(KEYS[5])
+local n = redis.call('LLEN', KEYS[7])
+redis.call('UNLINK', KEYS[7])
+forgetUsage(KEYS[7])
 return n
 `
 const STATS = LEDGER + `
@@ -189,8 +238,9 @@ return {redis.call('HGET', totals, 'rows') or '0', redis.call('HGET', totals, 'b
 
 export function createTraceLog(client, prefix = PREFIX, limits = TRACE_LIMITS) {
 	const listPrefix = prefix + 'log:'
-	const indexes = ['totals', 'sizes', 'expires', 'starts'].map(suffix => prefix + 'trace-index:' + suffix)
-	const args = [listPrefix, limits.rows, limits.bytes, limits.users, limits.fleetBytes, limits.lifetimeMs]
+	const indexes = ['totals', 'sizes', 'expires', 'starts', 'sources', 'owners'].map(suffix => prefix + 'trace-index:' + suffix)
+	const perSourceUsers = limits.perSourceUsers ?? TRACE_LIMITS.perSourceUsers
+	const args = [listPrefix, limits.rows, limits.bytes, limits.users, limits.fleetBytes, limits.lifetimeMs, perSourceUsers]
 	const run = (script, extraKeys, values = []) =>
 		client.eval(script, indexes.length + extraKeys.length, ...indexes, ...extraKeys, ...args, ...values)
 	let preparing
@@ -209,10 +259,11 @@ export function createTraceLog(client, prefix = PREFIX, limits = TRACE_LIMITS) {
 			await run(BEGIN_CUTOVER, [])
 			await prepare()
 		},
-		async append(userId, sessionKey, rows) {
+		async append(userId, sessionKey, rows, source = 'unknown') {
 			const key = listPrefix + userId
 			const raw = rows.map(row => JSON.stringify(row))
-			const [status, total] = await run(APPEND, [key, sessionKey || key], [userId, sessionKey ? 'session' : '', ...raw])
+			const sourceTag = typeof source === 'string' && source.length > 0 ? source : 'unknown'
+			const [status, total] = await run(APPEND, [key, sessionKey || key], [userId, sessionKey ? 'session' : '', sourceTag, ...raw])
 			return { status, total }
 		},
 		erase: userId => run(ERASE, [listPrefix + userId]),

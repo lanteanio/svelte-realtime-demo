@@ -6,6 +6,8 @@ import { LiveError } from 'svelte-realtime/server'
 import { forgetCouponHolder, HOLDERS_KEY } from '../../src/lib/server/flash-coupons.js'
 import { forgetSeller } from '../../src/lib/server/auction-lots.js'
 import { eraseIdentity } from '../../src/lib/server/forget-cascade.js'
+import { attachSourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
+import { attachSession, sessionOf } from '../../src/lib/server/session-revocation.js'
 import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
 
 const USER = '11111111-1111-4111-8111-111111111111'
@@ -126,4 +128,37 @@ test('a reconnected tab cannot complete an earlier erasure against its new visit
 	const { run, calls } = forgetMeWith({ revoke: async () => {} })
 	await assert.rejects(run('previous-visitor'), { code: 'IDENTITY_CHANGED' })
 	assert.deepEqual(calls, [])
+})
+
+test('leaveTraces forwards the socket peer source digest to traceStore.append', async () => {
+	const source = readFileSync(new URL('../../src/live/demos/forget.js', import.meta.url), 'utf8')
+	const nodes = (/** @type {any} */ (parseAst(source))).body
+	const declaration = nodes.map((node) => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
+		.find((node) => node?.type === 'VariableDeclaration' && node.declarations.some((d) => d.id?.name === 'leaveTraces'))
+	assert.ok(declaration, 'forget.js declares leaveTraces')
+	const body = source.slice(declaration.start, declaration.end)
+	const appended = []
+	const leaveTraces = new Function(
+		'live', 'LiveError', 'sessionOf', 'identitySessionKey', 'sessionRevocation', 'traceStore', 'sourceDigestOf', 'warmTraceStorage', 'recordTraceRefusal',
+		`${body}; return leaveTraces`
+	)(
+		(fn) => fn,
+		LiveError,
+		sessionOf,
+		(sid) => `identity-session:${sid}`,
+		{ refuses: () => false },
+		{ append: async (...args) => { appended.push(args); return { status: 1, total: 3 } } },
+		sourceDigestOf,
+		() => {},
+		() => {}
+	)
+	const digest = 'a'.repeat(64)
+	const visitor = attachSourceDigest(attachSession({ id: USER }, 'AAAAAAAAAAAAAAAAAAAAAA'), digest)
+	const result = await leaveTraces({ user: { id: USER }, ws: { getUserData: () => visitor } })
+	assert.equal(result.ok, true)
+	assert.equal(appended.length, 1)
+	assert.equal(appended[0][0], USER)
+	assert.equal(appended[0][1], 'identity-session:AAAAAAAAAAAAAAAAAAAAAA')
+	assert.equal(appended[0][2].length, 3)
+	assert.equal(appended[0][3], digest)
 })

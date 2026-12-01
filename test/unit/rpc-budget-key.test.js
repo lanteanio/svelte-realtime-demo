@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { anonymousRpcIdentity, rpcBudgetKey, sourceDigest } from '../../src/lib/server/rpc-budget-key.js'
+import { anonymousRpcIdentity, attachSourceDigest, rpcBudgetKey, sourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 
 function storage() {
 	const keys = new Map()
@@ -33,9 +33,16 @@ test('IPv6 aliases and addresses inside a subnet share a source digest', async (
 	assert.notEqual(await digest('2001:db8:1234:abce::1'), await digest('2001:db8:1234:abcd::1'))
 })
 
-test('HTTP-issued identities keep independent budgets behind one address', () => {
-	assert.equal(limitKey({ id: 'one', remoteAddress: '192.0.2.1' }), 'user:one')
-	assert.equal(limitKey({ id: 'two', remoteAddress: '192.0.2.1' }), 'user:two')
+test('HTTP-issued identities keep independent budgets behind one address while carrying their peer source digest', async () => {
+	const shared = storage()
+	const digest = await sourceDigest(shared, 'secret', '192.0.2.1')
+	const one = attachSourceDigest({ id: 'one', remoteAddress: '192.0.2.1' }, digest)
+	const two = attachSourceDigest({ id: 'two', remoteAddress: '192.0.2.1' }, digest)
+	assert.equal(limitKey(one), 'user:one')
+	assert.equal(limitKey(two), 'user:two')
+	assert.equal(sourceDigestOf({ ...one }), digest)
+	assert.equal(sourceDigestOf({ ...two }), digest)
+	assert.ok(!JSON.stringify(one).includes(digest))
 })
 
 test('proxy-derived sources require a configured direct-peer allowlist', async () => {

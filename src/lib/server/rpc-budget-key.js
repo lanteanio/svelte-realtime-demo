@@ -38,8 +38,18 @@ export async function sourceDigest(client, key, address, policy = process.env) {
 	return createHmac('sha256', Buffer.from(secret, 'hex')).update(addressBucket(peer)).digest('hex')
 }
 
+export function attachSourceDigest(identity, digest) {
+	Object.defineProperty(identity, sourceKey, { value: digest, enumerable: true, writable: false, configurable: true })
+	return identity
+}
+
+export function sourceDigestOf(userData) {
+	const digest = userData?.[sourceKey]
+	return typeof digest === 'string' && digest.length > 0 ? digest : null
+}
+
 export function anonymousRpcIdentity(identity, digest) {
-	return { ...identity, anonymous: true, [sourceKey]: digest }
+	return attachSourceDigest({ ...identity, anonymous: true }, digest)
 }
 
 export function rpcBudgetKey(ws) {

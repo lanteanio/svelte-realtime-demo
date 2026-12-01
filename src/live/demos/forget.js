@@ -53,6 +53,7 @@ import { traceLogKey } from '$lib/server/forget-traces'
 import { eraseVisitorTraces as eraseTraceLog, recordTraceRefusal, traceStore, warmTraceStorage } from '$lib/server/forget-trace-metrics'
 import { sessionOf } from '$lib/server/session-revocation'
 import { identitySessionKey, sessionRevocation } from '$lib/server/identity-session'
+import { sourceDigestOf } from '$lib/server/rpc-budget-key'
 import { createChatRooms } from '$lib/server/chat-rooms'
 import { forgetCouponHolder } from '$lib/server/flash-coupons'
 import { forgetSeller } from '$lib/server/auction-lots'
@@ -120,7 +121,7 @@ export const leaveTraces = live(async (ctx) => {
 	// Cookie-less identities live on just this socket. Queue the write on
 	// this process's Redis connection before yielding to a concurrent erasure.
 	if (sessionRevocation.refuses(ctx.ws, 'demos/forget/leaveTraces')) throw new LiveError('UNAUTHENTICATED', 'Your session has ended.')
-	const { status, total } = await traceStore.append(ctx.user.id, sid && identitySessionKey(sid), entries)
+	const { status, total } = await traceStore.append(ctx.user.id, sid && identitySessionKey(sid), entries, sourceDigestOf(visitor) ?? undefined)
 	if (status === -2) throw new LiveError('UNAUTHENTICATED', 'Your session has ended.')
 	if (status === -1) {
 		warmTraceStorage()

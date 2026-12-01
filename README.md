@@ -79,7 +79,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `tenants` | Strict per-connection tenant isolation |
 | `flags` | Feature flags: flip once, everywhere |
 | `alarms` | Durable one-shot timers that survive restarts |
-| `forget` | Right to erasure in every tenant scope, with a per-surface audit. Trace bursts share a 256-visitor, 1 MiB budget. Each visitor can retain up to 96 rows and 8 KiB until one hour after the first write. |
+| `forget` | Right to erasure in every tenant scope, with a per-surface audit. Trace bursts share a 256-visitor, 1 MiB budget with a 16-visitor share per source. Each visitor can retain up to 96 rows and 8 KiB until one hour after the first write. |
 | `privacy` | k-anonymity + differential privacy aggregates |
 | `ops` | The introspection dashboard |
 | `outbound-webhooks` | Sign, retry, dead-letter, replay |

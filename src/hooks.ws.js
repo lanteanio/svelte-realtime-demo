@@ -37,7 +37,7 @@ import { activateTaskInfrastructure, destroyTaskInfrastructure, idempotencyStore
 import { chatIdempotency, checkoutIdempotency, flashIdempotency, offlineIdempotency } from '$lib/server/demo-idempotency'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { startLocalHealthServer, stopLocalHealthServer } from '$lib/server/local-health'
-import { lookupSession, createAnonymousSocket, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
+import { lookupSession, attachPeerSource, createAnonymousSocket, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
 import { attachSession } from '$lib/server/session-revocation'
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
@@ -246,7 +246,7 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 	// was read from, so revoking this identity can delete that session.
 	try {
 		const existing = await lookupSession(raw)
-		if (existing) return attachSession(existing, raw)
+		if (existing) return await attachPeerSource(attachSession(existing, raw), remoteAddress)
 	} catch {
 		// A temporary read failure does not establish that the cookie expired.
 		upgradeRefusals.inc({ reason: 'session_unavailable' })

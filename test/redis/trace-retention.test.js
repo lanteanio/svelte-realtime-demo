@@ -98,7 +98,7 @@ test('an incomplete accounting index is rebuilt before the next write or scrape'
 	const { first, second, prefix } = open({ rows: 4, bytes: 32, users: 1, fleetBytes: 32 })
 	await first.prepare()
 	await first.append('owner', null, ['kept'])
-	for (const family of ['totals', 'sizes', 'starts', 'expires']) {
+	for (const family of ['sources', 'totals', 'sizes', 'starts', 'expires']) {
 		await a.del(prefix + 'trace-index:' + family)
 		assert.equal(await second.stats(), null)
 		assert.equal((await second.append('other', null, ['other'])).status, -1)
@@ -108,6 +108,12 @@ test('an incomplete accounting index is rebuilt before the next write or scrape'
 	assert.equal((await first.append('other', null, ['other'])).status, 0)
 	assert.equal(await first.erase('owner'), 1)
 	assert.equal((await second.append('other', null, ['other'])).status, 1)
+	// Evicting owners while sourced entries exist also forces a rebuild.
+	await a.del(prefix + 'trace-index:owners')
+	assert.equal(await first.stats(), null)
+	assert.equal((await first.append('third', null, ['third'])).status, -1)
+	await first.prepare()
+	assert.equal((await second.stats()).bytes, 7)
 })
 
 test('post-drain reconciliation accounts for late legacy writes and replaced same-length logs', async () => {
@@ -133,4 +139,90 @@ test('post-drain reconciliation accounts for late legacy writes and replaced sam
 	await first.reconcileAfterDrain()
 	assert.equal((await second.stats()).complete, true)
 	assert.equal(await a.pexpiretime(key('a')), replaced.ts + 60000)
+})
+
+test('one source at its visitor-slot share cannot starve a second source, and erasure or expiry frees its slot', async () => {
+	const { first, second, prefix } = open({ rows: 4, bytes: 64, users: 8, perSourceUsers: 3, fleetBytes: 512, lifetimeMs: 1200 })
+	await Promise.all([first.prepare(), second.prepare()])
+
+	// One source minting many fresh identities can hold at most perSourceUsers slots across replicas.
+	const burst = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? first : second).append(`src-a-${i}`, null, ['x'], 'source-a')))
+	const admittedA = burst.filter(r => r.status === 1)
+	assert.equal(admittedA.length, 3)
+	assert.equal(burst.filter(r => r.status === 0).length, 5)
+
+	// A second source can still append its first trace row even though source A is at its limit.
+	assert.equal((await second.append('src-b-0', null, ['y'], 'source-b')).status, 1)
+
+	// An already-admitted visitor from source A can keep appending to its own existing log.
+	const activeA = burst.map((r, i) => r.status === 1 ? `src-a-${i}` : null).filter(Boolean)
+	assert.equal((await first.append(activeA[0], null, ['more'], 'source-a')).status, 1)
+
+	// Erasing one of source A's logs immediately frees one slot for source A.
+	assert.equal(await second.erase(activeA[0]), 2)
+	assert.equal((await first.append('src-a-replacement', null, ['z'], 'source-a')).status, 1)
+	assert.equal((await second.append('src-a-overflow', null, ['z'], 'source-a')).status, 0)
+
+	// While still capped at 3/3, expiry frees source A's slots on its next write.
+	await delay(1300)
+	assert.equal((await second.append('src-a-after-expiry', null, ['fresh'], 'source-a')).status, 1)
+
+	// Selective eviction of the source index forces a clean rebuild rather than silently bypassing caps.
+	await a.del(prefix + 'trace-index:sources')
+	assert.equal((await first.append('src-c-0', null, ['c'], 'source-c')).status, -1)
+	await first.prepare()
+	assert.equal((await first.stats()).users, 1)
+})
+
+test('sizes stays 3-part for rolling compatibility and reconcileAfterDrain heals old-worker erasures', async () => {
+	const { first, second, prefix, key } = open({ rows: 4, bytes: 64, users: 8, perSourceUsers: 2, fleetBytes: 512, lifetimeMs: 60000 })
+	// Seed an existing pre-upgrade ledger (no totals.sourced, no owners/sources hashes) and verify in-place adoption.
+	await first.prepare()
+	await a.hdel(prefix + 'trace-index:totals', 'sourced')
+	assert.equal((await first.append('a-1', null, ['one'], 'source-a')).status, 1)
+	assert.equal((await second.append('a-2', null, ['two'], 'source-a')).status, 1)
+	assert.equal((await first.append('b-1', null, ['three'], 'source-b')).status, 1)
+	assert.equal((await first.append('a-3', null, ['blocked'], 'source-a')).status, 0)
+
+	// Every entry in sizes remains strictly 3-part (rows:bytes:sha1) so earlier workers never fail parsing.
+	const allSizes = await a.hgetall(prefix + 'trace-index:sizes')
+	assert.equal(Object.keys(allSizes).length, 3)
+	for (const value of Object.values(allSizes)) {
+		assert.match(value, /^\d+:\d+:[0-9a-f]{40}$/)
+	}
+
+	// Simulate an older worker erasing a-1 (updating sizes/expires/starts/totals without touching owners/sources).
+	const a1Key = key('a-1')
+	const [rowsStr, bytesStr] = allSizes[a1Key].split(':')
+	await a.unlink(a1Key)
+	await a.hdel(prefix + 'trace-index:sizes', a1Key)
+	await a.zrem(prefix + 'trace-index:expires', a1Key)
+	await a.zrem(prefix + 'trace-index:starts', a1Key)
+	await a.hincrby(prefix + 'trace-index:totals', 'rows', -Number(rowsStr))
+	await a.hincrby(prefix + 'trace-index:totals', 'bytes', -Number(bytesStr))
+
+	// Post-drain reconciliation reclaims the orphaned owner entry and restores source-a's freed slot.
+	await second.reconcileAfterDrain()
+	const stats = await first.stats()
+	assert.equal(stats.complete, true)
+	assert.equal(stats.users, 2)
+	assert.equal(await a.hget(prefix + 'trace-index:sources', 's:source-a'), '1')
+	assert.equal(await a.hlen(prefix + 'trace-index:owners'), 2)
+	assert.equal((await first.append('a-3', null, ['unblocked'], 'source-a')).status, 1)
+	assert.equal((await second.append('a-4', null, ['capped'], 'source-a')).status, 0)
+})
+
+test('expired logs from other sources ahead of a capped source are drained before refusing', async () => {
+	const { first, second } = open({ rows: 4, bytes: 64, users: 40, perSourceUsers: 2, fleetBytes: 4096, lifetimeMs: 700 })
+	await first.prepare()
+	// 20 logs from other sources expire slightly before source-a's 2 logs (> 16 expireSome batch size).
+	for (let i = 0; i < 20; i++) {
+		assert.equal((await first.append(`other-${i}`, null, ['o'], `other-src-${i}`)).status, 1)
+	}
+	await delay(50)
+	assert.equal((await first.append('a-1', null, ['a'], 'source-a')).status, 1)
+	assert.equal((await second.append('a-2', null, ['a'], 'source-a')).status, 1)
+	assert.equal((await first.append('a-3', null, ['a'], 'source-a')).status, 0)
+	await delay(750)
+	assert.equal((await second.append('a-after-batch-drain', null, ['a'], 'source-a')).status, 1)
 })

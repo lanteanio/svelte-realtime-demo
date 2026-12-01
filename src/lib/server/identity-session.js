@@ -33,7 +33,7 @@ import { boundedIntEnv } from '$lib/server/env-int'
 import { isDemoTenant } from '$lib/server/tenants'
 import { isDemoOrg } from '$lib/server/orgs'
 import { CREATE_SESSION, REFRESH_SESSION, REVOKE_SESSION, SESSION_CAPACITY, SESSION_ISSUANCE_PER_MINUTE, SESSION_SOURCE_PER_MINUTE } from '$lib/server/session-admission'
-import { sourceDigest, anonymousRpcIdentity } from './rpc-budget-key.js'
+import { sourceDigest, anonymousRpcIdentity, attachSourceDigest } from './rpc-budget-key.js'
 import { createSessionRevocation } from '$lib/server/session-revocation'
 
 const SESSION_TTL_SEC = 60 * 60 * 24 * 30
@@ -146,6 +146,12 @@ export function createEphemeralIdentity(overrides) {
 
 function digestPeer(address) {
 	return withSessionStore(client => sourceDigest(client, redis.key('identity-source-secret'), address))
+}
+
+/** Attach the peer source digest to an upgraded socket identity. */
+export async function attachPeerSource(identity, address) {
+	const digest = await digestPeer(address)
+	return attachSourceDigest(identity, digest)
 }
 
 /** A socket without a session never creates one. Refuse ambiguous source admission. */

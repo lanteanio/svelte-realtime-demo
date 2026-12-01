@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { availability, hashes } from '../fixtures/identity-redis.js'
-import { rpcBudgetKey } from '../../src/lib/server/rpc-budget-key.js'
+import { rpcBudgetKey, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 import { attachSession, sessionOf } from '../../src/lib/server/session-revocation.js'
 
 // Keep the production session implementation and replace only Redis transport.
@@ -82,12 +82,13 @@ test('a full session store creates no bearer or persistent identity', async () =
 const hookSource = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
 const upgradeSource = hookSource.match(/export async function upgrade\([^]*?^}/m)?.[0]
 assert.ok(upgradeSource, 'upgrade export must be present')
+const upgradeRefusalReasons = []
 const upgrade = runInNewContext(`(${upgradeSource.replace('export ', '')})`, {
 	...sessions,
 	attachSession,
 	env: {},
 	evaluateUpgradeOrigin: () => ({ allowed: true }),
-	upgradeRefusals: { inc() {} },
+	upgradeRefusals: { inc(labels) { upgradeRefusalReasons.push(labels?.reason) } },
 	upgradeOriginPolicy: () => ({})
 })
 
@@ -126,6 +127,8 @@ test('an upgrade with an HTTP-issued session retains its stored identity', async
 		const upgraded = await upgrade({ headers: {}, cookies, remoteAddress: '192.0.2.1' })
 		assert.deepEqual(Object.fromEntries(Object.entries(upgraded)), session.identity)
 		assert.equal(sessionOf(upgraded), session.sessionId, 'the socket keeps the session it was read from')
+		assert.match(sourceDigestOf(upgraded) ?? '', /^[0-9a-f]{64}$/, 'the socket keeps the peer source digest')
+		assert.equal(rpcBudgetKey({ getUserData: () => ({ ...upgraded }) }), `user:${session.identity.id}`)
 	}
 	assert.deepEqual(hashes, before)
 })
@@ -156,6 +159,16 @@ test('a missing source credential refuses a new anonymous upgrade', async () => 
 	try {
 		assert.equal(await upgrade({ headers: {}, cookies: {}, remoteAddress: '192.0.2.1' }), false)
 	} finally { availability.failed = false }
+})
+
+test('a source credential failure after session lookup refuses the upgrade with session_unavailable', async () => {
+	const session = await sessions.createSession(profile)
+	upgradeRefusalReasons.length = 0
+	availability.sourceFailed = true
+	try {
+		assert.equal(await upgrade({ headers: {}, cookies: { identity: session.sessionId }, remoteAddress: '192.0.2.1' }), false)
+		assert.deepEqual(upgradeRefusalReasons, ['session_unavailable'])
+	} finally { availability.sourceFailed = false }
 })
 
 test('HTTP issuance uses the unknown source when the adapter cannot resolve the peer address', async () => {

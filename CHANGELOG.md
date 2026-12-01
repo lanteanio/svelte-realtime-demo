@@ -189,6 +189,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `/demos/forget` trace-log ledger now enforces a per-source visitor share (16 of the 256 fleet visitor slots, keyed by the shared source address digest attached to both cookie-backed and anonymous sockets) so one source minting fresh identities cannot exhaust trace storage for other visitors.
 - Newsroom webhook requests now verify HMAC signatures, timestamps, and story IDs before charging the shared 120/min publish budget; unsigned, forged, or expired requests consume only a separate per-source invalid allowance (20/min keyed by the shared source address digest) and cannot starve legitimate publishes. Scheduled purges also restore any evicted seed stories so the newsroom never remains empty after visitor traffic fills the 24-story cap.
 - Non-leader workers whose firehose-interest aggregator join fails now retry with bounded backoff (1s to 5s) while they still have observers, so their watchers wake the cluster firehose once Redis recovers without waiting for another subscribe.
 - `npm run qualify` now removes any earlier report at `--report` as soon as command-line options are parsed (before scenario, manifest, and tarball validation can exit 2), rejects non-regular or unremovable report paths with exit 2, handles `SIGHUP` like `SIGTERM` (forwarding `SIGTERM` to the child process group for clean teardown), and checks repository dirtiness with `git --no-optional-locks status`.

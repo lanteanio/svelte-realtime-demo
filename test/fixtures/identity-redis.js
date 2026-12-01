@@ -1,12 +1,14 @@
 const strings = new Map()
 export const hashes = new Map()
-export const availability = { failed: false, full: false }
+export const availability = { failed: false, sourceFailed: false, full: false }
 
 export const redis = {
 	key: key => `test:${key}`,
 	redis: {
 		async get(key) {
-			if (availability.failed) throw new Error('Session store unavailable')
+			if (availability.failed || (availability.sourceFailed && key.endsWith('identity-source-secret'))) {
+				throw new Error('Session store unavailable')
+			}
 			return strings.get(key) ?? null
 		},
 		async set(key, value, mode) {
