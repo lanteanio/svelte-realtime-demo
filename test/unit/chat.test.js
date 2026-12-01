@@ -4,11 +4,12 @@ import test from 'node:test'
 import { parseAst } from 'vite'
 import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
 import { ChatIdentityRevokedError, chatRoomKey, validRoomId } from '../../src/lib/server/chat-rooms.js'
+import { anonymousRpcIdentity, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 
 // Evaluate the real module with its imports replaced. The room index itself
 // runs against real Redis in test/redis/chat-rooms.test.js; here it records
 // what the handlers ask of it.
-async function chatModule({ admitted = true, unavailable = false, tenantId = null, failedRemovalScope = undefined } = {}) {
+async function chatModule({ admitted = true, unavailable = false, tenantId = null, failedRemovalScope = undefined, session = null, source = 'a'.repeat(64) } = {}) {
 	const calls = { admits: [], pushes: [], emptied: [], published: [], direct: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const live = Object.assign((handler) => handler, {
@@ -16,9 +17,9 @@ async function chatModule({ admitted = true, unavailable = false, tenantId = nul
 		idempotent: (_options, handler) => handler
 	})
 	const rooms = {
-		admit: async (roomId) => { calls.admits.push(roomId); if (unavailable) throw new Error('test store offline'); return admitted },
-		push: async (roomId, message) => {
-			calls.pushes.push([roomId, JSON.parse(message)])
+		admit: async (roomId, ownerId, auth) => { calls.admits.push([roomId, ownerId, auth]); if (unavailable) throw new Error('test store offline'); return admitted },
+		push: async (roomId, message, ownerId, auth) => {
+			calls.pushes.push([roomId, JSON.parse(message), ownerId, auth])
 			return { admitted, evicted: [JSON.stringify({ id: 'evicted-1', text: 'old message body', userId: 'old-author' })] }
 		},
 		empty: async (roomId) => { calls.emptied.push(roomId); return [JSON.stringify({ id: `${roomId}-1` })] },
@@ -55,19 +56,23 @@ async function chatModule({ admitted = true, unavailable = false, tenantId = nul
 		topicDenial: (topic) => topic === 'demos:chat:private' ? 'FORBIDDEN' : null,
 		redis,
 		createChatRooms: () => rooms, chatRoomKey, validRoomId, ChatIdentityRevokedError,
-		sessionOf: () => null, identitySessionKey: value => value, sessionRevocation: { refuses: () => false }
+		sourceDigestOf,
+		sessionOf: () => session, identitySessionKey: value => value, sessionRevocation: { refuses: () => false }
 	}
-	let source = readFileSync(new URL('../../src/live/demos/chat.js', import.meta.url), 'utf8')
-	for (const item of (/** @type {any} */ (parseAst(source))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
-		source = source.slice(0, item.start) + source.slice(item.end)
+	let sourceCode = readFileSync(new URL('../../src/live/demos/chat.js', import.meta.url), 'utf8')
+	for (const item of (/** @type {any} */ (parseAst(sourceCode))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
+		sourceCode = sourceCode.slice(0, item.start) + sourceCode.slice(item.end)
 	}
 	const key = `chatTest_${crypto.randomUUID()}`
 	globalThis[key] = deps
 	let module
 	try {
-		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
+		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${sourceCode}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	const ctx = { ws: { getUserData: () => ({ anonymous: true }) }, user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, tenantId, publish: publishFor(tenantId), tenant: id => ({ publish: publishFor(id) }) }
+	const userData = session
+		? { id: 'a1111111-1111-4111-8111-111111111111', anonymous: false }
+		: (source ? anonymousRpcIdentity({ id: 'a1111111-1111-4111-8111-111111111111' }, source) : { id: 'a1111111-1111-4111-8111-111111111111', anonymous: true })
+	const ctx = { ws: { getUserData: () => userData }, user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, tenantId, publish: publishFor(tenantId), tenant: id => ({ publish: publishFor(id) }) }
 	return { module, calls, ctx }
 }
 
@@ -90,7 +95,7 @@ test('the room guard refuses malformed ids and rooms past the cap before a join'
 	}
 	assert.deepEqual(open.calls.admits, [])
 	await open.module.chat.guard(open.ctx, 'e2e-chat-room_1')
-	assert.deepEqual(open.calls.admits, ['e2e-chat-room_1'])
+	assert.deepEqual(open.calls.admits.map(([roomId]) => roomId), ['e2e-chat-room_1'])
 
 	const full = await chatModule({ admitted: false })
 	await assert.rejects(full.module.chat.guard(full.ctx, 'one-more-room'), { code: 'FULL' })
@@ -129,7 +134,7 @@ test('one failed retirement delivery is counted and the other audiences still re
 	])
 })
 
-test('purge empties exactly the indexed rooms, each in one call, without walking the keyspace', async () => {
+test('purge empties the rooms returned by takePurgeRooms, publishing removals to every scope without scanning keys', async () => {
 	const { module, calls, ctx } = await chatModule()
 	assert.deepEqual(await module.purge(ctx), { rooms: 4, messages: 4 })
 	assert.deepEqual(calls.emptied, ['general', 'random', 'private', 'e2e-room'])
@@ -157,4 +162,34 @@ test('members-only chat refuses the room guard before recording membership', asy
 	const { module, calls, ctx } = await chatModule()
 	await assert.rejects(module.chat.guard(ctx, 'private'), { code: 'FORBIDDEN' })
 	assert.deepEqual(calls.admits, [])
+})
+
+test('anonymous sockets key chat budgets by source digest while cookie-backed sessions keep their visitor id', async () => {
+	const sourceA = '1'.repeat(64)
+	const sourceB = '2'.repeat(64)
+	const { module, calls, ctx } = await chatModule({ source: sourceA })
+	await module.chat.guard(ctx, 'room-a')
+	await module.sendMessage({ ...ctx, user: { ...ctx.user, id: 'b2222222-2222-4222-8222-222222222222' } }, 'room-a', 'hi')
+	assert.equal(calls.admits[0][1], `anon:${sourceA}`)
+	assert.equal(calls.admits[0][2].sessionKey, null)
+	assert.equal(calls.pushes[0][2], `anon:${sourceA}`)
+	assert.equal(calls.pushes[0][3].sessionKey, null)
+
+	const other = await chatModule({ source: sourceB })
+	await other.module.chat.guard(other.ctx, 'room-b')
+	assert.equal(other.calls.admits[0][1], `anon:${sourceB}`)
+	assert.notEqual(other.calls.admits[0][1], calls.admits[0][1])
+
+	const missingSource = await chatModule({ source: null })
+	await assert.rejects(missingSource.module.chat.guard(missingSource.ctx, 'room-c'), { code: 'UNAUTHENTICATED' })
+	await assert.rejects(missingSource.module.sendMessage(missingSource.ctx, 'room-c', 'hi'), { code: 'UNAUTHENTICATED' })
+	assert.deepEqual([missingSource.calls.admits, missingSource.calls.pushes], [[], []])
+
+	const identified = await chatModule({ session: 'sess-123' })
+	await identified.module.chat.guard(identified.ctx, 'room-d')
+	await identified.module.sendMessage(identified.ctx, 'room-d', 'hello')
+	assert.equal(identified.calls.admits[0][1], identified.ctx.user.id)
+	assert.equal(identified.calls.admits[0][2].sessionKey, 'sess-123')
+	assert.equal(identified.calls.pushes[0][2], identified.ctx.user.id)
+	assert.equal(identified.calls.pushes[0][3].sessionKey, 'sess-123')
 })

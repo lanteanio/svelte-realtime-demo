@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
 import { WebSocket } from 'ws'
+import { CHAT_ROOM_LIMITS } from '../../src/lib/server/chat-rooms.js'
 import { waitForWS } from './helpers.js'
+import { connect } from './visitor-sockets.js'
 import { callRpc } from './ws-rpc.js'
 import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
@@ -285,41 +287,33 @@ test.describe('/demos/chat room names', () => {
 		await expect(page.getByTestId('forbidden-banner')).toHaveCount(0)
 	})
 
-	test('a room refused because the chat is full shows why and disables sending', async ({ page }) => {
-		// Filling the shared room cap here would refuse every other test's fresh
-		// room, so the server's FULL answer to this page's join is played back
-		// instead; the cap itself runs against real Redis in test/redis.
-		const room = freshRoom('full')
-		let refused = 0
-		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
-			const server = ws.connectToServer()
-			ws.onMessage((frame) => {
-				let request
-				try { request = JSON.parse(String(frame)) } catch { request = null }
-				// The client sends the room's data and presence subscribes together
-				// in one batch frame; the server's room guard refuses both.
-				const entries = Array.isArray(request?.batch) ? request.batch : request?.rpc ? [request] : []
-				const joins = entries.filter((entry) => /^demos\/chat\/chat\/__(data|presence)$/.test(entry.rpc) && entry.args?.[0] === room)
-				if (joins.length === 0) return server.send(frame)
-				for (const join of joins) {
-					refused++
-					ws.send(JSON.stringify({ topic: '__rpc', event: join.id, data: { ok: false, code: 'FULL', error: 'The chat room or message allowance is full' } }))
-				}
-				const rest = entries.filter((entry) => !joins.includes(entry))
-				if (rest.length > 0) server.send(JSON.stringify(Array.isArray(request.batch) ? { ...request, batch: rest } : rest[0]))
-			})
-			server.onMessage((frame) => ws.send(frame))
-		})
-		await page.goto(`/demos/chat/${room}`)
-		const banner = page.getByTestId('room-full-banner')
-		await expect(banner).toBeVisible({ timeout: 10_000 })
-		expect(refused).toBeGreaterThan(0)
-		await expect(banner).toContainText('storage is full or being checked')
-		await expect(banner).toContainText('Reload to try again')
-		await expect(banner.getByRole('link', { name: 'room list' })).toHaveAttribute('href', '/demos/chat')
-		await expect(page.getByTestId('message-input')).toBeDisabled()
-		await expect(page.getByTestId('message-input')).toHaveAttribute('placeholder', 'This room is not available')
-		await expect(page.getByTestId('send-button')).toBeDisabled()
-		await expect(page.getByTestId('retry-five-button')).toBeDisabled()
+	test('a room refused because the chat allowance is full shows why and disables sending', async ({ page, baseURL }) => {
+		// Reach this visitor's own per-identity custom-room limit (8 of 200 fleet
+		// rooms) so the ninth room receives a real server FULL refusal without
+		// exhausting the shared fleet cap for other tests.
+		const sockets = []
+		try {
+			await page.goto('/demos/chat')
+			await waitForWS(page)
+			const identity = (await page.context().cookies()).find((cookie) => cookie.name === 'identity')
+			expect(identity).toBeTruthy()
+			const helper = await connect(baseURL, `identity=${identity.value}`, sockets)
+			for (let i = 0; i < CHAT_ROOM_LIMITS.roomsPerIdentity; i++) {
+				await callRpc(helper.ws, 'demos/chat/chat/__data', [freshRoom(`cap-${i}`)], { stream: true })
+			}
+			helper.ws.close()
+			await page.goto(`/demos/chat/${freshRoom('full')}`)
+			const banner = page.getByTestId('room-full-banner')
+			await expect(banner).toBeVisible({ timeout: 10_000 })
+			await expect(banner).toContainText('storage is full or being checked')
+			await expect(banner).toContainText('Reload to try again')
+			await expect(banner.getByRole('link', { name: 'room list' })).toHaveAttribute('href', '/demos/chat')
+			await expect(page.getByTestId('message-input')).toBeDisabled()
+			await expect(page.getByTestId('message-input')).toHaveAttribute('placeholder', 'This room is not available')
+			await expect(page.getByTestId('send-button')).toBeDisabled()
+			await expect(page.getByTestId('retry-five-button')).toBeDisabled()
+		} finally {
+			for (const socket of sockets) socket.terminate()
+		}
 	})
 })

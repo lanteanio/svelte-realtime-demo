@@ -40,14 +40,16 @@ import { topicDenial } from '$lib/server/subscribe-hooks'
 import { recordChatPurge } from '$lib/server/chat-metrics'
 import { redis } from '$lib/server/redis'
 import { identitySessionKey, sessionRevocation } from '$lib/server/identity-session'
+import { sourceDigestOf } from '$lib/server/rpc-budget-key'
 import { sessionOf } from '$lib/server/session-revocation'
 import { ChatIdentityRevokedError, chatRoomKey, createChatRooms, validRoomId } from '$lib/server/chat-rooms'
 
-// Each room list expires two hours after its last message (the room index
-// uses the same window). The demo-purge cron (src/live/_purge.js) is the
-// primary reaper; the expiry is defense in depth so an abandoned room
-// self-expires even if that cron ever regresses - LTRIM caps size, not age,
-// which is exactly how weeks-old chat accumulated in prod.
+// Each room list keeps up to 100 messages and expires two hours after its last
+// message (leases renew while occupied and otherwise expire after two hours).
+// The demo-purge cron (src/live/_purge.js) trims bounded batches (up to 8
+// messages from each of 4 dirty rooms per tick) while leaving occupied room
+// reservations intact; busy rooms retain their newest 100 messages until idle
+// expiry or later purge ticks drain them.
 
 let rooms = null
 function chatRooms() {
@@ -63,11 +65,20 @@ function requireRoomCapacity(admitted) {
 	if (!admitted) throw new LiveError('FULL', 'The chat room or message allowance is full')
 }
 
-function chatAuthorization(ctx) {
+function chatPrincipal(ctx) {
 	const visitor = ctx.ws?.getUserData?.()
 	const session = sessionOf(visitor)
-	if (!session && visitor?.anonymous !== true) throw new ChatIdentityRevokedError()
-	return { sessionKey: session && identitySessionKey(session), isCurrent: () => !sessionRevocation.refuses(ctx.ws) }
+	const source = session ? null : sourceDigestOf(visitor)
+	if (!ctx.user?.id || (!session && (visitor?.anonymous !== true || !source))) {
+		throw new ChatIdentityRevokedError()
+	}
+	return {
+		ownerId: session ? ctx.user.id : `anon:${source}`,
+		authorization: {
+			sessionKey: session && identitySessionKey(session),
+			isCurrent: () => !sessionRevocation.refuses(ctx.ws)
+		}
+	}
 }
 
 function throwChatStorageError(error) {
@@ -91,8 +102,10 @@ async function loadMessages(roomId) {
  */
 async function pushMessage(roomId, msg, ctx) {
 	let result
-	try { result = await chatRooms().push(roomId, JSON.stringify(msg), ctx.user.id, chatAuthorization(ctx)) }
-	catch (error) { throwChatStorageError(error) }
+	try {
+		const { ownerId, authorization } = chatPrincipal(ctx)
+		result = await chatRooms().push(roomId, JSON.stringify(msg), ownerId, authorization)
+	} catch (error) { throwChatStorageError(error) }
 	const { admitted, evicted } = result
 	requireRoomCapacity(admitted)
 	publishRemovedMessages(ctx, roomId, evicted)
@@ -139,8 +152,10 @@ export const chat = live.room({
 		requireRoomId(roomId)
 		if (topicDenial(TOPICS.demoChatRoom(roomId), ctx.user)) throw new LiveError('FORBIDDEN', 'Members only')
 		let admitted
-		try { admitted = await chatRooms().admit(roomId, ctx.user.id, chatAuthorization(ctx)) }
-		catch (error) { throwChatStorageError(error) }
+		try {
+			const { ownerId, authorization } = chatPrincipal(ctx)
+			admitted = await chatRooms().admit(roomId, ownerId, authorization)
+		} catch (error) { throwChatStorageError(error) }
 		requireRoomCapacity(admitted)
 	},
 	presence: (ctx) => ({ name: ctx.user.name, color: ctx.user.color })

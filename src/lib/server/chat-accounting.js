@@ -72,6 +72,12 @@ local function resetCharges(id)
   for _, record in ipairs(redis.call('LRANGE', charges(id), 0, 99)) do refund(record) end
   redis.call('DEL', charges(id))
 end
+local function clearExpiredPayload(id)
+  resetCharges(id)
+  redis.call('ZREM', dirty, id)
+  redis.call('ZREM', payloadExpiry, id)
+  redis.call('HDEL', anchors, id)
+end
 local function markDirty(id)
   if not redis.call('ZSCORE', dirty, id) then
     redis.call('ZADD', dirty, redis.call('HINCRBY', totals, 'sequence', 1), id)
@@ -189,6 +195,18 @@ end
 local function discoverRoom(id, originalScore)
   local known = redis.call('ZSCORE', leases, id)
   local n = redis.call('LLEN', data(id))
+  -- A tracked room whose wire list expired natively has no data key left while
+  -- its charge list and anchor remain until reaped. Refund it in place instead
+  -- of marking it legacy and closing chat for a full keyspace rescan.
+  if known and not redis.call('ZSCORE', legacy, id) and n == 0
+      and (not originalScore or tonumber(originalScore) == tonumber(known))
+      and redis.call('PTTL', data(id)) == -2 then
+    if redis.call('EXISTS', charges(id)) == 1 or redis.call('HEXISTS', anchors, id) == 1 then
+      clearExpiredPayload(id)
+    end
+    if tonumber(known) <= now - idle * 1000 then release(id) end
+    return
+  end
   local latest = n > 0 and redis.sha1hex(redis.call('LINDEX', data(id), -1)) or false
   if not known or (originalScore and tonumber(originalScore) ~= tonumber(known))
       or redis.call('LLEN', charges(id)) ~= n or redis.call('HGET', anchors, id) ~= latest then
@@ -243,10 +261,7 @@ local function reap()
     local id = expiredData[1]
     local ttl = redis.call('PTTL', data(id))
     if ttl == -2 then
-      resetCharges(id)
-      redis.call('ZREM', dirty, id)
-      redis.call('ZREM', payloadExpiry, id)
-      redis.call('HDEL', anchors, id)
+      clearExpiredPayload(id)
     elseif ttl >= 0 then
       redis.call('ZADD', payloadExpiry, now + ttl, id)
     else
@@ -269,6 +284,7 @@ if count(scan, 'ready') == 1 then
   elseif room ~= 'heartbeat' and now < count(scan, 'next-page') then return 1 end
 end
 redis.call('HSET', scan, 'next-page', now + 250)
+reap()
 discover()
 local pending = redis.call('ZRANGE', legacy, 0, 0, 'WITHSCORES')
 if #pending > 0 and not adopt(pending[1], tonumber(pending[2])) then return -1 end
@@ -307,7 +323,9 @@ if not raw then
 end
 
 local n = redis.call('LLEN', data(room))
-if n == 0 and redis.call('EXISTS', charges(room)) == 1 then resetCharges(room) end
+if n == 0 and (redis.call('EXISTS', charges(room)) == 1 or redis.call('HEXISTS', anchors, room) == 1) then
+  clearExpiredPayload(room)
+end
 local current = lookup(owner)
 local oldBytes, selfBytes, legacyCredit = 0, 0, 0
 if n >= keep then

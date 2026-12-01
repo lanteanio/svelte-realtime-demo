@@ -4,6 +4,8 @@ import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
+import { connect, visitor } from './visitor-sockets.js'
+import { callRpc } from './ws-rpc.js'
 
 // Cross-replica coverage for /demos/chat: two tabs forced onto DIFFERENT
 // SO_REUSEPORT replicas (instance A vs instance B) against shared Redis +
@@ -181,5 +183,39 @@ test('a scoped writer evicts the same shared history row from other scopes on an
 		}
 	} finally {
 		await Promise.all([writerContext.close(), bareContext.close(), otherContext.close(), redis.quit()])
+	}
+})
+
+test('cookie-less reconnect churn shares one anonymous chat quota across replicas without collapsing cookie-backed visitors', async ({ playwright }) => {
+	test.skip(process.env.LOCAL_E2E !== '1' || !process.env.INSTANCE_B, 'requires isolated cluster Redis and two workers')
+	test.setTimeout(60_000)
+	const sockets = []
+	try {
+		for (let i = 0; i < CHAT_ROOM_LIMITS.roomsPerIdentity; i++) {
+			const target = i % 2 === 0 ? INSTANCE_A : INSTANCE_B
+			const anon = await connect(target, '', sockets)
+			await callRpc(anon.ws, 'demos/chat/chat/__data', [freshRoom(`anon-churn-${i}`)], { stream: true })
+			anon.ws.close()
+		}
+		// Anonymous Forget me revokes only the ephemeral connection id, never the shared source quota.
+		const forgetter = await connect(INSTANCE_A, '', sockets)
+		const forgotten = await callRpc(forgetter.ws, 'demos/forget/forgetMe', [])
+		expect(forgotten.ok).toBe(true)
+		forgetter.ws.close()
+
+		const ninth = await connect(INSTANCE_B, '', sockets)
+		const refusedRoom = freshRoom('anon-refused')
+		await expect(callRpc(ninth.ws, 'demos/chat/chat/__data', [refusedRoom], { stream: true }))
+			.rejects.toMatchObject({ code: 'FULL' })
+		await expect(callRpc(ninth.ws, 'demos/chat/sendMessage', [refusedRoom, 'blocked']))
+			.rejects.toMatchObject({ code: 'FULL' })
+
+		const identified = await connect(INSTANCE_B, await visitor(playwright, INSTANCE_A), sockets)
+		const allowedRoom = freshRoom('identified-control')
+		await callRpc(identified.ws, 'demos/chat/chat/__data', [allowedRoom], { stream: true })
+		await expect(callRpc(identified.ws, 'demos/chat/sendMessage', [allowedRoom, 'allowed']))
+			.resolves.toMatchObject({ text: 'allowed' })
+	} finally {
+		for (const socket of sockets) socket.terminate()
 	}
 })

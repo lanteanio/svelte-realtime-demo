@@ -397,3 +397,58 @@ test('post-drain inventory restarts even if an older pass was halfway through', 
 	assert.equal(stats.legacyRooms, 1)
 	assert.equal(stats.rooms, 1)
 })
+
+test('natural room payload expiry refunds in place without tripping legacy reconciliation or blocking chat', async () => {
+	const store = createChatRooms(a, { idleSeconds: 60, bytes: 100, bytesPerIdentity: 100 })
+	const padKeys = Array.from({ length: 2000 }, (_, i) => `demos:chat-pad:${i}`)
+	try {
+		assert.equal((await store.push('occupied', 'abc', 'alice')).admitted, true)
+		assert.equal((await store.stats()).ready, true)
+		const pipe = a.pipeline()
+		for (const key of padKeys) pipe.set(key, '1')
+		await pipe.exec()
+		await a.pexpire(chatRoomKey('occupied'), 1)
+		for (let i = 0; i < 40 && await a.exists(chatRoomKey('occupied')); i++) await sleep(5)
+		assert.equal(await a.exists(chatRoomKey('occupied')), 0)
+		// Force the next warm page (as occurs 250ms after the prior page or on heartbeat).
+		await a.hset('demos:chat:reconcile', 'next-page', 0, 'phase', 'rooms', 'cursor', 0)
+		assert.equal((await store.push('general', 'still-open', 'bob')).admitted, true)
+		const stats = await store.stats()
+		assert.equal(stats.ready, true)
+		assert.equal(stats.rejections.legacy_pending, 0)
+		assert.equal(stats.rooms, 1)
+		assert.equal(stats.bytes, Buffer.byteLength('still-open'))
+		assert.equal(await a.zcard('demos:chat:reconcile-pending'), 0)
+		assert.equal(await a.exists('demos:chat:charges:occupied'), 0)
+
+		// Set up four naturally expired custom rooms (both wire list and lease expired).
+		// reap() takes LIMIT 0 1 in CHAT_WARM and once more in CHAT_WRITE maintenance,
+		// so at least 2 of the 4 must be released in place by discoverRoom without
+		// tripping legacy reconciliation.
+		const expiring = ['expiring-0', 'expiring-1', 'expiring-2', 'expiring-3']
+		for (const name of expiring) {
+			assert.equal((await store.push(name, 'xyz', 'carol')).admitted, true)
+			await a.pexpire(chatRoomKey(name), 1)
+		}
+		for (const name of expiring) {
+			for (let i = 0; i < 40 && await a.exists(chatRoomKey(name)); i++) await sleep(5)
+			assert.equal(await a.exists(chatRoomKey(name)), 0)
+			await a.zadd('demos:chat:leases', 1, name)
+			await a.zadd('demos:chat:rooms', 1, name)
+		}
+		await a.hset('demos:chat:reconcile', 'next-page', 0, 'phase', 'rooms', 'cursor', 0)
+		assert.equal((await store.push('general', 'after-idle', 'bob')).admitted, true)
+		// Assert before stats() so CHAT_STATS's reap() cannot mask unreleased leases.
+		for (const name of expiring) {
+			assert.equal(await a.zscore('demos:chat:leases', name), null)
+			assert.equal(await a.exists(`demos:chat:charges:${name}`), 0)
+		}
+		const afterIdle = await store.stats()
+		assert.equal(afterIdle.ready, true)
+		assert.equal(afterIdle.rejections.legacy_pending, 0)
+		assert.equal(afterIdle.rooms, 1)
+		assert.equal(afterIdle.bytes, Buffer.byteLength('still-open') + Buffer.byteLength('after-idle'))
+	} finally {
+		for (let i = 0; i < padKeys.length; i += 500) await a.unlink(...padKeys.slice(i, i + 500))
+	}
+})
