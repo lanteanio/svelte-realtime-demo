@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Forget me pins the visitor shown by the live connection across retries, confines other known sockets after an uncertain session deletion, and reports when the browser could not confirm cookie removal.
 - The collaborative-editor cluster test checks that a new visitor receives the document written on another replica before joining.
 - Collaborative-editor cluster tests verify cold-replica document hydration inside the persist debounce window and pre-join selections across replicas in both offset and CRDT modes.
+- Pressure-ticker unit tests exercise genuine Linux descriptor exhaustion under a 128-FD limit across leader-active, initial-unavailable, follower, and healthy-control paths, verifying recovery without a crash.
 
 - The jobs demo records a PostgreSQL submission receipt and can recover a lost reply using the same key and settings.
 
