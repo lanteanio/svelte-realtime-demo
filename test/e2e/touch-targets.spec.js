@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createBoard, openTouchPage, waitForBoardReady, waitForWS } from './helpers.js'
+import { createBoard, openTouchPage, waitForBoardReady, waitForWS, watchWire } from './helpers.js'
 import { openSale } from './flash-sales-helpers.js'
 import { openKanban, deleteCard } from './kanban-helpers.js'
 
@@ -70,17 +70,21 @@ const DESIGNED_SIZE = {
 	'toggle-xl': { w: 54, h: 32 }
 }
 // The selector controls each route's server-rendered markup draws, which is
-// all the initial census measures: its context runs no page script, so a control that
-// appears only after hydration or after data lands never enters it, however
-// fast that data arrives. Of the app's checkboxes and toggles, only the todo
-// row checkbox on /demos/todos-rollback is of that kind. The hydrated pass
-// below measures controls after data arrives, without asserting a row census.
-// A route not listed renders none at load,
-// and a control appearing on an unlisted route fails the sweep until its
-// variant is stated here. This census is also the sweep's proof it measured
-// anything at all: if the selector drifts or these pages stop rendering, the
-// routes below come up empty and the comparison goes red instead of the sweep
-// vouching for controls it never saw.
+// all the initial census measures: its context runs no page script, so a
+// control that appears only after hydration or after data lands never enters
+// it, however fast that data arrives. Of the app's checkboxes and toggles,
+// only the todo row checkbox on /demos/todos-rollback is of that kind. The
+// hydrated pass below paces route visits within one visitor's RPC budget,
+// explicitly drives data-dependent controls on five routes (denials, kanban
+// in the local harness, flash-sales, todos-rollback, and a created board with
+// its rename editor), and measures the remaining routes after hydration and
+// settled initial RPC replies without asserting a row census. A route not
+// listed below renders no checkbox or toggle at load, and a control appearing
+// on an unlisted route fails the sweep until its variant is stated here. This
+// census is also the sweep's proof it measured anything at all: if the
+// selector drifts or these pages stop rendering, the routes below come up
+// empty and the comparison goes red instead of the sweep vouching for
+// controls it never saw.
 const RENDERED_AT_LOAD = {
 	'/demos/arena': ['toggle-sm'],
 	'/demos/flags': ['toggle-sm', 'toggle-sm'],
@@ -98,14 +102,14 @@ async function measureControls(page) {
 			// getAttribute, not className: on an SVG element className is
 			// an SVGAnimatedString and would stringify to [object].
 			const cls = el.getAttribute('class') ?? ''
-			return { el, cls, labelTarget: target !== el, text: (el.textContent ?? '').trim().slice(0, 24), w: rect.width, h: rect.height }
+			return { el, cls, inNavbar: Boolean(el.closest('.navbar')), labelTarget: target !== el, text: (el.textContent ?? '').trim().slice(0, 24), w: rect.width, h: rect.height }
 		})
 		// Half a pixel of tolerance: a 44px control can measure 43.99
 		// after subpixel layout, and failing that would be noise
 		// rather than a control anyone can miss with a finger.
 		const low = measurements
 			.filter((m) => m.h < floor - 0.5 || ((m.labelTarget || /(^|\s)btn(\s|$)/.test(m.cls)) && m.w < floor - 0.5))
-			.map(({ el, labelTarget, ...m }) => m)
+			.map(({ el, inNavbar, labelTarget, ...m }) => m)
 		// The drawn box of a label-activated control, measured on the
 		// control ITSELF rather than on its target. The floor check above
 		// is satisfied just as well by a control grown to 44px as by a
@@ -133,7 +137,7 @@ async function measureControls(page) {
 			const variant = bucket.length === 0 ? `${type}-md` : bucket.length === 1 ? bucket[0] : bucket.join('+')
 			drawn.push({ cls: m.cls, variant, w: own.width, h: own.height })
 		}
-		return { low, drawn, count: measurements.length }
+		return { low, drawn, count: measurements.length, routeCount: measurements.filter((m) => !m.inNavbar).length }
 	}, { selector: CONTROLS, labelActivated: LABEL_ACTIVATED, floor: FLOOR })
 }
 
@@ -241,15 +245,33 @@ test.describe('coarse-pointer control floor', () => {
 	})
 })
 
+// Routes whose own content renders no daisyUI control matching CONTROLS
+// outside the shared root navbar (each still asserts its own route markup).
+const NO_ROUTE_CONTROLS = new Set(['/demos/chat', '/demos/cluster-cron'])
+
 test('controls rendered after hydration meet the touch floor and drawn sizes', async ({ browser }) => {
 	test.setTimeout(180_000)
 	const { context, page } = await openTouchPage(browser)
+	const wire = watchWire(page)
 	const checked = new Set()
 	let isolatedKanban = false
 	try {
 		const boardPath = await createBoard(page, `Touch controls ${Date.now()}`)
+		// All pages share one visitor. Pace full page loads so their initial
+		// subscriptions stay inside the 100-RPC / 10-second action budget.
+		let nextVisit = Date.now()
 		for (const route of [...routes, boardPath]) {
-			await page.goto(route, { waitUntil: 'load' })
+			const pause = nextVisit - Date.now()
+			if (pause > 0) await page.waitForTimeout(pause)
+			nextVisit = Date.now() + 2_000
+			if (route === '/demos/kanban') {
+				await openKanban(page)
+			} else if (route === '/demos/flash-sales') {
+				await openSale(page)
+			} else {
+				const response = await page.goto(route, { waitUntil: 'load' })
+				expect(response?.status(), `${route}: document status`).toBe(200)
+			}
 			await waitForWS(page)
 			let todoRow
 			try {
@@ -264,7 +286,6 @@ test('controls rendered after hydration meet the touch floor and drawn sizes', a
 					await expect(page.getByTestId('append-button')).toBeVisible()
 					checked.add('denials')
 				} else if (route === '/demos/kanban') {
-					await openKanban(page)
 					// This document is shared by every visitor. Only the local harness
 					// owns its entire fixture; remote opt-in does not grant that ownership.
 					isolatedKanban = process.env.LOCAL_E2E === '1' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(page.url()).hostname)
@@ -277,7 +298,6 @@ test('controls rendered after hydration meet the touch floor and drawn sizes', a
 						test.info().annotations.push({ type: 'coverage-skipped', description: 'Kanban empty-board seed control requires isolated LOCAL_E2E fixtures; existing cards are preserved.' })
 					}
 				} else if (route === '/demos/flash-sales') {
-					await openSale(page)
 					for (const product of ['phone', 'watch', 'speaker']) await expect(page.getByTestId(`product-buy-${product}`)).toBeVisible()
 					checked.add('flash-sales')
 				} else if (route === '/demos/todos-rollback') {
@@ -290,9 +310,31 @@ test('controls rendered after hydration meet the touch floor and drawn sizes', a
 					await expect(todoRow.locator('[data-testid^="todo-remove-"]')).toBeVisible()
 					await expect(page.getByTestId('clear-button')).toBeVisible()
 					checked.add('todos-rollback')
+				} else if (route === '/demos/chat') {
+					await expect(page.getByTestId('room-link-general')).toBeVisible()
+				} else if (route === '/demos/cluster-cron') {
+					await expect(page.getByRole('heading', { name: /Cluster cron/i })).toBeVisible()
 				}
+				// Wait for at least one reply-bearing RPC (excluding one-way fire-and-forget
+				// frames like __doc/update whose id is undefined) and require all to settle.
+				await expect.poll(
+					() => {
+						const calls = wire.rpcs.filter((call) => call.id !== undefined)
+						return calls.length > 0 && calls.every((call) => call.replyAt !== undefined)
+					},
+					{ timeout: 5_000, message: `${route}: initial RPC replies did not settle` }
+				).toBe(true)
+				const refused = wire.rpcs
+					.filter((call) => call.id !== undefined && call.ok === false && !(route === '/demos/denials' && call.code === 'FORBIDDEN'))
+					.map((call) => `${call.rpc}:${call.code ?? 'ERROR'}`)
+				expect(refused, `${route}: hydrated pass must not hit unexpected RPC refusals`).toEqual([])
+
 				const found = await measureControls(page)
-				expect(found.count, `${route}: hydrated pass must measure visible controls`).toBeGreaterThan(0)
+				if (NO_ROUTE_CONTROLS.has(route)) {
+					expect(found.routeCount, `${route}: listed in NO_ROUTE_CONTROLS but rendered route controls`).toBe(0)
+				} else {
+					expect(found.routeCount, `${route}: hydrated pass must measure route-owned controls outside the navbar`).toBeGreaterThan(0)
+				}
 				expect(found.low, `${route}: hydrated controls below the touch floor`).toEqual([])
 				for (const item of found.drawn) {
 					const designed = DESIGNED_SIZE[item.variant]
@@ -305,7 +347,7 @@ test('controls rendered after hydration meet the touch floor and drawn sizes', a
 					const editor = page.getByRole('textbox', { name: 'Board name', exact: true })
 					await expect(editor).toBeVisible()
 					const editing = await measureControls(page)
-					expect(editing.count, 'board rename state must measure visible controls').toBeGreaterThan(0)
+					expect(editing.routeCount, 'board rename state must measure route-owned controls outside the navbar').toBeGreaterThan(0)
 					expect(editing.low, 'board rename controls below the touch floor').toEqual([])
 					await editor.press('Enter')
 				}

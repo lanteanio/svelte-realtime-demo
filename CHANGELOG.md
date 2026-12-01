@@ -117,7 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Compose build-context tests reject continued short-form paths and drive-qualified Dockerfiles.
 
-- Touch coverage measures hydrated board controls and the rename editor, with a nonempty measurement guard on each route.
+- Touch coverage measures hydrated board controls and the rename editor, paces route visits within one visitor's 100-RPC/10s allowance, requires HTTP 200 status (or explicit live-control gates on kanban/flash-sales) and settled reply-bearing RPCs with zero unexpected refusals (including `RATE_LIMITED`), and verifies route-owned controls outside the shared navbar (or explicit route markup on control-free routes).
 
 - Undo receipt tests cover deletion through a second existing board and preserve unexpired receipts during cleanup.
 
