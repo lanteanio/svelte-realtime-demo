@@ -73,7 +73,7 @@ const input = readInput(process.argv.slice(2))
 const tempRoot = realpathSync.native(tmpdir())
 const copy = join(tempRoot, copyName(process.pid, Date.now()))
 
-for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM'])) {
+for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
 	process.on(signal, () => {
 		// A second signal means the wait is over.
 		if (interrupted) return killTree()
@@ -100,18 +100,41 @@ try {
  */
 function readInput(argv) {
 	try {
-		let options, scenarios
+		let options
 		try {
 			options = parseArguments(argv)
-			scenarios = selectScenarios(options.scenarios)
 		} catch (error) {
 			// Only a mistake in the arguments is answered with how to spell them.
 			if (error instanceof InputError) error.message += `\n${USAGE}`
 			throw error
 		}
 		const report = resolve(options.report ?? 'qualification-report.json')
-		if (statSync(report, { throwIfNoEntry: false })?.isDirectory()) {
+		let reportStat
+		try {
+			reportStat = statSync(report, { throwIfNoEntry: false })
+		} catch (error) {
+			throw new InputError(`--report ${report} cannot be inspected (${error.code ?? error.message})`)
+		}
+		if (reportStat?.isDirectory()) {
 			throw new InputError(`--report ${report} is a directory; a file path is expected`)
+		}
+		if (reportStat && !reportStat.isFile()) {
+			throw new InputError(`--report ${report} is not a regular file; a file path is expected`)
+		}
+		// Remove any report an earlier run left at this path before validating
+		// scenarios, the candidates file, or tarballs, so a refused run (exit 2)
+		// cannot leave an earlier report on disk for a consumer to misread.
+		try {
+			rmSync(report, { force: true })
+		} catch (error) {
+			throw new InputError(`--report ${report} cannot be removed (${error.code ?? error.message})`)
+		}
+		let scenarios
+		try {
+			scenarios = selectScenarios(options.scenarios)
+		} catch (error) {
+			if (error instanceof InputError) error.message += `\n${USAGE}`
+			throw error
 		}
 		const file = resolve(options.candidates)
 		const candidates = parseCandidates(readable(() => readFileSync(file, 'utf8'), `the candidates file ${file}`))
@@ -154,14 +177,11 @@ function readable(read, what) {
 
 async function qualify() {
 	const startedAt = new Date()
-	// A report at this path always belongs to the run that wrote it: one left
-	// by an earlier run is gone before this run can fail without replacing it.
-	rmSync(input.report, { force: true })
 	await removeAbandonedCopies()
 
 	const demo = {
 		commit: (await capture('git', ['rev-parse', 'HEAD'])).trim(),
-		dirty: (await capture('git', ['status', '--porcelain', '--untracked-files=no'])).trim() !== ''
+		dirty: (await capture('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'])).trim() !== ''
 	}
 	if (demo.dirty) say('the working tree has uncommitted changes; the copy is of HEAD and does not include them')
 
@@ -540,7 +560,10 @@ function capture(command, args) {
 		child.once('error', fail)
 		child.once('close', (code) => {
 			if (code === 0) done(out)
-			else fail(new Error(`${command} ${args[0]} failed with exit ${code}`))
+			else {
+				const subcommand = args.find((arg) => !arg.startsWith('-')) ?? args[0]
+				fail(new Error(`${command} ${subcommand} failed with exit ${code}`))
+			}
 		})
 	})
 }
@@ -552,15 +575,17 @@ function capture(command, args) {
  * On Windows there is nothing to send: a console Ctrl+C has already reached
  * every process attached to the console, the child included, and node cannot
  * deliver a signal a Windows process could handle. Elsewhere the signal goes
- * to the child's process group.
+ * to the child's process group, translating SIGHUP to SIGTERM so test
+ * harnesses that trap only SIGINT and SIGTERM still run container cleanup.
  *
  * @param {NodeJS.Signals} signal
  */
 function stopActive(signal) {
 	if (!active) return
 	if (process.platform !== 'win32') {
+		const forward = signal === 'SIGHUP' ? 'SIGTERM' : signal
 		try {
-			process.kill(-active.pid, signal)
+			process.kill(-active.pid, forward)
 		} catch { /* the group ended on its own */ }
 	}
 	killTimer = setTimeout(killTree, STOP_GRACE_MS)

@@ -1065,3 +1065,78 @@ test('a branch that moves after the commit was read does not change what is copi
 	for (const step of exportSteps(read, copy)) git(step.args, { GIT_INDEX_FILE: join(base, 'copy.index') })
 	assert.equal(readFileSync(join(copy, 'marker.txt'), 'utf8'), 'first')
 })
+
+test('a refused run removes a previous report at the target path', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'qualify-refusal-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+	const script = join(root, 'scripts', 'qualify-candidates.mjs')
+
+	// Build a valid candidates manifest pointing to real tarballs, then flip one integrity byte.
+	const packages = PACKAGE_NAMES.map((name) => {
+		const manifest = JSON.stringify({ name, version: '0.6.0-next.98', main: 'index.js' })
+		const bytes = gzipSync(Buffer.concat([tarFile('package/package.json', manifest), Buffer.alloc(1024)]))
+		const tarball = `${name}-0.6.0-next.98.tgz`
+		writeFileSync(join(dir, tarball), bytes)
+		return entry(name, { tarball, ...digestsOf(bytes) })
+	})
+	const tampered = structuredClone(packages)
+	tampered[1].integrity = tampered[1].integrity.replace(/.(?===$)/, (c) => (c === 'A' ? 'B' : 'A'))
+	const tamperedFile = join(dir, 'tampered.json')
+	writeFileSync(tamperedFile, JSON.stringify({ schemaVersion: 1, packages: tampered }))
+
+	const report = join(dir, 'report.json')
+	writeFileSync(report, JSON.stringify({ ok: true, candidates: packages }))
+	const badIntegrity = spawnSync(process.execPath, [script, tamperedFile, '--scenario', 'unit', '--report', report], {
+		encoding: 'utf8',
+		timeout: 30_000
+	})
+	assert.equal(badIntegrity.status, 2, badIntegrity.stderr)
+	assert.match(badIntegrity.stderr, /integrity mismatch/)
+	assert.equal(existsSync(report), false, 'a tampered-integrity refusal must remove the earlier report')
+
+	// Unknown scenario name also removes a pre-existing report before exiting 2.
+	const validFile = join(dir, 'valid.json')
+	writeFileSync(validFile, JSON.stringify({ schemaVersion: 1, packages }))
+	writeFileSync(report, JSON.stringify({ ok: true }))
+	const badScenario = spawnSync(process.execPath, [script, validFile, '--scenario', 'no-such-scenario', '--report', report], {
+		encoding: 'utf8',
+		timeout: 30_000
+	})
+	assert.equal(badScenario.status, 2, badScenario.stderr)
+	assert.match(badScenario.stderr, /no such scenario/)
+	assert.equal(existsSync(report), false, 'an unknown-scenario refusal must remove the earlier report')
+
+	// Passing a directory as --report exits 2 without removing the directory.
+	const reportDir = join(dir, 'report-dir')
+	mkdirSync(reportDir)
+	const dirReport = spawnSync(process.execPath, [script, tamperedFile, '--report', reportDir], {
+		encoding: 'utf8',
+		timeout: 30_000
+	})
+	assert.equal(dirReport.status, 2, dirReport.stderr)
+	assert.match(dirReport.stderr, /is a directory/)
+	assert.equal(existsSync(reportDir), true, 'a directory passed to --report must not be removed')
+
+	// Default qualification-report.json in cwd is also removed on a missing candidates file.
+	const defaultReport = join(dir, 'qualification-report.json')
+	writeFileSync(defaultReport, JSON.stringify({ ok: true }))
+	const missingFile = spawnSync(process.execPath, [script, join(dir, 'does-not-exist.json')], {
+		cwd: dir,
+		encoding: 'utf8',
+		timeout: 30_000
+	})
+	assert.equal(missingFile.status, 2, missingFile.stderr)
+	assert.match(missingFile.stderr, /cannot be read/)
+	assert.equal(existsSync(defaultReport), false, 'a missing-candidates refusal must remove the default report')
+
+	// On POSIX, a non-regular special file like /dev/null is refused with exit 2 and never unlinked.
+	if (process.platform !== 'win32' && existsSync('/dev/null')) {
+		const special = spawnSync(process.execPath, [script, tamperedFile, '--report', '/dev/null'], {
+			encoding: 'utf8',
+			timeout: 30_000
+		})
+		assert.equal(special.status, 2, special.stderr)
+		assert.match(special.stderr, /not a regular file/)
+		assert.equal(existsSync('/dev/null'), true)
+	}
+})
