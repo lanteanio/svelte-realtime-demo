@@ -62,6 +62,7 @@
 		['Chat messages', 'name and id', 'the last 100 per room; messages expire 2 hours after the last post, including in an occupied room'],
 		['Board notes', 'display name', 'until the board is deleted after an hour without activity; the stress-test board is never deleted'],
 		['Board activity feed', 'display name', 'up to 200 entries per board in the replay buffer for 1 hour after the last event; open tabs keep the last 30'],
+		['Board and note creation idempotency cache on other replicas', 'id and cached board or note result', 'up to 60 seconds per replica (in-memory on replicas other than the one that ran the erasure)'],
 		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],
 		['Notifications you scheduled or received', 'name and id', 'until delivered, at most 2 minutes; the activity feed keeps names in its last 50 entries'],
 		['Auction lots and bids', 'name and id', 'until the lot settles (lots run at most 30 seconds); the results list keeps its last 30'],
@@ -302,7 +303,8 @@
 					<p class="text-xs opacity-60">
 						The framework rows are the sum over the three scopes; each scope's call
 						resolved only after the durable store confirmed. The app erases its trace log,
-						privacy round membership, coupon holder record and seller index once per identity.
+						privacy round membership, coupon holder record, auction seller index, board
+						storage ownership stamps, and chat storage budget association once per identity.
 						Aggregates belong to the process,
 						not to a tenant, so <code>aggregateCohorts</code> counts the holders
 						reset once, not once per scope.

@@ -43,6 +43,7 @@ test.describe('/demos/forget', () => {
 			'Chat messages',
 			'Board notes',
 			'Board activity feed',
+			'Board and note creation idempotency cache on other replicas',
 			'Auction lots and bids',
 			'Flash-sale purchases',
 			'Uploads'
@@ -52,6 +53,9 @@ test.describe('/demos/forget', () => {
 		const activityRow = page.getByTestId('fg-kept-row').filter({ hasText: 'Board activity feed' })
 		await expect(activityRow).toBeVisible()
 		await expect(activityRow.locator('td').nth(2)).toContainText('up to 200 entries per board in the replay buffer for 1 hour')
+		const boardCacheRow = page.getByTestId('fg-kept-row').filter({ hasText: 'Board and note creation idempotency cache on other replicas' })
+		await expect(boardCacheRow).toBeVisible()
+		await expect(boardCacheRow.locator('td').nth(2)).toContainText('up to 60 seconds per replica')
 		await expect(page.getByRole('link', { name: 'forget.js' })).toHaveAttribute('href', /src\/live\/demos\/forget\.js$/)
 	})
 

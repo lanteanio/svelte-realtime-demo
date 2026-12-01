@@ -17,9 +17,11 @@
  *
  * Storage: cluster-shared Redis HASH keyed by todo id. A todo added on one
  * replica is visible to subscribers on every replica (via the HSET + cluster
- * pub/sub fan-out of the 'created' event). Every write is one script in
- * $lib/server/todos-store, so the 200-todo cap holds across replicas and a
- * toggle cannot bring back a todo that was just removed.
+ * pub/sub fan-out of the 'created' event). In $lib/server/todos-store, add and
+ * purge run as single Redis scripts (enforcing the 200-todo cap across
+ * replicas), while toggle and remove read the row in JavaScript and commit
+ * through a compare-and-swap script so a toggle cannot bring back a todo that
+ * was just removed.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'

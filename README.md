@@ -173,9 +173,11 @@ the same queue, so use a single replica or the maximum across replicas for
 these gauges. When Redis cannot answer the scrape in 250 ms, the response
 omits the three gauges. The rest of the metrics remain available.
 
-The newsroom admits 120 webhook requests per shared Redis minute before reading
-up to 4096 body bytes. Each worker allows 16 pending requests. The story
-list holds 24 rows of at most 2048 bytes.
+The newsroom reads up to 4096 body bytes and verifies the HMAC signature,
+freshness window and story UUID before charging the shared 120-request-per-minute
+publish budget; unsigned, forged or expired requests consume only a separate
+per-source invalid budget (20 per minute per address digest). Each worker allows
+16 pending requests. The story list holds 24 rows of at most 2048 bytes.
 `demo_news_webhook_requests_total` counts HTTP responses by status.
 `demo_news_story_rows`, `demo_news_cleanup_backlog` and
 `demo_news_cleanup_age_seconds` report shared Redis state. A cleanup age of
@@ -183,19 +185,26 @@ list holds 24 rows of at most 2048 bytes.
 the trimming worker's elapsed time and `demo_news_lifetime_groups` reports
 the last lifetime aggregate cardinality observed by each replica.
 
-Ordinary RPCs have a 100-call budget per 10 seconds. HTTP-issued identities
-keep separate budgets. Cookie-less WebSocket connections share an anonymous
-source-address budget across reconnects on each worker (IPv6 uses a /64).
-Redis receives a worker-lifetime keyed digest rather than the source address.
+Ordinary JSON RPCs have a 100-call budget per 10 seconds (on the currently
+pinned `svelte-realtime` release, binary ingress targets run outside the
+before-execute hook and are not charged against this budget). HTTP-issued
+identities keep separate budgets. Cookie-less WebSocket connections share one
+anonymous source-address budget across reconnects and across all replicas (IPv6
+uses a /64). Redis stores the shared HMAC key and receives a keyed digest
+rather than the source address.
 
-Identity persistence admits at most 600 new sessions per Redis minute and
-10000 active persisted sessions across the deployment. Existing sessions keep their
-30-day sliding lifetime; reads and profile updates extend the corresponding
-capacity reservation atomically. A full or unavailable session store leaves a
-new page visitor ephemeral and issues no unusable cookie. Capacity reservations
-expire with their sessions, and session admission never scans profile keys.
-Sessions created by older versions acquire a reservation before their next
-refresh; when capacity is full their original expiry is left unchanged.
+Identity persistence admits at most 600 new sessions per Redis minute (up to 120
+per source) within 10,000 active persisted sessions across the deployment. New
+sessions start in a 5-minute probation window (capped at 3,000 unconfirmed
+sessions across the deployment, 120 unconfirmed per source, and 1,000 total
+retained per source) and extend to their 30-day sliding lifetime once a second
+request or WebSocket upgrade presents the cookie back; reads and profile updates
+extend the corresponding capacity reservation atomically. A full or unavailable
+session store leaves a new page visitor ephemeral and issues no unusable cookie.
+Capacity reservations expire with their sessions, and session admission never
+scans profile keys. Sessions created by older versions acquire a reservation
+before their next refresh; when capacity is full their original expiry is left
+unchanged.
 
 | Metric | Result |
 |---|---|
@@ -909,7 +918,9 @@ of keys and fields. An exported distribution's `value` is the inclusive upper
 bound of its bucket. The good and poor thresholds for LCP (2500/4000 ms), INP
 (200/500 ms) and CLS (0.1/0.25) are bucket bounds, so a p75 read from the
 buckets rates a segment the same as the exact value would. All replicas share
-the same limits of 120 samples per minute and 20,000 per UTC day. A refused
+the same limits of 120 samples per minute and 20,000 per UTC day; neither limit
+reserves a share per sender, so one sender can spend the entire daily budget and
+displace genuine samples until 00:00 UTC. A refused
 sample receives HTTP 429 with the remaining seconds until the next UTC minute
 or midnight. Redis time selects the window and determines the retry interval.
 The daily reset takes precedence when both limits are reached.
