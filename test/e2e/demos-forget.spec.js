@@ -7,7 +7,7 @@ import {
 	leaveTraces,
 	openForget
 } from './forget-helpers.js'
-import { confirmAndClick, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { confirmAndClick, dismissConfirmation, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -26,6 +26,31 @@ test.describe('/demos/forget', () => {
 		}
 		expect(await displayedIdentity(page)).toMatch(/You are .+ \([0-9a-f]{8}\) - the identity that gets erased below\./i)
 		await expect(page.getByText('erases you', { exact: false })).toBeVisible()
+		await expect(page.getByTestId('fg-consequence')).toContainText("revokes this identity's session")
+		await expect(page.getByTestId('fg-consequence')).toContainText('all three scopes (no tenant, Acme and Globex)')
+		await expect(page.getByTestId('fg-erased-list')).toContainText('your trace log from step 1')
+		await expect(page.getByTestId('fg-erased-list')).toContainText('what the framework stores about you')
+		const prompt = await dismissConfirmation(page.getByTestId('fg-forget'))
+		expect(prompt).toContain("End this identity's session and erase its traces, listed account records, and framework state in every scope? Shared-list entries listed below stay until they expire.")
+		expect(prompt).not.toContain('every shared surface')
+		await expect(page.getByTestId('fg-session-ended')).toHaveCount(0)
+		await expect(page.getByTestId('fg-forget')).toBeEnabled()
+		await page.getByTestId('fg-kept').locator('summary').click()
+		await expect(page.getByTestId('fg-kept')).toHaveAttribute('open', '')
+		const keptItems = await page.getByTestId('fg-kept-row').locator('td:first-child').allTextContents()
+		for (const expected of [
+			'Chat messages',
+			'Board notes',
+			'Board activity feed',
+			'Auction lots and bids',
+			'Flash-sale purchases',
+			'Uploads'
+		]) {
+			expect(keptItems, `kept table should list ${expected}`).toContain(expected)
+		}
+		const activityRow = page.getByTestId('fg-kept-row').filter({ hasText: 'Board activity feed' })
+		await expect(activityRow).toBeVisible()
+		await expect(activityRow.locator('td').nth(2)).toContainText('up to 200 entries per board in the replay buffer for 1 hour')
 		await expect(page.getByRole('link', { name: 'forget.js' })).toHaveAttribute('href', /src\/live\/demos\/forget\.js$/)
 	})
 
@@ -50,6 +75,8 @@ test.describe('/demos/forget', () => {
 		await auditTraces(page, 3)
 		const result = await forget(page, 3)
 
+		expect(result.confirmMessage).toContain('every scope')
+		expect(result.confirmMessage).not.toContain('every shared surface')
 		expect(result.counts.appDemoLog).toBe(3)
 		expect(result.rowsAffected).toBeGreaterThanOrEqual(3)
 		await expect(page.getByTestId('fg-traces-result')).toHaveCount(0)

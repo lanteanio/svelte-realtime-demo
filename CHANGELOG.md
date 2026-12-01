@@ -189,6 +189,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Forget me confirmation prompt now states the actual erasure contract (ending the session and erasing traces, listed account records, and framework state in every scope while shared-list entries stay until expiry), the "What stays" table now includes the board activity feed replay buffer with its 200-entry / 1-hour retention, and app-family erasure failures log the failing family server-side with `userId` redacted.
+
 - Anonymous connections share their source budget across replicas. New cookie issuance now has a per-source limit alongside the deployment limits, with separate metrics for each refusal. Existing sessions keep their own budgets.
 
 - Auction listings and seller reservations share a Redis-clock deadline. Bid updates retain that deadline, failed or abandoned runs release capacity, and already-open auction feeds receive expiry notices.

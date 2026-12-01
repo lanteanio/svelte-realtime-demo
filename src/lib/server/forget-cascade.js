@@ -47,10 +47,11 @@ export function mergeSurfaces(results) {
  * @param {{
  *   families: Array<[string, (userId: string) => Promise<number>]>,
  *   scopes: Array<string | null>,
- *   forget: (userId: string, tenantId: string | null) => Promise<{ rowsAffected: number, surfaces: Record<string, number> }>
+ *   forget: (userId: string, tenantId: string | null) => Promise<{ rowsAffected: number, surfaces: Record<string, number> }>,
+ *   onError?: (family: string, error: unknown, userId: string) => void
  * }} parts
  */
-export async function eraseIdentity(userId, { families, scopes, forget }) {
+export async function eraseIdentity(userId, { families, scopes, forget, onError = reportFamilyError }) {
 	/** @type {Record<string, number>} */
 	const app = {}
 	/** @type {string[]} */
@@ -60,8 +61,9 @@ export async function eraseIdentity(userId, { families, scopes, forget }) {
 			const count = await erase(userId)
 			if (!Number.isSafeInteger(count) || count < 0) throw new Error(`${name} did not report a count`)
 			app[name] = count
-		} catch {
+		} catch (error) {
 			appLeft.push(name)
+			try { onError(name, error, userId) } catch { /* logging must not abort erasure */ }
 		}
 	}
 
@@ -102,4 +104,16 @@ export async function eraseIdentity(userId, { families, scopes, forget }) {
 		surfaces,
 		scopes: done.map(({ tenantId, rowsAffected: rows }) => ({ tenantId, rowsAffected: rows }))
 	}
+}
+
+/** @param {string} family @param {unknown} error @param {string} userId */
+function reportFamilyError(family, error, userId) {
+	let raw
+	try {
+		raw = error instanceof Error ? error.message : String(error)
+	} catch {
+		raw = 'non-stringifiable error'
+	}
+	const message = userId ? raw.replaceAll(userId, '[redacted]') : raw
+	console.error('[forget-cascade] app family erasure failed', { family, message })
 }

@@ -61,6 +61,7 @@
 	const kept = [
 		['Chat messages', 'name and id', 'the last 100 per room; messages expire 2 hours after the last post, including in an occupied room'],
 		['Board notes', 'display name', 'until the board is deleted after an hour without activity; the stress-test board is never deleted'],
+		['Board activity feed', 'display name', 'up to 200 entries per board in the replay buffer for 1 hour after the last event; open tabs keep the last 30'],
 		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],
 		['Notifications you scheduled or received', 'name and id', 'until delivered, at most 2 minutes; the activity feed keeps names in its last 50 entries'],
 		['Auction lots and bids', 'name and id', 'until the lot settles (lots run at most 30 seconds); the results list keeps its last 30'],
@@ -107,7 +108,7 @@
 
 	async function handleForget() {
 		if (busyForget || !me || identityChanged) return
-		if (!confirmDestructive('Permanently erase your data from every shared surface?')) return
+		if (!confirmDestructive("End this identity's session and erase its traces, listed account records, and framework state in every scope? Shared-list entries listed below stay until they expire.")) return
 		busyForget = true
 		lastError = ''
 		try {

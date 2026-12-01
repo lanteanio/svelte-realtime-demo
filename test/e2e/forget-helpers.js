@@ -86,7 +86,7 @@ export async function surfaceCounts(page) {
  */
 export async function forget(page, expectedAppLog) {
 	const result = page.getByTestId('fg-forget-result')
-	await confirmAndClick(page.getByTestId('fg-forget'))
+	const confirmMessage = await confirmAndClick(page.getByTestId('fg-forget'))
 	await expect(result).toBeVisible({ timeout: 10_000 })
 	await expect(page.getByTestId('fg-session-ended')).toBeVisible()
 	await expect(page.getByTestId('fg-error')).toHaveCount(0)
@@ -109,7 +109,7 @@ export async function forget(page, expectedAppLog) {
 	// One framework erasure per scope a session can carry, each confirmed.
 	expect(await page.getByTestId('fg-scope-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-tenant'))))
 		.toEqual(['', 'acme', 'globex'])
-	return { counts, rowsAffected }
+	return { counts, rowsAffected, confirmMessage }
 }
 
 export async function displayedIdentity(page) {

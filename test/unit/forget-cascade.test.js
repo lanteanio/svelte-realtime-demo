@@ -85,19 +85,72 @@ test('a retry after a failed scope completes the erasure', async () => {
 
 test('a failed app family is named while the framework scopes still run', async () => {
 	const { calls, families, forget } = parts({ failFamilies: new Set(['appDemoLog']) })
-	const error = await rejection(eraseIdentity('u-1', { families, scopes: SCOPES, forget }))
+	/** @type {Array<{ family: string, message: string }>} */
+	const reported = []
+	const error = await rejection(eraseIdentity('u-1', {
+		families,
+		scopes: SCOPES,
+		forget,
+		onError: (family, cause) => reported.push({ family, message: cause instanceof Error ? cause.message : String(cause) })
+	}))
 	assert.equal(error?.code, 'FORGET_INCOMPLETE')
 	assert.deepEqual(error.details.left, { app: ['appDemoLog'], scopes: [] })
 	assert.deepEqual(error.details.erased.app, { privacyRound: 1 })
 	assert.equal(calls.filter(([name]) => name === 'forget').length, 3)
+	assert.deepEqual(reported, [{ family: 'appDemoLog', message: 'appDemoLog refused' }])
 })
 
 test('a family that reports no count is not taken as erased', async () => {
 	/** @type {Array<[string, (userId: string) => Promise<number>]>} */
 	const families = [['appDemoLog', async () => /** @type {any} */ (undefined)]]
 	const forget = async () => ({ rowsAffected: 0, surfaces: {} })
-	const error = await rejection(eraseIdentity('u-1', { families, scopes: [null], forget }))
+	const reported = []
+	const error = await rejection(eraseIdentity('u-1', {
+		families,
+		scopes: [null],
+		forget,
+		onError: (family) => reported.push(family)
+	}))
 	assert.deepEqual(error?.details?.left?.app, ['appDemoLog'])
+	assert.deepEqual(reported, ['appDemoLog'])
+})
+
+test('default family error logging redacts userId and survives non-stringifiable errors', async (t) => {
+	const logged = []
+	t.mock.method(console, 'error', (...args) => logged.push(args))
+	const userId = '11111111-2222-3333-4444-555555555555'
+	/** @type {Array<[string, (id: string) => Promise<number>]>} */
+	const families = [
+		['appDemoLog', async (id) => { throw new Error(`key demos:forget:log:${id} timed out`) }],
+		['privacyRound', async () => { throw Object.create(null) }],
+		['auctionSeller', async () => 2]
+	]
+	const { forget } = parts()
+	const error = await rejection(eraseIdentity(userId, { families, scopes: SCOPES, forget }))
+	assert.equal(error?.code, 'FORGET_INCOMPLETE')
+	assert.deepEqual(error.details.left.app, ['appDemoLog', 'privacyRound'])
+	assert.deepEqual(error.details.erased.app, { auctionSeller: 2 })
+	assert.equal(error.details.erased.scopes.length, 3)
+	assert.equal(logged.length, 2)
+	assert.equal(logged[0][1].family, 'appDemoLog')
+	assert.equal(logged[0][1].message, 'key demos:forget:log:[redacted] timed out')
+	assert.doesNotMatch(JSON.stringify(logged), new RegExp(userId))
+	assert.equal(logged[1][1].family, 'privacyRound')
+	assert.equal(logged[1][1].message, 'non-stringifiable error')
+})
+
+test('a throwing onError callback does not abort the erasure cascade', async () => {
+	const { calls, families, forget } = parts({ failFamilies: new Set(['appDemoLog']) })
+	const error = await rejection(eraseIdentity('u-1', {
+		families,
+		scopes: SCOPES,
+		forget,
+		onError: () => { throw new Error('logger broken') }
+	}))
+	assert.equal(error?.code, 'FORGET_INCOMPLETE')
+	assert.deepEqual(error.details.left, { app: ['appDemoLog'], scopes: [] })
+	assert.deepEqual(error.details.erased.app, { privacyRound: 1 })
+	assert.equal(calls.filter(([name]) => name === 'forget').length, 3)
 })
 
 test('only a plain error code from a failed scope reaches the answer', async () => {
