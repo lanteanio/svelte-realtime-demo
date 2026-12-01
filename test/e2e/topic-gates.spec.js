@@ -5,14 +5,30 @@ import { connect, control, envelopes, visitor } from './visitor-sockets.js'
 // The app's topic gates (the org audit logs and the members-only chat room)
 // driven over raw sockets, the way a client that skips the UI would.
 //
-// Two layers answer here. Stream RPCs run the app gate (topicDenial, inside
-// the subscribe hooks realtime() returns) before any loader: the FORBIDDEN
-// answers to auditLog, __data and __presence come from it. Raw subscribe
-// frames and resume first meet the adapter's strict grant check, which
-// realtime arms: a topic the socket was never granted is refused there before
-// the app gate runs. Those lines pin that the strict check stays on for these
-// topics and admits a granted one; the app gate's own refusals of the same
-// topic forms are pinned in test/unit/subscribe-gates.test.js.
+// Two layers answer here:
+// - Stream RPCs (auditLog, __data, __presence) and write RPCs (appendEntry,
+//   sendMessage) run the app gate (topicDenial, inside the subscribe hooks
+//   realtime() returns, the chat room guard, and the write handlers) before
+//   any loader or mutation, returning FORBIDDEN for foreign org logs and the
+//   private room.
+// - Pre-grant raw subscribe frames to topics the app gate ALLOWS (the
+//   visitor's own org audit log before calling auditLog, and an open chat
+//   room before calling __data), plus pre-grant resume on the visitor's own
+//   org audit log, prove the adapter's strict grant check is armed: with
+//   strict mode off, the adapter would pass those frames to the app hook,
+//   which allows them, so only the missing grant refuses them. Repeating
+//   the same raw subscribe (and resume on the own org audit log) after the
+//   stream RPC grants the topic serves as the positive control.
+// - Raw subscribes for foreign org logs, other-tenant and nested @t/
+//   prefixes, and the private chat room (plus resume for the foreign org
+//   log) verify that those topics stay closed on the wire; because the app
+//   gate also refuses them, the app gate's own refusals are pinned directly
+//   in test/unit/subscribe-gates.test.js.
+//
+// Neither topic family (audit:* in src/live/demos/denials.js, demos:chat:* in
+// src/live/demos/chat.js) declares a derived stream, effect, aggregate, replay
+// buffer, or delta stream; test/unit/subscribe-gates.test.js pins that
+// invariant statically across src/live/.
 //
 // Every refusal is read against a sentinel delivered to the same socket on a
 // topic it may see, sent after the refused attempt, so an absence is only
@@ -41,8 +57,25 @@ test.describe('topic gates on the wire', () => {
 				await callRpc(writer.ws, 'demos/denials/appendEntry', ['globex', foreign[0]])
 				await callRpc(outsider.ws, 'demos/denials/appendEntry', ['acme', own[0]])
 
-				// The app gate: the own log streams, another org's and a log of no
-				// org are refused, and so are writes into them.
+				const ownWire = wireTopic(tenant, 'audit:acme')
+				const foreignWire = wireTopic(tenant, 'audit:globex')
+				const subscribe = (topic, ref) => control(outsider, { type: 'subscribe', topic, ref }, (e) => e?.ref === ref && (e.type === 'subscribed' || e.type === 'subscribe-denied'))
+
+				// Strict grant check discriminator: the app gate allows audit:acme
+				// for an acme visitor, so before calling auditLog only the adapter's
+				// strict grant check refuses raw subscribe and resume for ownWire.
+				expect((await subscribe(ownWire, 'own-before-grant')).type).toBe('subscribe-denied')
+				const preResumeAt = outsider.frames.length
+				await control(outsider, {
+					type: 'resume',
+					sessionId: crypto.randomUUID(),
+					lastSeenSeqs: { [ownWire]: 0 },
+					lastSeenEpochs: { [ownWire]: 999_999 }
+				}, (e) => e?.type === 'resumed')
+				expect(envelopes(outsider.frames.slice(preResumeAt)).filter((e) => e?.topic === `__replay:${ownWire}` && e.event !== 'denied')).toEqual([])
+
+				// The app gate: the own log streams (granting ownWire), another org's
+				// and a log of no org are refused, and so are writes into them.
 				const ownLog = await callRpc(outsider.ws, 'demos/denials/auditLog', ['acme'], { stream: true })
 				expect(JSON.stringify(ownLog)).toContain(own[0])
 				for (const slug of ['globex', 'initech']) {
@@ -50,18 +83,15 @@ test.describe('topic gates on the wire', () => {
 					await expect(callRpc(outsider.ws, 'demos/denials/appendEntry', [slug, 'not mine']), slug).rejects.toMatchObject({ code: 'FORBIDDEN' })
 				}
 
-				// The strict grant check: the granted log is admitted, the rest refused.
-				const subscribe = (topic, ref) => control(outsider, { type: 'subscribe', topic, ref }, (e) => e?.ref === ref && (e.type === 'subscribed' || e.type === 'subscribe-denied'))
-				expect((await subscribe(wireTopic(tenant, 'audit:acme'), 'own')).type).toBe('subscribed')
-				expect((await subscribe(wireTopic(tenant, 'audit:globex'), 'foreign')).type).toBe('subscribe-denied')
+				// Positive control after grant plus wire denials on foreign and nested topics.
+				expect((await subscribe(ownWire, 'own')).type).toBe('subscribed')
+				expect((await subscribe(foreignWire, 'foreign')).type).toBe('subscribe-denied')
 				expect((await subscribe(`@t/${otherTenant(tenant)}/audit:globex`, 'other-tenant')).type).toBe('subscribe-denied')
 				expect((await subscribe(`@t/${tenant ?? 'acme'}/@t/globex/audit:globex`, 'nested')).type).toBe('subscribe-denied')
 
-				// Resume, also behind the grant check: both logs are named with an
-				// epoch neither has, so a topic that reaches the replay hook answers
-				// `rehydrate` before `resumed`.
-				const ownWire = wireTopic(tenant, 'audit:acme')
-				const foreignWire = wireTopic(tenant, 'audit:globex')
+				// Resume after grant: both logs are named with an epoch neither has,
+				// so a granted topic reaches the replay hook and answers `rehydrate`
+				// before `resumed` while the foreign log stays closed.
 				const resumedAt = outsider.frames.length
 				await control(outsider, {
 					type: 'resume',
@@ -99,14 +129,17 @@ test.describe('topic gates on the wire', () => {
 				await expect(callRpc(guest.ws, 'demos/chat/chat/__presence', ['private'], { stream: true })).rejects.toMatchObject({ code: 'FORBIDDEN' })
 				await expect(callRpc(guest.ws, 'demos/chat/sendMessage', ['private', `members-only-${crypto.randomUUID()}`])).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-				// An open room takes the same three calls, and the strict grant check
-				// admits a raw subscribe to it on this socket while refusing the room.
+				// Strict grant check discriminator for chat: the app gate allows an
+				// open room, so before calling __data only strict mode refuses raw
+				// subscribe; after __data grants the room, the same subscribe passes.
 				const open = `e2e-gates-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
 				const openWire = wireTopic(tenant, `demos:chat:${open}`)
 				const sentinel = `open-room-${crypto.randomUUID()}`
+				const raw = (topic, ref) => control(guest, { type: 'subscribe', topic, ref }, (e) => e?.ref === ref && (e.type === 'subscribed' || e.type === 'subscribe-denied'))
+				expect((await raw(openWire, 'open-before-grant')).type).toBe('subscribe-denied')
+
 				await callRpc(guest.ws, 'demos/chat/chat/__data', [open], { stream: true })
 				await callRpc(guest.ws, 'demos/chat/chat/__presence', [open], { stream: true })
-				const raw = (topic, ref) => control(guest, { type: 'subscribe', topic, ref }, (e) => e?.ref === ref && (e.type === 'subscribed' || e.type === 'subscribe-denied'))
 				expect((await raw(openWire, 'open')).type).toBe('subscribed')
 				expect((await raw(wireTopic(tenant, 'demos:chat:private'), 'private')).type).toBe('subscribe-denied')
 				await expect(callRpc(guest.ws, 'demos/chat/sendMessage', [open, sentinel])).resolves.toMatchObject({ text: sentinel })

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { parseAst } from 'vite'
 import { boardHooks, boardBeforeExecute, localRevocation } from '../helpers/board-observer.js'
 import { attachSession } from '../../src/lib/server/session-revocation.js'
 
@@ -98,4 +102,102 @@ test('document snapshots spend the action budget while edits and cleanup do not'
 	await beforeExecute(ws, document + 'update')
 	await beforeExecute(ws, document + 'close')
 	assert.deepEqual(charged, [ws, ws])
+})
+
+function walkLiveFiles(dir) {
+	const files = []
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const full = join(dir, entry.name)
+		if (entry.isDirectory()) files.push(...walkLiveFiles(full))
+		else if (entry.isFile() && /\.(js|mjs|ts)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) files.push(full)
+	}
+	return files
+}
+
+function walkAst(node, visit) {
+	if (!node || typeof node !== 'object') return
+	if (Array.isArray(node)) {
+		for (const item of node) walkAst(item, visit)
+		return
+	}
+	visit(node)
+	for (const key of Object.keys(node)) {
+		if (key === 'type' || key === 'start' || key === 'end') continue
+		walkAst(node[key], visit)
+	}
+}
+
+function propertyName(node) {
+	if (!node) return null
+	if (node.type === 'Identifier') return node.name
+	if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+	return null
+}
+
+function memberPropertyName(node) {
+	if (!node.computed && node.property?.type === 'Identifier') return node.property.name
+	if (node.computed && node.property?.type === 'Literal' && typeof node.property.value === 'string') return node.property.value
+	return null
+}
+
+const FORBIDDEN_LIVE_PRIMITIVES = new Set(['derived', 'effect', 'aggregate', 'delta'])
+const FORBIDDEN_STREAM_OPTIONS = new Set(['replay', 'delta', 'owner'])
+const GATED_TOPIC_IDENTIFIERS = new Set(['demoAuditLog', 'demoChatRoom'])
+
+function gatedModuleViolations(source) {
+	const violations = []
+	walkAst(parseAst(source), (node) => {
+		if (node.type === 'MemberExpression' && node.object?.type === 'Identifier' && node.object.name === 'live') {
+			const prop = memberPropertyName(node)
+			if (prop && FORBIDDEN_LIVE_PRIMITIVES.has(prop)) violations.push(`live.${prop}`)
+		}
+		if (node.type === 'Property') {
+			const key = !node.computed ? propertyName(node.key)
+				: (node.key?.type === 'Literal' && typeof node.key.value === 'string' ? node.key.value : null)
+			if (key && FORBIDDEN_STREAM_OPTIONS.has(key)) violations.push(`option:${key}`)
+		}
+	})
+	return violations
+}
+
+function foreignTopicRefViolations(source) {
+	const violations = []
+	walkAst(parseAst(source), (node) => {
+		if (node.type === 'Identifier' && GATED_TOPIC_IDENTIFIERS.has(node.name)) {
+			violations.push(`identifier:${node.name}`)
+		} else if (node.type === 'Literal' && typeof node.value === 'string' && /(?:^|\b)(?:audit:|demos:chat:)/.test(node.value)) {
+			violations.push(`literal:${node.value}`)
+		} else if (node.type === 'TemplateElement') {
+			const text = node.value?.cooked ?? node.value?.raw ?? ''
+			if (/(?:^|\b)(?:audit:|demos:chat:)/.test(text)) violations.push(`template:${text}`)
+		}
+	})
+	return violations
+}
+
+test('gated audit and chat topics declare no derived, effect, aggregate, replay, or delta surfaces', () => {
+	// Self-check that the AST checker catches tricky forms (regexes, nested templates, shorthand, bracket access, room owner).
+	assert.deepEqual(gatedModuleViolations("const r = /[/*]/; const s = `${`/*`}`; export const x = live['derived'](); export const y = live.room({ replay, 'delta': true, owner: true })"), [
+		'live.derived', 'option:replay', 'option:delta', 'option:owner'
+	])
+	assert.deepEqual(foreignTopicRefViolations("const a = TOPICS.demoAuditLog('acme'); const b = `demos:chat:${id}`"), [
+		'identifier:demoAuditLog', 'template:demos:chat:'
+	])
+
+	const liveRoot = fileURLToPath(new URL('../../src/live', import.meta.url))
+	const files = walkLiveFiles(liveRoot)
+	const gatedModules = new Set(['demos/denials.js', 'demos/chat.js'])
+
+	let checkedGated = 0
+	for (const file of files) {
+		const rel = relative(liveRoot, file).replace(/\\/g, '/')
+		const source = readFileSync(file, 'utf8')
+		if (gatedModules.has(rel)) {
+			checkedGated++
+			assert.deepEqual(gatedModuleViolations(source), [], `${rel} must not declare secondary reactive or replay surfaces over gated topics`)
+		} else {
+			assert.deepEqual(foreignTopicRefViolations(source), [], `${rel} must not reference gated audit or chat topics outside their owning modules`)
+		}
+	}
+	assert.equal(checkedGated, gatedModules.size)
 })
