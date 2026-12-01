@@ -7,9 +7,9 @@ import { startProjectReplicas } from './e2e-topology.mjs'
 
 const tier = process.argv[2]
 const playwrightArgs = process.argv.slice(3)
-const TIERS = new Set(['main', 'safe', 'isolated', 'field', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics', 'complete'])
+const TIERS = new Set(['main', 'safe', 'isolated', 'field', 'admission', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics', 'complete'])
 if (!TIERS.has(tier)) {
-	console.error('Usage: node scripts/run-local-e2e.mjs <main|safe|isolated|field|cluster|resilience|stress|destroyer|diagnostics|complete>')
+	console.error('Usage: node scripts/run-local-e2e.mjs <main|safe|isolated|field|admission|cluster|resilience|stress|destroyer|diagnostics|complete>')
 	process.exit(2)
 }
 
@@ -142,7 +142,7 @@ function runProject(project, env) {
 	// provisioned local harness. Resilience is always direct because it is
 	// intentionally unreachable without the container names below.
 	if (project === 'resilience' || playwrightArgs.length > 0) {
-		const optional = ['field', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics'].includes(project)
+		const optional = ['field', 'admission', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics'].includes(project)
 		return run(process.execPath, [
 			'node_modules/@playwright/test/cli.js',
 			'test',
@@ -179,12 +179,19 @@ function commonEnvironment() {
 }
 
 async function ensureProductionBuild() {
-	await runChecked('production build', process.execPath, ['scripts/build.mjs'], {
+	/** @type {NodeJS.ProcessEnv} */
+	const buildEnv = {
 		...process.env,
 		DEMO_NEWS_WEBHOOK_SECRET: 'local-e2e-webhook-secret',
-		SRD_LOCAL_LOAD_TEST: '1',
 		BUILD_OUT_DIR: buildDir
-	})
+	}
+	// The admission tier validates the exact shipped WebSocket limits, so it
+	// must strip any inherited SRD_LOCAL_LOAD_TEST regardless of env key casing.
+	for (const key of Object.keys(buildEnv)) {
+		if (key.toUpperCase() === 'SRD_LOCAL_LOAD_TEST') delete buildEnv[key]
+	}
+	if (tier !== 'admission') buildEnv.SRD_LOCAL_LOAD_TEST = '1'
+	await runChecked('production build', process.execPath, ['scripts/build.mjs'], buildEnv)
 }
 
 async function provisionDependencies() {

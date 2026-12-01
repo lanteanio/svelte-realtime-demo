@@ -190,10 +190,12 @@ live.configurePush({
 
 /**
  * Refusals issued by the upgrade hook below, labelled by policy reason.
- * The adapter keeps its own `upgrade_rejected_total` for the refusals it
- * makes before the hook runs (a mismatched Origin among them); both are
- * exposed on the same registry, so /metrics shows the whole admission
- * picture rather than only the half the application can see.
+ * Because svelte.config.js deliberately leaves `websocket.metrics` unset
+ * (passing a module path bundles a second registry copy), adapter-level
+ * refusals before the hook runs (foreign Origin 403, per-address upgrade
+ * rate 429, connection/concurrency capacity 503) do NOT reach /metrics;
+ * adapter refusal logs require WS_DEBUG=1 and refusal spans require tracing.
+ * /metrics reports only the application upgrade hook's own refusals.
  */
 const upgradeRefusals = metrics.counter(
 	'ws_upgrade_refused_total',

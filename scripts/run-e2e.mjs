@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
 
 const CORE_PROJECTS = new Set(['main', 'isolated'])
-const OPTIONAL_PROJECTS = new Set(['field', 'cluster', 'stress', 'destroyer', 'diagnostics'])
+const OPTIONAL_PROJECTS = new Set(['field', 'admission', 'cluster', 'stress', 'destroyer', 'diagnostics'])
 const requested = process.argv.slice(2)
 
 if (requested.length === 0 || requested.some((name) => !CORE_PROJECTS.has(name) && !OPTIONAL_PROJECTS.has(name))) {
-	console.error('Usage: node scripts/run-e2e.mjs <main|isolated|field|cluster|stress|destroyer|diagnostics> [...]')
+	console.error('Usage: node scripts/run-e2e.mjs <main|isolated|field|admission|cluster|stress|destroyer|diagnostics> [...]')
 	process.exit(2)
 }
 

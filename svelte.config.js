@@ -63,9 +63,13 @@ const config = {
 				// the app imports become different objects, so the adapter's
 				// counters never reach /metrics, and the module's own
 				// `live.metrics(...)` registration runs a second time at boot.
-				// The refusals the adapter makes before the upgrade hook runs
-				// are therefore visible in its log output rather than as a
-				// counter; the hook's own refusals are counted by the app.
+				// Consequently, adapter-level pre-hook refusals (foreign Origin
+				// 403, per-address upgrade rate 429, connection/concurrency
+				// capacity 503) are NOT exported to /metrics and are NOT logged
+				// by default on the shipped config (adapter refusal logs require
+				// WS_DEBUG=1 and refusal spans require tracing; neither is
+				// enabled here or in docker-compose.yml). Only hook-level refusals are
+				// exported on /metrics via `ws_upgrade_refused_total`.
 				//
 				// Present only when ALLOWED_ORIGINS was set at build time;
 				// otherwise the adapter keeps its 'same-origin' default.

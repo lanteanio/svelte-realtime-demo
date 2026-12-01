@@ -45,6 +45,7 @@ const projects = [
 		testIgnore: [
 			'**/_*.spec.js',
 			'**/*.cluster.spec.js',
+			'**/ws-shipped-admission.spec.js',
 			'**/cluster-probe.spec.js',
 			'**/cluster-bugs-probe.spec.js',
 			'**/resilience.spec.js',
@@ -75,6 +76,15 @@ if (optionalProject === 'field') {
 		workers: 1,
 		retries: 0,
 		testMatch: ['**/_field-performance.spec.js'],
+		use: { browserName: 'chromium' }
+	});
+} else if (optionalProject === 'admission') {
+	projects.push({
+		name: 'admission',
+		workers: 1,
+		retries: 0,
+		timeout: 120_000,
+		testMatch: ['**/ws-shipped-admission.spec.js'],
 		use: { browserName: 'chromium' }
 	});
 } else if (optionalProject === 'resilience') {

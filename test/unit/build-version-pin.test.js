@@ -1331,7 +1331,11 @@ test('svelte.config.js hands the adapter the directory buildOutDir names', QUICK
 test('the production build passes finite upgrade and live connection limits to the adapter', QUICK, () => {
 	const { websocket } = adapterOptionsUnder({ BUILD_OUT_DIR: 'build', SRD_LOCAL_LOAD_TEST: '1' })
 	assert.equal(websocket.upgradeRateLimit, 100)
+	assert.equal(websocket.authPathRateLimit, 300)
 	assert.equal(websocket.upgradeAdmission.maxConnections, 2000)
+	const compose = readRepoFile('docker-compose.yml')
+	assert.match(compose, /PORT:\s*"443"/)
+	assert.doesNotMatch(compose, /SRD_LOCAL_LOAD_TEST/)
 })
 
 test('an empty version is replaced, not passed through', QUICK, async () => {
