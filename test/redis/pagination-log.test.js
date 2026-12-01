@@ -155,3 +155,87 @@ test('losing the sequence counter preserves a retained visitor id ahead of the R
 	assert.equal(next.entry.id, 'log-' + (future + 1))
 	assert.deepEqual((await first.page(0, 10)).data.slice(-3).map(row => row.seq), [future, future - 1, future + 1])
 })
+
+test('one scheduled purge clears a full in-cap visitor log and preserves every seed row', async () => {
+	const { first, key } = open(PAGINATION_LOG_LIMITS)
+	await first.initialize()
+	for (let i = 0; i < PAGINATION_LOG_LIMITS.appended; i++) {
+		const res = await first.append(fields(i))
+		assert.ok(res.entry, `append ${i} must succeed inside cap`)
+	}
+	assert.equal(await a.llen(key), PAGINATION_LOG_LIMITS.seeded + PAGINATION_LOG_LIMITS.appended)
+	assert.equal((await first.stats()).backlog, PAGINATION_LOG_LIMITS.appended)
+
+	const purged = await first.purgeAppended()
+	assert.equal(purged.count, PAGINATION_LOG_LIMITS.appended)
+	assert.deepEqual(
+		purged.removed,
+		Array.from({ length: PAGINATION_LOG_LIMITS.appended }, (_, i) => `log-${PAGINATION_LOG_LIMITS.seeded + i + 1}`)
+	)
+	assert.equal(await a.llen(key), PAGINATION_LOG_LIMITS.seeded)
+	assert.equal((await first.stats()).backlog, 0)
+	const tailPage = await first.page(175, 50)
+	assert.deepEqual(tailPage.data.map(r => r.seq), Array.from({ length: 25 }, (_, i) => 176 + i))
+	assert.equal(tailPage.cursor, null)
+})
+
+test('one scheduled purge clears a legacy overflow across multi-chunk seed restoration and unblocks appends', async () => {
+	const { first, key, seq } = open(PAGINATION_LOG_LIMITS)
+	const seed = seedRows(1_000_000, PAGINATION_LOG_LIMITS.seeded)
+	const overflowCount = PAGINATION_LOG_LIMITS.appended + 50
+	await a.rpush(key, ...seed, ...Array.from({ length: overflowCount }, (_, i) => legacy(PAGINATION_LOG_LIMITS.seeded + i + 1)))
+	await a.set(seq, PAGINATION_LOG_LIMITS.seeded + overflowCount)
+
+	const purged = await first.purgeAppended()
+	assert.equal(purged.count, overflowCount)
+	assert.deepEqual(
+		purged.removed,
+		Array.from({ length: PAGINATION_LOG_LIMITS.appended }, (_, i) => `log-${PAGINATION_LOG_LIMITS.seeded + 51 + i}`)
+	)
+	assert.deepEqual(await a.lrange(key, 0, -1), seed)
+	assert.equal((await first.stats()).backlog, 0)
+	assert.deepEqual(await first.purgeAppended(), { removed: [], count: 0 })
+
+	const next = await first.append(fields(99))
+	assert.equal(next.entry?.seq, PAGINATION_LOG_LIMITS.seeded + overflowCount + 1)
+	assert.deepEqual(next.removed, [])
+})
+
+test('scheduled purge on visitor-only lists clears seed-state, preserves high-water seq when missing, and handles corrupt rows', async () => {
+	// Case 1: seed == 0, over <= cap, missing :seq and one corrupt row.
+	const small = open(limits)
+	await a.rpush(small.key, 'not-json', legacy(301), legacy(302))
+	const smallPurge = await small.first.purgeAppended()
+	assert.deepEqual(smallPurge, { removed: ['log-301', 'log-302'], count: 3 })
+	assert.equal(await a.exists(small.key), 0)
+	assert.equal(await a.exists(small.prefix + ':seed-state'), 0)
+	assert.equal(await a.ttl(small.prefix + ':seeded'), -1)
+	const reseeded = await small.first.page(0, 10)
+	assert.deepEqual(reseeded.data.map(r => r.seq), [1, 2, 3, 4, 5])
+	const afterSmall = await small.first.append(fields(1))
+	assert.ok(afterSmall.entry.seq > 302, `expected seq above removed ids and clock, got ${afterSmall.entry.seq}`)
+
+	// Case 2: seed == 0, over > cap, missing :seq with future-clock id.
+	const large = open(limits)
+	const future = 8_000_000_000_000
+	await a.rpush(large.key, ...Array.from({ length: 12 }, (_, i) => legacy(future + i)))
+	const largePurge = await large.first.purgeAppended()
+	assert.equal(largePurge.count, 12)
+	assert.deepEqual(largePurge.removed, Array.from({ length: 5 }, (_, i) => `log-${future + 7 + i}`))
+	assert.equal(await a.exists(large.key), 0)
+	assert.equal(await a.exists(large.prefix + ':seed-state'), 0)
+	const afterLarge = await large.first.append(fields(2))
+	assert.equal(afterLarge.entry.seq, future + 12)
+})
+
+test('a racing scheduled purge and concurrent appends partition visitor rows without ghost entries', async () => {
+	const { first, second, key } = open(limits)
+	for (let i = 0; i < 5; i++) await first.append(fields(i))
+	const [purged, appends] = await Promise.all([
+		first.purgeAppended(),
+		Promise.all(Array.from({ length: 5 }, (_, i) => second.append(fields(i))))
+	])
+	const kept = (await a.lrange(key, 5, -1)).map(raw => JSON.parse(raw).id)
+	const observed = [...kept, ...purged.removed, ...appends.flatMap(r => r.removed)].sort()
+	assert.deepEqual(observed, Array.from({ length: 10 }, (_, i) => 'log-' + (6 + i)).sort())
+})

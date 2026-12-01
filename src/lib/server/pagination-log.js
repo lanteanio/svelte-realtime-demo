@@ -157,6 +157,60 @@ end
 return {seq, removed, count}
 `
 
+// Clear visitor rows on the scheduled purge tick while keeping the contiguous
+// seed prefix intact. In steady state (over <= cap) remove every visitor row in
+// one LTRIM and return all removed ids (at most cap). For a legacy overflow
+// (over > cap), return only the newest visible cap ids so reply size, heap
+// work, and deletion publications stay bounded to cap, and UNLINK the oversized
+// list while restoring the seed prefix.
+const PURGE = INSPECT + `
+local cap = tonumber(ARGV[2])
+local over = size - seed
+if over <= 0 then return {{}, 0} end
+local removed = {}
+local function collectIds(slice)
+	for _, raw in ipairs(slice) do
+		local id = string.match(string.sub(raw, 1, 64), '^{"id":"(log%-%d+)"')
+		if id then table.insert(removed, id) end
+	end
+end
+local function preserveSeq()
+	if redis.call('EXISTS', KEYS[2]) ~= 0 then return end
+	local now = redis.call('TIME')
+	local high = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+	for _, id in ipairs(removed) do
+		high = math.max(high, tonumber(string.sub(id, 5)))
+	end
+	redis.call('SET', KEYS[2], string.format('%.0f', high))
+end
+if over <= cap then
+	collectIds(redis.call('LRANGE', KEYS[1], seed, size - 1))
+	if seed == 0 then
+		preserveSeq()
+		redis.call('UNLINK', KEYS[1])
+		redis.call('DEL', KEYS[3])
+	else
+		redis.call('LTRIM', KEYS[1], 0, seed - 1)
+	end
+else
+	if cap > 0 then collectIds(redis.call('LRANGE', KEYS[1], size - cap, size - 1)) end
+	local seeds = seed > 0 and redis.call('LRANGE', KEYS[1], 0, seed - 1) or {}
+	if #seeds == 0 then preserveSeq() end
+	redis.call('UNLINK', KEYS[1])
+	if #seeds == 0 then
+		redis.call('DEL', KEYS[3])
+	else
+		local i = 1
+		while i <= #seeds do
+			local last = math.min(#seeds, i + 99)
+			redis.call('RPUSH', KEYS[1], unpack(seeds, i, last))
+			i = last + 1
+		end
+	end
+end
+return {removed, over}
+`
+
 export function createPaginationLog(client, prefix, limits = PAGINATION_LOG_LIMITS) {
 	const keys = [prefix + ':entries', prefix + ':seq', prefix + ':seed-state', prefix + ':seeded']
 	const common = [limits.seeded, limits.appended, limits.entryBytes]
@@ -190,6 +244,10 @@ export function createPaginationLog(client, prefix, limits = PAGINATION_LOG_LIMI
 		},
 		async trimAppended() {
 			const [, removed, count] = await run(MUTATE, 'trim', limits.trimBatch)
+			return { removed, count }
+		},
+		async purgeAppended() {
+			const [removed, count] = await run(PURGE)
 			return { removed, count }
 		},
 		async stats() {

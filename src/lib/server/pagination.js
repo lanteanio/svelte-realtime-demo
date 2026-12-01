@@ -6,7 +6,7 @@ import { createCachedScrape } from './cached-scrape.js'
 
 const dropped = metrics.counter('demo_pagination_dropped_entries_total', 'Visitor rows evicted at append time.')
 const refusals = metrics.counter('demo_pagination_refused_appends_total', 'Appends refused while draining legacy overflow.')
-const duration = metrics.histogram('demo_pagination_purge_seconds', 'Seconds spent purging one batch of pagination entries.')
+const duration = metrics.histogram('demo_pagination_purge_seconds', 'Seconds spent purging visitor rows from the pagination log.')
 
 let log
 export function paginationLog() {

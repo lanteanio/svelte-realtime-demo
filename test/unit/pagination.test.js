@@ -6,14 +6,15 @@ import { PAGINATION_LOG_LIMITS } from '../../src/lib/server/pagination-log.js'
 
 // Exercise the real handlers with the datastore and metrics recorded here.
 // Redis integration tests exercise the store independently on two connections.
-async function paginationModule({ evicted = [], trimmed = [], refused = false } = {}) {
+async function paginationModule({ evicted = [], trimmed = [], trimmedCount = trimmed.length, refused = false } = {}) {
 	const calls = { published: [], pages: [], dropped: [], refusals: 0, purges: [] }
 	const log = {
 		async initialize() {},
 		async append(fields) {
 			return { entry: refused ? null : { ...fields, seq: 401, id: 'log-401' }, removed: evicted, count: evicted.length }
 		},
-		async trimAppended() { return { removed: trimmed, count: trimmed.length } },
+		async trimAppended() { throw new Error('scheduled purge must call purgeAppended(), not a 25-row trimAppended() batch') },
+		async purgeAppended() { return { removed: trimmed, count: trimmedCount } },
 		async page(offset, limit) { calls.pages.push([offset, limit]); return { data: [], hasMore: false, cursor: null } }
 	}
 	const deps = {
@@ -59,9 +60,9 @@ test('legacy recovery announces deletions on refusal and records one refused app
 	assert.equal(calls.refusals, 1)
 })
 
-test('purge announces only the removed batch and records its duration', async () => {
-	const { module, calls, ctx } = await paginationModule({ trimmed: ['log-201', 'log-202'] })
-	assert.deepEqual(await module.purge(ctx), { trimmed: 2 })
+test('purge announces only the returned deletions while reporting the full removed count', async () => {
+	const { module, calls, ctx } = await paginationModule({ trimmed: ['log-201', 'log-202'], trimmedCount: 50 })
+	assert.deepEqual(await module.purge(ctx), { trimmed: 50 })
 	assert.deepEqual(calls.published, [['pagination', 'deleted', 'log-201'], ['pagination', 'deleted', 'log-202']])
 	assert.equal(calls.purges.length, 1)
 	assert.ok(calls.purges[0] >= 0)

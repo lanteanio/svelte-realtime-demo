@@ -213,7 +213,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Newsroom webhook requests share a bounded admission budget. Story snapshots, retention cleanup, and lifetime trending counts stay bounded during bursts and after purges. Protected metrics report webhook responses, retained rows, groups, and cleanup progress.
 
-- Pagination cursors keep their place when older visitor rows leave the feed. A restarted worker preserves the shared history, and oversized legacy logs drain in small batches.
+- Pagination cursors keep their place when older visitor rows leave the feed. A restarted worker preserves the shared history, appends drain oversized legacy logs in bounded 25-row batches, and a single scheduled purge clears all retained visitor rows (preserving seed rows and capping deletion replies/publications to the 200-row visible window for legacy overflows).
 
 - Metrics and field-performance exports send `Cache-Control: private, no-store` to protect token-authorized responses from shared caches.
 

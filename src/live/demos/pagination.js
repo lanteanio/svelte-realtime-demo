@@ -44,11 +44,11 @@ function announceDeleted(ctx, ids) {
 	}
 }
 
-/** Drop at most one batch of the oldest visitor rows. Seed rows never expire. */
+/** Clear visitor rows while keeping seed rows intact, bounding reply and publish volume to the visitor cap. */
 export async function purge(ctx) {
 	const started = performance.now()
 	try {
-		const { removed, count } = await paginationLog().trimAppended()
+		const { removed, count } = await paginationLog().purgeAppended()
 		announceDeleted(ctx, removed)
 		return { trimmed: count }
 	} finally {
