@@ -288,7 +288,7 @@ test('subscribes arriving while a retry is scheduled do not stampede activate, a
 
 test('an in-flight join that rejects after the last observer leaves does not schedule a retry', async (t) => {
 	fakeTimers(t)
-	let rejectInFlight
+	let rejectInFlight = (_error) => {}
 	let activateCalls = 0
 	const errors = []
 	let clock = 0
