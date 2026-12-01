@@ -10,14 +10,14 @@ import { NEWS_LIMITS, createNewsStories, signedRecently } from '../../src/lib/se
 // against real Redis in test/redis/news-stories.test.js; here it records
 // what the webhook asks of it.
 async function newsModule({ appended = [], trimmed = [], purged = { dropped: 1, kept: 1, visible: [JSON.stringify({ id: "old" })], revealed: [] } } = {}) {
-	const calls = { appended: [], published: [], direct: [], trimmed: 0, incrby: [] }
+	const calls = { appended: [], published: [], direct: [], trimmed: 0, incrby: [], purgeSeeds: [] }
 	// Whether anyone in the cluster watches the trending lists, as the
 	// firehose gate is told. Watched unless a test says otherwise.
 	const firehose = { watched: true }
 	const store = {
 		seed: async () => {},
 		snapshot: async () => [JSON.stringify({ id: 'story-a' }), JSON.stringify({ id: 'story-b' })],
-		purge: async () => purged,
+		purge: async (seeds) => { calls.purgeSeeds.push(seeds); return purged },
 		append: async (story) => { calls.appended.push(story.id); return { status: appended === null ? 'duplicate' : 'appended', dropped: appended ?? [] } },
 		trim: async () => { calls.trimmed++; return trimmed }
 	}
@@ -175,4 +175,12 @@ test('one publication failure still allows later deletions, restored seeds and a
 	} })
 	assert.deepEqual(sent, [['stories', 'deleted', { id: 'b' }], ['stories', 'created', { id: 'seed', source: 'seed' }],
 		['views', 'retired', { ids: ['a', 'b'] }]])
+})
+
+test('purge supplies the six canonical seed stories so evicted seeds are restored', async () => {
+	const { module, calls } = await newsModule()
+	await module.purge({ publish() {} })
+	assert.equal(calls.purgeSeeds.length, 1)
+	assert.equal(calls.purgeSeeds[0].length, 6)
+	assert.ok(calls.purgeSeeds[0].every((s) => s.source === 'seed' && s.id.startsWith('seed-') && typeof s.publishedAt === 'number'))
 })

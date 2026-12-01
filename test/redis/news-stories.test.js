@@ -14,10 +14,10 @@ after(async () => {
 	await Promise.all([replicaA.quit(), replicaB.quit()])
 })
 
-function stores() {
+function stores(limits = NEWS_LIMITS) {
 	const keys = { stories: `news-test:${randomUUID()}:stories`, receipts: `news-test:${randomUUID()}:received` }
-	used.push(keys.stories, keys.receipts, keys.stories + ':ingress', keys.stories + ':last-cleanup', keys.stories + ':seeded')
-	return { keys, a: createNewsStories(replicaA, keys), b: createNewsStories(replicaB, keys) }
+	used.push(keys.stories, keys.receipts, keys.stories + ':ingress', keys.stories + ':ingress-invalid', keys.stories + ':last-cleanup', keys.stories + ':seeded')
+	return { keys, a: createNewsStories(replicaA, keys, limits), b: createNewsStories(replicaB, keys, limits) }
 }
 
 const story = (id = randomUUID()) => ({ id, headline: 'h', summary: 's', source: 'webhook', publishedAt: Date.now() })
@@ -120,4 +120,59 @@ test('purge preserves the original seeds and receipts while clearing hidden and 
 	assert.deepEqual((await a.snapshot()).map(raw => JSON.parse(raw).id), [seed.id])
 	assert.equal((await a.append(signed)).status, 'duplicate')
 	assert.deepEqual((await b.purge()).revealed, [], 'an already visible seed is not republished')
+})
+
+test('per-source invalid budget isolates sources, bounds tracked source cardinality, and leaves shared publish budget intact', async () => {
+	const { keys, a, b } = stores({ ...NEWS_LIMITS, invalidPerSourcePerMinute: 4, invalidSourcesPerMinute: 3 })
+	const resultsA = await Promise.all(Array.from({ length: 6 }, (_, i) => (i % 2 ? a : b).takeInvalid('source-a')))
+	assert.equal(resultsA.filter(Boolean).length, 4)
+
+	// A second source (including the literal string 'window') gets its own invalid allowance, and shared publish take() is untouched.
+	assert.equal(await b.takeInvalid('window'), true)
+	assert.equal(await a.takeInvalid('source-c'), true)
+	// Hash holds 'window' + 3 distinct prefixed sources; a 4th distinct source is refused without growing Redis.
+	assert.equal(await b.takeInvalid('source-d'), false)
+	assert.equal(await replicaA.hlen(keys.stories + ':ingress-invalid'), 4)
+	assert.ok(await replicaA.ttl(keys.stories + ':ingress-invalid') > 0)
+	assert.equal(await b.take(), true)
+
+	// An immediate refusal on an empty window must not create an unexpiring hash key.
+	const zero = stores({ ...NEWS_LIMITS, invalidPerSourcePerMinute: 0 })
+	assert.equal(await zero.a.takeInvalid('source-x'), false)
+	assert.equal(await replicaA.exists(zero.keys.stories + ':ingress-invalid'), 0)
+})
+
+test('purge restores evicted seed stories after visitor publishes fill the 24-story cap', async () => {
+	const { keys, a, b } = stores()
+	const seeds = Array.from({ length: 6 }, (_, i) => ({ ...story(`seed-${i}`), source: 'seed' }))
+	const guard = keys.stories + ':seeded'
+	await a.seed(guard, seeds)
+
+	// 24 visitor stories evict all 6 seeds from the capped list.
+	for (let i = 0; i < NEWS_LIMITS.stories; i++) {
+		assert.equal((await (i % 2 ? a : b).append(story(`vis-${i}`))).status, 'appended')
+	}
+	const beforePurge = (await a.snapshot()).map(raw => JSON.parse(raw))
+	assert.equal(beforePurge.filter(s => s.source === 'seed').length, 0)
+
+	const restored = await b.purge(seeds)
+	assert.equal(restored.dropped, NEWS_LIMITS.stories)
+	assert.equal(restored.kept, 6)
+	assert.equal(restored.revealed.length, 6)
+	assert.deepEqual((await a.snapshot()).map(raw => JSON.parse(raw).id), seeds.map(s => s.id))
+	// Already-visible seeds are not republished on a second purge.
+	const secondPurge = await a.purge(seeds)
+	assert.equal(secondPurge.dropped, 0)
+	assert.equal(secondPurge.kept, 6)
+	assert.deepEqual(secondPurge.revealed, [])
+
+	// Partial eviction (20 visitor stories evict 2 of 6 seeds) restores only the missing 2 without duplicates.
+	for (let i = 0; i < 20; i++) {
+		assert.equal((await a.append(story(`partial-${i}`))).status, 'appended')
+	}
+	const partial = await b.purge(seeds)
+	assert.equal(partial.dropped, 20)
+	assert.equal(partial.kept, 6)
+	assert.equal(partial.revealed.length, 2)
+	assert.deepEqual((await a.snapshot()).map(raw => JSON.parse(raw).id).sort(), seeds.map(s => s.id).sort())
 })

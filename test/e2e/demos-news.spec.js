@@ -456,4 +456,24 @@ test.describe('/demos/news webhook replay', () => {
 			ws.close()
 		}
 	})
+
+	test('a burst of unsigned webhook posts hits 429 without blocking a signed page publish', async ({ page, request }) => {
+		test.setTimeout(60_000)
+		const statuses = []
+		for (let i = 0; i < 125; i++) {
+			const res = await request.post('/api/demos/news/webhook', {
+				headers: { 'content-type': 'application/json' },
+				data: JSON.stringify({ id: crypto.randomUUID(), headline: `unsigned-${i}` })
+			})
+			statuses.push(res.status())
+		}
+		expect(statuses, 'unsigned flood must hit 429 rate limiting').toContain(429)
+		expect(statuses[0], 'initial unsigned post is rejected as invalid').toBe(400)
+
+		// A signed publish through the page must still succeed immediately (not 429).
+		await open(page)
+		const headline = `after-unsigned-flood-${Date.now()}`
+		await publishStory(page, headline)
+		await expect(page.getByTestId('news-story-headline').filter({ hasText: headline })).toBeVisible({ timeout: 8_000 })
+	})
 })

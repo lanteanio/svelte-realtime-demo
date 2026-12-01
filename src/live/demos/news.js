@@ -46,9 +46,11 @@
  * replicas all see the same view. Stories cap at STORY_CAP entries with
  * FIFO eviction, applied in the same Redis script as the append
  * ($lib/server/news-stories), which also records each signed story id
- * so a replayed webhook body adds nothing; seed entries are inserted once
- * at first-boot via a SETNX guard so multi-replica deploys do not
- * multi-seed.
+ * so a replayed webhook body adds nothing; seed entries are inserted
+ * atomically on first boot by the Lua SEED script (guarded by a
+ * persistent seed marker so multi-replica deploys do not multi-seed),
+ * and scheduled purges restore any evicted seed stories so the newsroom
+ * never stays empty after visitor traffic fills the cap.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
@@ -113,8 +115,9 @@ const WEBHOOK_SECRET = (() => {
 
 /**
  * Initial stories the page shows before any webhook publishes. Seeded
- * once across the cluster via a SETNX guard so a multi-worker / multi-
- * replica deploy does not insert N copies of each seed.
+ * once across the cluster by the atomic Lua SEED script so a multi-worker
+ * or multi-replica deploy does not insert duplicate copies, and restored
+ * on scheduled purge if visitor publishes evicted them from the 24-row list.
  */
 const SEED_STORIES = [
 	{ id: 'seed-aurora',  headline: 'Aurora launch clears final flight review', summary: 'Telemetry suite passes the last gate before Friday window.' },
@@ -125,15 +128,18 @@ const SEED_STORIES = [
 	{ id: 'seed-midnight', headline: 'Midnight Drift expansion adds two routes',     summary: 'Carrier announces twice-daily service to inland hub starting June.' }
 ]
 
+function buildSeedStories(publishedAt = Date.now()) {
+	return SEED_STORIES.map(story => ({ ...story, source: 'seed', publishedAt }))
+}
+
 function nowIso() {
 	return new Date().toISOString()
 }
 
-// Adopt existing stories across rolling upgrades. The original seed guard
-// remains set even after a purge intentionally empties the list.
+// Adopt existing stories across rolling upgrades; only insert seeds when
+// neither the stories list nor the persistent seed marker exists.
 const bootTime = Date.now()
-Promise.resolve().then(() => newsStore().seed(SEEDED_KEY,
-	SEED_STORIES.map(story => ({ ...story, source: 'seed', publishedAt: bootTime })))).catch(() => {})
+Promise.resolve().then(() => newsStore().seed(SEEDED_KEY, buildSeedStories(bootTime))).catch(() => {})
 
 async function readSpeed() {
 	const { value, revision } = await readControl(redis.redis, SPEED_KEY)
@@ -221,9 +227,9 @@ export const myNewsState = live(async () => {
 	}
 })
 
-/** Retain seed stories and retire the visible webhook stories from both streams. */
+/** Retain existing seeds, restore any evicted seeds, and retire visible webhook stories. */
 export async function purge(ctx) {
-	const { dropped, kept, visible, revealed } = await newsStore().purge()
+	const { dropped, kept, visible, revealed } = await newsStore().purge(buildSeedStories())
 	announceChanges((...args) => ctx.publish(...args), visible, revealed)
 	return { dropped, kept }
 }
@@ -432,6 +438,32 @@ export const newsStats = live.derived(
 )
 
 /**
+ * Pure HMAC, timestamp, and UUID verification shared between route admission
+ * (before touching the shared publish budget) and live.webhook.
+ */
+export function verifyNewsRequest({ body, headers }) {
+	const sig = headers['x-news-signature']
+	if (typeof sig !== 'string' || sig.length === 0) {
+		throw new Error('missing x-news-signature header')
+	}
+	const expected = createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex')
+	// timingSafeEqual requires equal-length buffers; mismatch on length
+	// is itself a signature failure so we short-circuit before the
+	// constant-time compare.
+	if (!/^[a-f0-9]{64}$/.test(sig)) throw new Error('invalid signature')
+	const a = Buffer.from(sig, 'utf8')
+	const b = Buffer.from(expected, 'utf8')
+	if (!timingSafeEqual(a, b)) throw new Error('invalid signature')
+	const payload = JSON.parse(body)
+	// The signature never expires, so the body has to: it is accepted only
+	// within NEWS_LIMITS.windowMs of signing, and the append records its id
+	// so a replay inside that window adds nothing.
+	if (!signedRecently(payload?.publishedAt)) throw new Error('signed body expired')
+	if (typeof payload?.id !== 'string' || !UUID_RE.test(payload.id)) throw new Error('story id required')
+	return payload
+}
+
+/**
  * Webhook bridge. The +server.js endpoint at /api/demos/news/webhook
  * forwards the raw body + headers here; we verify the HMAC signature,
  * parse the JSON, and shape it into a `{ event, data }` pair the
@@ -441,27 +473,7 @@ export const newsStats = live.derived(
  * A duplicate receipt returns null to acknowledge the delivery without publishing.
  */
 export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
-	verify({ body, headers }) {
-		const sig = headers['x-news-signature']
-		if (typeof sig !== 'string' || sig.length === 0) {
-			throw new Error('missing x-news-signature header')
-		}
-		const expected = createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex')
-		// timingSafeEqual requires equal-length buffers; mismatch on length
-		// is itself a signature failure so we short-circuit before the
-		// constant-time compare.
-		if (!/^[a-f0-9]{64}$/.test(sig)) throw new Error('invalid signature')
-		const a = Buffer.from(sig, 'utf8')
-		const b = Buffer.from(expected, 'utf8')
-		if (!timingSafeEqual(a, b)) throw new Error('invalid signature')
-		const payload = JSON.parse(body)
-		// The signature never expires, so the body has to: it is accepted only
-		// within NEWS_LIMITS.windowMs of signing, and the append records its id
-		// so a replay inside that window adds nothing.
-		if (!signedRecently(payload?.publishedAt)) throw new Error('signed body expired')
-		if (typeof payload?.id !== 'string' || !UUID_RE.test(payload.id)) throw new Error('story id required')
-		return payload
-	},
+	verify: verifyNewsRequest,
 	async transform(payload) {
 		const id = payload.id
 		const headline = typeof payload?.headline === 'string' ? payload.headline.trim().slice(0, MAX_HEADLINE_LEN) : ''
