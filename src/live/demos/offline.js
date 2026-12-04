@@ -52,14 +52,17 @@ export const entriesStream = live.stream(TOPICS.demoOfflineEntries, async () => 
 
 export const addEntry = live.idempotent(
 	{ ttl: 3600, store: idempotencyStore },
-	async (ctx, text) => {
+	async (ctx, text, composedAt) => {
 		const trimmed = String(text ?? '').trim().slice(0, 200)
 		if (!trimmed) throw new LiveError('VALIDATION', 'Entry text required')
+		const at = Date.now()
 		const entry = {
 			id: crypto.randomUUID(),
 			text: trimmed,
 			by: ctx.user.name,
-			at: Date.now()
+			// Use server receipt time for storage order. The optional client time is display-only.
+			at,
+			composedAt: Number.isSafeInteger(composedAt) && composedAt > 0 && composedAt <= at ? composedAt : at
 		}
 		// LPUSH newest-first, LTRIM caps the list. Entries falling off the
 		// tail vanish from the loader on the next rehydrate; publishing

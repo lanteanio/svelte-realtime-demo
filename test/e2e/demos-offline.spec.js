@@ -67,22 +67,31 @@ test.describe('/demos/offline', () => {
 		test.setTimeout(120_000)
 		await openOffline(page)
 		const beforeCheckpoint = await checkpointSeq(page)
+		const composer = page.getByTestId('off-input')
+		const originalY = (await composer.boundingBox()).y
 		await simulateOffline(page)
+		expect((await composer.boundingBox()).y).toBeCloseTo(originalY, 0)
 		const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`
 		const texts = [0, 1, 2].map((index) => `sim-${index}-${stamp}`)
 		for (const text of texts) await postEntry(page, text)
 		await expect.poll(() => pendingCount(page), { timeout: 15_000 }).toBe(3)
+		await expect(page.getByTestId('off-queued-visible')).toHaveText('3')
+		const composedTimes = []
 		// The visitor's own words are on screen for the whole offline stretch,
 		// as ghosts - and still NOT as confirmed entries, which is the half
 		// that keeps the local echo from standing in for a server round trip.
 		for (const text of texts) {
 			await expect(queuedRows(page, text)).toHaveCount(1)
 			await expect(entryRows(page, text)).toHaveCount(0)
+			composedTimes.push(await queuedRows(page, text).locator('[data-composed-at]').getAttribute('data-composed-at'))
 		}
 		await expect(page.getByTestId('off-error')).toHaveCount(0)
 
 		await reconnect(page)
-		for (const text of texts) await waitExactlyOnce(page, text)
+		for (const [index, text] of texts.entries()) {
+			await waitExactlyOnce(page, text)
+			await expect(entryRows(page, text).locator('[data-composed-at]')).toHaveAttribute('data-composed-at', composedTimes[index])
+		}
 		// Reconciled, not merely joined by a real row beside the ghost.
 		for (const text of texts) await expect(queuedRows(page, text)).toHaveCount(0)
 		await expect.poll(() => checkpointSeq(page), { timeout: 10_000 }).toBeGreaterThan(beforeCheckpoint)
