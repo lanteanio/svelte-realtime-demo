@@ -130,6 +130,41 @@ test.describe('/demos/flash-sales', () => {
 		await expect(age).toHaveText('2d ago')
 	})
 
+	test('a shared reset removes delayed sales and stock still updates from an older worker', async ({ page }) => {
+		let heldSale
+		let legacyUpdate = false
+		let hold = false
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			const upstream = socket.connectToServer()
+			upstream.onMessage((frame) => {
+				const message = String(frame)
+				if (hold && message.includes('demos:flash-sales:sales') && message.includes('"created"')) {
+					heldSale = () => socket.send(frame)
+				} else if (hold && message.includes('demos:flash-sales:products') && message.includes('"stock":4')) {
+					const olderFrame = message.replace(/,"revision":\d+/, '')
+					legacyUpdate = olderFrame !== message
+					socket.send(olderFrame)
+				} else {
+					socket.send(frame)
+				}
+			})
+		})
+		await reset(page)
+		hold = true
+		await page.getByTestId('product-buy-phone').click()
+		await expect.poll(() => Boolean(heldSale)).toBe(true)
+		await expect.poll(() => legacyUpdate).toBe(true)
+		await expect(stockBadge(page, 'phone')).toHaveText('4 / 5 left')
+		await expect(page.getByTestId('sales-row')).toHaveCount(0)
+		await confirmSaleReset(page)
+		await expect(stockBadge(page, 'phone')).toHaveText('5 / 5 left')
+		hold = false
+		heldSale()
+		await page.getByTestId('product-buy-watch').click()
+		await expect(page.getByTestId('sales-row').filter({ hasText: 'Smart watch' })).toBeVisible()
+		await expect(page.getByTestId('sales-row')).toHaveCount(1)
+	})
+
 	test('an accidental double-click spends one unit, not two', async ({ page }) => {
 		await reset(page)
 		await page.getByTestId('product-buy-phone').dblclick()

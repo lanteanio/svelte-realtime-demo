@@ -45,7 +45,10 @@
 
 	// --- Live streams ---
 	let productsList = $state([])
-	let salesList = $state([])
+	let recentSalesSnapshot = $state([])
+	let salesGeneration = $state(0)
+	const salesList = $derived(recentSalesSnapshot.filter((sale) =>
+		sale.generation === undefined || sale.generation >= salesGeneration))
 
 	$effect(() => {
 		const known = new Map()
@@ -55,9 +58,11 @@
 			// committed their writes. Keep the latest version for each product.
 			productsList = v.map((product) => {
 				const prior = known.get(product.id)
-				if ((prior?.revision ?? 0) > (product.revision ?? 0)) return prior
-				known.set(product.id, product)
-				return product
+				if (product.revision !== undefined && (prior?.revision ?? 0) > product.revision) return prior
+				// Old workers still send purchases and resets while the fleet rolls.
+				const current = product.revision === undefined ? { ...product, revision: prior?.revision } : product
+				known.set(product.id, current)
+				return current
 			})
 		})
 		return () => off()
@@ -65,7 +70,7 @@
 
 	$effect(() => {
 		const off = recentSales.subscribe((v) => {
-			salesList = (v ?? []).slice().sort((a, b) => b.ts - a.ts)
+			recentSalesSnapshot = (v ?? []).slice().sort((a, b) => b.ts - a.ts)
 		})
 		return () => off()
 	})
@@ -79,6 +84,11 @@
 	$effect(() => {
 		const off = couponPool.subscribe((v) => {
 			if (v && typeof v.poolRemaining === 'number') poolLive = v.poolRemaining
+			// A delayed purchase publication can arrive after the reset's
+			// deletion. Keep sales from earlier generations out of the feed.
+			if (typeof v?.salesGeneration === 'number') {
+				salesGeneration = Math.max(salesGeneration, v.salesGeneration)
+			}
 			// A reset made in ANY browser wipes every claim server-side, and the
 			// pool number alone cannot say so - a claim and a reset both arrive
 			// as a new poolRemaining. Without clearing here, this tab kept its

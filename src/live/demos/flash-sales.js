@@ -89,6 +89,7 @@ const SALES_KEY = 'demos:flash:sales'
 const POOL_KEY = 'demos:flash:coupons:pool'
 const SEEDED_KEY = 'demos:flash:seeded'
 const PRODUCT_REVISION_KEY = 'demos:flash:product-revision'
+const SALES_GENERATION_KEY = 'demos:flash:sales-generation'
 const stockKey = (id) => `demos:flash:stock:${id}`
 const soldKey = (id) => `demos:flash:sold:${id}`
 
@@ -98,10 +99,13 @@ if stock <= 0 then return {} end
 stock = redis.call('DECR', KEYS[1])
 local sold = redis.call('INCR', KEYS[2])
 local revision = redis.call('INCR', KEYS[3])
-redis.call('LPUSH', KEYS[4], ARGV[1])
+local generation = tonumber(redis.call('GET', KEYS[5])) or 0
+local sale = cjson.decode(ARGV[1])
+sale.generation = generation
+redis.call('LPUSH', KEYS[4], cjson.encode(sale))
 local evicted = redis.call('LRANGE', KEYS[4], ARGV[2], -1)
 redis.call('LTRIM', KEYS[4], 0, tonumber(ARGV[2]) - 1)
-return { stock, sold, revision, evicted }
+return { stock, sold, revision, generation, evicted }
 `
 
 /**
@@ -121,6 +125,7 @@ async function seedIfNeeded() {
 			pipeline.set(soldKey(p.id), 0)
 		}
 		pipeline.incr(PRODUCT_REVISION_KEY)
+		pipeline.incr(SALES_GENERATION_KEY)
 		pipeline.set(POOL_KEY, COUPON_POOL_INITIAL)
 		pipeline.del(SALES_KEY)
 		pipeline.del(HOLDERS_KEY)
@@ -229,11 +234,12 @@ export const buyProduct = live.lock(
 			buyerColor: ctx.user?.color ?? '#888888',
 			ts: Date.now()
 		}
-		const [newStock, newSold, revision, evicted] = await redis.redis.eval(
-			BUY_SCRIPT, 4, stockKey(productId), soldKey(productId), PRODUCT_REVISION_KEY, SALES_KEY,
+		const [newStock, newSold, revision, generation, evicted] = await redis.redis.eval(
+			BUY_SCRIPT, 5, stockKey(productId), soldKey(productId), PRODUCT_REVISION_KEY, SALES_KEY, SALES_GENERATION_KEY,
 			JSON.stringify(sale), String(SALES_CAP)
 		)
 		if (newStock === undefined) throw new LiveError('SOLD_OUT', 'no stock remaining')
+		const recordedSale = { ...sale, generation }
 		for (const raw of evicted) {
 			try {
 				const dropped = JSON.parse(raw)
@@ -252,10 +258,10 @@ export const buyProduct = live.lock(
 			revision,
 			soldOut: newStock <= 0
 		}
-		publishToEveryScope(ctx, TOPICS.demoFlashSales, 'created', sale)
+		publishToEveryScope(ctx, TOPICS.demoFlashSales, 'created', recordedSale)
 		publishToEveryScope(ctx, TOPICS.demoFlashProducts, 'updated', productPayload)
 
-		return { ok: true, sale, product: productPayload }
+		return { ok: true, sale: recordedSale, product: productPayload }
 	}
 )
 
@@ -325,6 +331,7 @@ export const resetSale = live(async (ctx) => {
 	const pipeline = redis.redis.multi()
 	pipeline.lrange(SALES_KEY, 0, -1)
 	pipeline.incr(PRODUCT_REVISION_KEY)
+	pipeline.incr(SALES_GENERATION_KEY)
 	for (const p of PRODUCTS_INITIAL) {
 		pipeline.set(stockKey(p.id), p.stockInitial)
 		pipeline.set(soldKey(p.id), 0)
@@ -332,9 +339,10 @@ export const resetSale = live(async (ctx) => {
 	pipeline.set(POOL_KEY, COUPON_POOL_INITIAL)
 	pipeline.del(HOLDERS_KEY)
 	pipeline.del(SALES_KEY)
-	const [salesResult, revisionResult] = await pipeline.exec()
+	const [salesResult, revisionResult, generationResult] = await pipeline.exec()
 	const salesRaws = salesResult[1]
 	const revision = revisionResult[1]
+	const salesGeneration = generationResult[1]
 	await idempotencyStore.clear()
 
 	for (const raw of salesRaws) {
@@ -349,7 +357,7 @@ export const resetSale = live(async (ctx) => {
 	// claim was wiped" without it. The marker rides the event only - the
 	// stream's loader never returns it - so a fresh subscriber cannot mistake
 	// the resting value for a reset that concerns it.
-	publishToEveryScope(ctx, TOPICS.demoFlashCoupons, 'set', { poolRemaining: COUPON_POOL_INITIAL, reset: true })
+	publishToEveryScope(ctx, TOPICS.demoFlashCoupons, 'set', { poolRemaining: COUPON_POOL_INITIAL, reset: true, salesGeneration })
 	for (const p of PRODUCTS_INITIAL) {
 		publishToEveryScope(ctx, TOPICS.demoFlashProducts, 'updated', {
 			id: p.id,
@@ -377,7 +385,14 @@ export const resetSale = live(async (ctx) => {
  */
 export const couponPool = live.stream(
 	TOPICS.demoFlashCoupons,
-	async () => ({ poolRemaining: await getPool() }),
+	async () => {
+		const [pool, generation] = await redis.redis.mget(POOL_KEY, SALES_GENERATION_KEY)
+		const remaining = pool === null ? NaN : Number(pool)
+		return {
+			poolRemaining: Number.isFinite(remaining) ? remaining : COUPON_POOL_INITIAL,
+			salesGeneration: Number(generation)
+		}
+	},
 	{ merge: 'set' }
 )
 
