@@ -90,8 +90,9 @@ local cutoff = now - ttl
 local score = redis.call('ZSCORE', KEYS[2], id)
 if score and tonumber(score) > cutoff then return {'duplicate', dropped} end
 local field = 's:' .. ARGV[8]
-local total = tonumber(redis.call('HGET', KEYS[3], 'total') or '0')
-local used = tonumber(redis.call('HGET', KEYS[3], field) or '0')
+-- Older workers also spend the fleet counter during a rolling update.
+local total = tonumber(redis.call('GET', KEYS[3]) or '0')
+local used = total > 0 and tonumber(redis.call('HGET', KEYS[4], field) or '0') or 0
 if total >= tonumber(ARGV[9]) then return {'fleet-full', dropped} end
 if used >= tonumber(ARGV[10]) then return {'source-full', dropped} end
 local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', cutoff, 'LIMIT', 0, batch)
@@ -100,9 +101,12 @@ if not limitRows(cap - 1) then return {'busy', dropped} end
 redis.call('ZADD', KEYS[2], now, id)
 redis.call('PEXPIRE', KEYS[2], ttl)
 redis.call('RPUSH', KEYS[1], row)
-redis.call('HINCRBY', KEYS[3], 'total', 1)
-redis.call('HINCRBY', KEYS[3], field, 1)
-if total == 0 then redis.call('PEXPIRE', KEYS[3], 60000) end
+if redis.call('INCR', KEYS[3]) == 1 then
+	redis.call('PEXPIRE', KEYS[3], 60000)
+	redis.call('UNLINK', KEYS[4])
+end
+redis.call('HINCRBY', KEYS[4], field, 1)
+redis.call('PEXPIRE', KEYS[4], redis.call('PTTL', KEYS[3]))
 return {'appended', dropped}
 `
 
@@ -190,7 +194,7 @@ export function createNewsStories(client, keys, limits = NEWS_LIMITS) {
 			return client.eval(SNAPSHOT, 1, keys.stories, limits.stories, limits.storyBytes)
 		},
 		async append(story, source, now = Date.now()) {
-			const [status, dropped] = await client.eval(APPEND, 3, keys.stories, keys.receipts, keys.stories + ':ingress-publish',
+			const [status, dropped] = await client.eval(APPEND, 4, keys.stories, keys.receipts, keys.stories + ':ingress', keys.stories + ':ingress-publish',
 				...common, now, story.id, JSON.stringify(story), receiptMs, source, limits.httpPerMinute, limits.publishPerSourcePerMinute)
 			return { status, dropped }
 		},

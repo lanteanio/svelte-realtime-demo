@@ -16,7 +16,7 @@ after(async () => {
 
 function stores(limits = NEWS_LIMITS) {
 	const keys = { stories: `news-test:${randomUUID()}:stories`, receipts: `news-test:${randomUUID()}:received` }
-	used.push(keys.stories, keys.receipts, keys.stories + ':ingress-publish', keys.stories + ':ingress-invalid', keys.stories + ':last-cleanup', keys.stories + ':seeded')
+	used.push(keys.stories, keys.receipts, keys.stories + ':ingress', keys.stories + ':ingress-publish', keys.stories + ':ingress-invalid', keys.stories + ':last-cleanup', keys.stories + ':seeded')
 	return { keys, a: createNewsStories(replicaA, keys, limits), b: createNewsStories(replicaB, keys, limits) }
 }
 
@@ -65,7 +65,8 @@ test('the trim pass reduces a list left over its cap and reports what it dropped
 test('only new stories spend a source share or the shared Redis publish budget', async () => {
 	const { keys, a, b } = stores({ ...NEWS_LIMITS, httpPerMinute: 3, publishPerSourcePerMinute: 2 })
 	const accepted = story()
-	const key = keys.stories + ':ingress-publish'
+	const fleet = keys.stories + ':ingress'
+	const sources = keys.stories + ':ingress-publish'
 	const copies = await Promise.all([a.append(accepted, 'source-a'), b.append(accepted, 'source-a')])
 	assert.deepEqual(copies.map(result => result.status).sort(), ['appended', 'duplicate'])
 	assert.equal((await b.append(story(), 'source-a')).status, 'appended')
@@ -73,10 +74,21 @@ test('only new stories spend a source share or the shared Redis publish budget',
 	assert.equal((await b.append(story(), 'source-b')).status, 'appended')
 	assert.equal((await b.append(accepted, 'source-b')).status, 'duplicate')
 	assert.equal((await a.append(story(), 'source-c')).status, 'fleet-full')
-	assert.deepEqual(await replicaA.hgetall(key), { total: '3', 's:source-a': '2', 's:source-b': '1' })
-	assert.ok(await replicaA.pttl(key) > 0)
-	await replicaA.del(key)
+	assert.equal(await replicaA.get(fleet), '3')
+	assert.deepEqual(await replicaA.hgetall(sources), { 's:source-a': '2', 's:source-b': '1' })
+	assert.equal(await replicaA.pexpiretime(sources), await replicaA.pexpiretime(fleet))
+	assert.ok(await replicaA.pttl(fleet) > 0)
+	await replicaA.del(fleet)
 	assert.equal((await b.append(story(), 'source-a')).status, 'appended')
+	assert.deepEqual(await replicaA.hgetall(sources), { 's:source-a': '1' })
+})
+
+test('a rolling worker charge counts toward the same publish fleet budget', async () => {
+	const { keys, a } = stores({ ...NEWS_LIMITS, httpPerMinute: 2 })
+	const fleet = keys.stories + ':ingress'
+	await replicaA.set(fleet, '1', 'PX', 60_000)
+	assert.equal((await a.append(story(), 'source-a')).status, 'appended')
+	assert.equal((await a.append(story(), 'source-b')).status, 'fleet-full')
 })
 
 test('snapshots, cleanup and concurrent appends respect row, byte and work bounds during migration', async () => {
@@ -141,7 +153,7 @@ test('per-source invalid budget isolates sources, bounds tracked source cardinal
 	assert.equal(await b.takeInvalid('source-d'), false)
 	assert.equal(await replicaA.hlen(keys.stories + ':ingress-invalid'), 4)
 	assert.ok(await replicaA.ttl(keys.stories + ':ingress-invalid') > 0)
-	assert.equal(await replicaA.exists(keys.stories + ':ingress-publish'), 0)
+	assert.equal(await replicaA.exists(keys.stories + ':ingress', keys.stories + ':ingress-publish'), 0)
 
 	// An immediate refusal on an empty window must not create an unexpiring hash key.
 	const zero = stores({ ...NEWS_LIMITS, invalidPerSourcePerMinute: 0 })

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { WebSocket } from 'ws'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 import { callRpc } from './ws-rpc.js'
 import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
@@ -475,5 +476,44 @@ test.describe('/demos/news webhook replay', () => {
 		const headline = `after-unsigned-flood-${Date.now()}`
 		await publishStory(page, headline)
 		await expect(page.getByTestId('news-story-headline').filter({ hasText: headline })).toBeVisible({ timeout: 8_000 })
+	})
+
+	test('a full source allowance returns 429 through the live webhook bridge', async ({ baseURL, request }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable local Redis harness')
+		const redisURL = new URL(process.env.REDIS_URL)
+		expect(['127.0.0.1', 'localhost', '[::1]']).toContain(redisURL.hostname)
+		const { redis } = createRedisClient({ url: redisURL.href, autoShutdown: false })
+		const address = toWebSocketURL(baseURL)
+		const ws = new WebSocket(address, { origin: toHandshakeOrigin(address), handshakeTimeout: 10_000 })
+		const fleet = 'demos:news:stories:ingress'
+		const sources = 'demos:news:stories:ingress-publish'
+		let source
+		let restore
+		try {
+			await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject) })
+			const sign = headline => callRpc(ws, 'demos/news/signPublish', [{ headline }])
+			const post = signed => request.post('/api/demos/news/webhook', {
+				headers: { 'content-type': 'application/json', 'x-news-signature': signed.signature },
+				data: signed.body
+			})
+			const prior = await post(await sign('Network allowance baseline'))
+			expect([prior.status(), await prior.text()]).toEqual([200, 'OK'])
+			const fields = await redis.hkeys(sources)
+			expect(fields).toHaveLength(1)
+			source = fields[0]
+			expect(source).toMatch(/^s:[a-f0-9]{64}$/)
+			// Make the rate-window boundary deterministic for this isolated request fixture.
+			await redis.pexpire(fleet, 60_000)
+			await redis.pexpire(sources, 60_000)
+			restore = await redis.hget(sources, source)
+			await redis.hset(sources, source, 30)
+			const refused = await post(await sign('Network allowance refusal'))
+			expect([refused.status(), await refused.text()]).toEqual([429, 'Your network has reached its newsroom publish limit'])
+			expect(refused.headers()['retry-after']).toBe('60')
+		} finally {
+			ws.close()
+			try { if (restore !== undefined && restore !== null) await redis.hset(sources, source, restore) }
+			finally { await redis.quit() }
+		}
 	})
 })
