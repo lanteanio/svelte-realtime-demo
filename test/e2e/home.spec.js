@@ -30,7 +30,7 @@ test.describe('home + gallery', () => {
 		const iconColor = await page.locator('.navbar .font-medium').locator('..').locator('svg').evaluate((element) => getComputedStyle(element).color)
 		expect(iconColor).toMatch(/^rgb\(\d+, \d+, \d+\)$/)
 
-		const colorButtons = page.getByLabel('Set default note color')
+		const colorButtons = page.getByRole('button', { name: /Set default note color:/ })
 		await expect(colorButtons).toHaveCount(NOTE_COLORS.length)
 		for (const [index, color] of NOTE_COLORS.entries()) {
 			const box = await colorButtons.nth(index).boundingBox()
@@ -41,7 +41,7 @@ test.describe('home + gallery', () => {
 		await page.reload()
 		await waitForWS(page)
 		expect(await page.evaluate(() => localStorage.getItem('noteColor'))).toBe(NOTE_COLORS.at(-1))
-		await expect(page.getByLabel('Set default note color').nth(NOTE_COLORS.length - 1)).toHaveClass(/border-primary/)
+		await expect(colorButtons.nth(NOTE_COLORS.length - 1)).toHaveClass(/border-primary/)
 
 		const shell = page.locator('.min-h-dvh')
 		const light = await shell.evaluate((element) => getComputedStyle(element).backgroundColor)
