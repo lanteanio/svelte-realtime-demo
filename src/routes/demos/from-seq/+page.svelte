@@ -128,16 +128,21 @@
 	})
 
 	const tierCounts = $derived.by(() => {
-		const c = { live: 0, rehydrate: 0, fromSeq: 0 }
+		const c = { live: 0, rehydrate: 0, fromSeq: 0, replay: 0 }
 		for (const e of entries) {
-			if (c[e.tier] !== undefined) c[e.tier]++
+			const tier = displayTier(e)
+			if (c[tier] !== undefined) c[tier]++
 		}
 		return c
 	})
+	function displayTier(entry) {
+		return entry.tier === 'live' && replayFillSeqs.has(entry.seq) ? 'replay' : entry.tier
+	}
 
 	function tierBadgeClass(t) {
 		switch (t) {
 			case 'live': return 'badge-success'
+			case 'replay': return 'badge-secondary'
 			case 'fromSeq': return 'badge-warning'
 			case 'rehydrate': return 'badge-info'
 			default: return 'badge-ghost'
@@ -276,15 +281,15 @@
 					<span class="badge badge-success badge-sm whitespace-nowrap" data-testid="tier-live">live: {tierCounts.live}</span>
 					<span class="badge badge-info badge-sm whitespace-nowrap" data-testid="tier-rehydrate">rehydrate: {tierCounts.rehydrate}</span>
 					<span class="badge badge-warning badge-sm whitespace-nowrap" data-testid="tier-fromseq">fromSeq: {tierCounts.fromSeq}</span>
-					{#if replayFillSeqs.size > 0}
-						<span class="badge badge-secondary badge-sm whitespace-nowrap" data-testid="tier-replay">replay: {replayFillSeqs.size}</span>
+					{#if tierCounts.replay > 0}
+						<span class="badge badge-secondary badge-sm whitespace-nowrap" data-testid="tier-replay">replay: {tierCounts.replay}</span>
 					{/if}
 				</span>
 			</div>
 			<!-- One visible mapping from delivery path to on-row tag, in rest state. -->
 			<p class="text-xs opacity-70" data-testid="tier-legend">
-				replay buffer &rarr; <span class="badge badge-success badge-xs">live</span>
-				+ <span class="badge badge-secondary badge-xs">replay</span> badge;
+				connected &rarr; <span class="badge badge-success badge-xs">live</span>;
+				replay buffer &rarr; <span class="badge badge-secondary badge-xs">replay</span>;
 				durable bridge &rarr; <span class="badge badge-warning badge-xs">fromSeq</span>;
 				loader &rarr; <span class="badge badge-info badge-xs">rehydrate</span>
 			</p>
@@ -314,9 +319,8 @@
 	{#if showReplayBanner}
 		<div class="alert alert-info py-2 text-sm" data-testid="replay-banner">
 			Filled <strong>{replayBurstCount}</strong> event{replayBurstCount === 1 ? '' : 's'}
-			from the replay buffer. Server-side <code>tier: 'live'</code> is preserved;
-			the <span class="badge badge-secondary badge-xs">replay</span> badge below marks
-			which rows arrived via gap-fill rather than real-time.
+			from the replay buffer. The <span class="badge badge-secondary badge-xs">replay</span> badge
+			marks those rows and counts them separately from live delivery.
 		</div>
 	{/if}
 
@@ -342,14 +346,12 @@
 				-->
 				<ul class="space-y-1 text-xs font-mono @2xl:pointer-fine:max-h-96 @2xl:pointer-fine:overflow-y-auto @2xl:pointer-fine:overscroll-contain" data-testid="events-list">
 					{#each entries as e (e.id)}
-						<li class="flex items-center gap-2" data-testid="event-row">
-							<span class="opacity-50 w-20" data-testid="event-time" data-ts={e.ts}>{timeOf(e.ts)}</span>
-							<span class="opacity-50 w-12 text-right">#{e.seq}</span>
-							<span class="badge badge-xs {tierBadgeClass(e.tier)}" data-testid={'event-tier-' + e.id}>{e.tier}</span>
-							{#if replayFillSeqs.has(e.seq)}
-								<span class="badge badge-xs badge-secondary" data-testid={'event-replay-' + e.id}>replay</span>
-							{/if}
-							<span class="flex-1 truncate" data-testid="event-message">{messageKind(e.message)}</span>
+						{@const tier = displayTier(e)}
+						<li class="grid grid-cols-[max-content_max-content_max-content] @sm:grid-cols-[max-content_max-content_max-content_minmax(0,1fr)] items-center gap-x-2 gap-y-1" data-testid="event-row" data-replayed={tier === 'replay'}>
+							<span class="opacity-50 tabular-nums" data-testid="event-time" data-ts={e.ts}>{timeOf(e.ts)}</span>
+							<span class="opacity-50 whitespace-nowrap text-right">#{e.seq}</span>
+							<span class="badge badge-xs {tierBadgeClass(tier)}" data-testid={'event-tier-' + e.id}>{tier}</span>
+							<span class="col-span-3 @sm:col-span-1 truncate" data-testid="event-message">{messageKind(e.message)}</span>
 						</li>
 					{/each}
 				</ul>

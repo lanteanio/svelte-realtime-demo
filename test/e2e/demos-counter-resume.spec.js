@@ -7,7 +7,7 @@ import { confirmAndClick, expectTouchTarget, openTouchPage, waitForWS } from './
 // path a real user exercises (DevTools -> Offline -> Online) and asserts REAL
 // outcomes: the counter ticks live, freezes while offline, and on reconnect the
 // RESUME path catches up to the latest value in a single frame and surfaces the
-// SIZE of the gap it filled via a "+N replayed" badge. NOTE: merge:'set'
+// SIZE and range of a gap. NOTE: merge:'set'
 // coalesces the offline gap into one frame (the latest value), so the ledger
 // does NOT gain a row per skipped tick - it gains one row carrying the gap
 // count. (An earlier draft wrongly asserted individual intermediate rows; the
@@ -134,7 +134,7 @@ test.describe('/demos/counter-resume', () => {
 		// skipped tick as its own row - merge:'set' coalesces the whole offline
 		// gap into a single frame carrying the latest value. What the resume path
 		// DOES surface in the UI is the SIZE of the gap it filled: the newest
-		// ledger row is tagged with a "+N replayed" badge where N is the number of
+		// ledger row names the skipped ticks between values, which are the
 		// ticks skipped while offline. We assert a MULTI-tick gap badge, matching
 		// the offline window. That badge is a client-side value delta, so on its
 		// OWN it CANNOT distinguish coalesced-resume from a value-identical refetch;
@@ -143,17 +143,20 @@ test.describe('/demos/counter-resume', () => {
 		// on either: capturing every inbound frame across the reconnect socket for
 		// the substring "__replay" yields ZERO matches - the client receives only
 		// the coalesced latest value on the normal topic. Run diag confirmed the
-		// coalescing: frozen=2 final=10 maxGap=7 badge '+7 replayed'.)
-		const badges = await page.locator('[data-testid="gap-badge"]').allTextContents()
-		const gaps = badges.map((t) => Number((t.match(/\+(\d+)/) || [])[1] || 0))
+		// coalescing: frozen=2 final=10 maxGap=7.)
+		const badges = page.getByTestId('gap-badge')
+		const gaps = await badges.evaluateAll(nodes => nodes.map(node => Number(node.dataset.gapSize)))
 		const maxGap = Math.max(0, ...gaps)
+		const largestGap = badges.and(page.locator(`[data-gap-size="${maxGap}"]`)).first()
+		const received = Number(await largestGap.locator('..').getAttribute('data-value'))
+		await expect(largestGap).toHaveText(`Skipped ticks ${received - maxGap} to ${received - 1}`)
 		const vals = await ledgerValues(page)
 		console.log(
-			`[counter-resume resume diag] frozen=${frozen} final=${final} maxGap=${maxGap} badges=${JSON.stringify(badges)} ledger=${JSON.stringify(vals)}`
+			`[counter-resume resume diag] frozen=${frozen} final=${final} maxGap=${maxGap} ledger=${JSON.stringify(vals)}`
 		)
 		expect(
 			maxGap,
-			`expected a multi-tick "+N replayed" gap badge after a ${OFFLINE_MS}ms offline window; frozen=${frozen} final=${final} badges=${JSON.stringify(badges)} ledger=${JSON.stringify(vals)}`
+			`expected a multi-tick gap after a ${OFFLINE_MS}ms offline window; frozen=${frozen} final=${final} ledger=${JSON.stringify(vals)}`
 		).toBeGreaterThanOrEqual(4)
 	})
 
@@ -211,9 +214,8 @@ test.describe('/demos/counter-resume', () => {
 		await expect
 			.poll(() => counterValue(page), { timeout: 20_000 })
 			.toBeGreaterThanOrEqual(frozen + 4)
-		const badges = await page.locator('[data-testid="gap-badge"]').allTextContents()
-		const maxGap = Math.max(0, ...badges.map((t) => Number((t.match(/\+(\d+)/) || [])[1] || 0)))
-		expect(maxGap, `expected a multi-tick gap badge after the in-page outage; badges=${JSON.stringify(badges)}`).toBeGreaterThanOrEqual(4)
+		const gaps = await page.getByTestId('gap-badge').evaluateAll(nodes => nodes.map(node => Number(node.dataset.gapSize)))
+		expect(Math.max(0, ...gaps), `expected a multi-tick gap after the in-page outage; gaps=${JSON.stringify(gaps)}`).toBeGreaterThanOrEqual(4)
 	})
 
 	test('a prepend does not rebuild the rows below it, and timestamps carry milliseconds', async ({ page }) => {

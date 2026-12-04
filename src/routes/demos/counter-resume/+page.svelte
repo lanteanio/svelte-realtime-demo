@@ -173,19 +173,17 @@
 		<div class="card-body py-4">
 			<h2 class="section-title card-title">Event ledger (newest first)</h2>
 			<p class="text-xs opacity-60">
-				Each row is one received event. Rows marked
-				<span class="badge badge-warning badge-xs align-middle">replayed</span>
-				arrived after a sequence break (recovered via the replay
-				buffer). Timestamps carry milliseconds: delivery jitter can
-				land two once-per-second ticks in the same wall-clock second,
-				and the milliseconds show they are still distinct events.
+				Each row shows the counter value the browser received. After a gap, the badge names the intervening
+				ticks between the prior value and the received value. Timestamps show when each row arrived.
 			</p>
 			<ul class="text-xs space-y-1 font-mono mt-2 max-h-72 overflow-y-auto" data-testid="ledger">
 				{#each ledger as entry (entry.id)}
-					<li class="flex justify-between gap-3 items-center" data-testid="ledger-row" data-value={entry.value}>
+					<li class="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center" data-testid="ledger-row" data-value={entry.value}>
 						<span class="opacity-60">{timeFmt.format(entry.ts)}</span>
 						{#if entry.gap > 0}
-							<span class="badge badge-warning badge-xs" data-testid="gap-badge">+{entry.gap} replayed</span>
+							<span class="badge badge-warning badge-xs" data-testid="gap-badge" data-gap-size={entry.gap}>
+								{#if entry.gap === 1}Skipped tick {entry.value - 1}{:else}Skipped ticks {entry.value - entry.gap} to {entry.value - 1}{/if}
+							</span>
 						{/if}
 						<span class="font-bold">tick = {entry.value}</span>
 					</li>
