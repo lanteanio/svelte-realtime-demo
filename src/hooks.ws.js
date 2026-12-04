@@ -21,6 +21,7 @@ import {
 	redisCoordinators,
 	bus,
 	limiter,
+	sourceLimiter,
 	presence,
 	cursor,
 	replay,
@@ -651,6 +652,8 @@ export const message = createMessage({
 		if (isPerFrameRpc(rpcPath)) return
 		const { allowed, resetMs } = await limiter.consume(ws)
 		if (!allowed) throw new LiveError('RATE_LIMITED', `Retry in ${Math.ceil(resetMs / 1000)}s`)
+		const source = await sourceLimiter.consume(ws)
+		if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network has reached its request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`)
 	},
 	// Catch wire frames that don't match the RPC shape and route them to
 	// the extension plugins that own them. Today:

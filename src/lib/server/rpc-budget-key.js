@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 
 // An enumerable symbol survives adapter object spreads without appearing in JSON.
 const sourceKey = Symbol.for('demo.rpc-source-budget')
+export const RPC_SOURCE_BUDGET = Object.freeze({ points: 800, interval: 10_000 })
 
 function addressBucket(address) {
 	if (isIP(address) !== 6) return isIP(address) === 4 ? address : 'unknown'
@@ -76,4 +77,8 @@ export function rpcBudgetKey(ws) {
 	const user = ws.getUserData?.()
 	if (user?.anonymous !== true && user?.id) return identifiedRpcBudgetKey(user.id)
 	return 'anonymous:' + (user?.[sourceKey] ?? 'unavailable')
+}
+
+export function rpcSourceBudgetKey(ws) {
+	return 'source:' + (sourceDigestOf(ws.getUserData?.()) ?? 'unavailable')
 }

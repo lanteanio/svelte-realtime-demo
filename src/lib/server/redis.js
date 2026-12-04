@@ -37,7 +37,7 @@ import { metrics } from '$lib/server/metrics'
 import { redisConnectionOptions } from '$lib/server/redis-options'
 import { observeRedisCommandRejections } from '$lib/server/redis-command-safety'
 import { realtimeBreaker } from '$lib/server/redis-breakers'
-import { rpcBudgetKey } from '$lib/server/rpc-budget-key'
+import { RPC_SOURCE_BUDGET, rpcBudgetKey, rpcSourceBudgetKey } from '$lib/server/rpc-budget-key'
 
 /** Shared Redis connection. All utilities below share this client. */
 export const redis = createRedisClient({
@@ -85,6 +85,14 @@ export const limiter = createRateLimit(redis, {
 	interval: 10000,
 	breaker,
 	keyBy: rpcBudgetKey
+})
+
+export const sourceLimiter = createRateLimit(redis, {
+	...RPC_SOURCE_BUDGET,
+	breaker,
+	keyBy: rpcSourceBudgetKey,
+	// A peer's network share spans all of its sockets and tenant scopes.
+	tenant: () => null
 })
 
 /**

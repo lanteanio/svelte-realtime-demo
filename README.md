@@ -27,7 +27,7 @@ Open the page, get a random name, drop notes on a shared canvas. Every note, cur
 | `status` store | svelte-adapter-uws | Connection status dot in navbar (green/yellow/red) |
 | Redis pub/sub bus | extensions | Multi-instance deployment with cross-instance updates |
 | Input validation | server | Board titles, note content, colors, and coordinates are validated and bounded |
-| Rate limiting | extensions | 100 RPCs per 10 seconds per user (drag/cursor moves are excluded) |
+| Rate limiting | extensions | 100 action RPCs per 10 seconds per visitor and 800 per network across replicas |
 | Presence | extensions | Who's online globally and on each board, with heartbeat + maxAge cleanup |
 | Cursors | extensions | Live cursor overlay with per-topic throttle (~60 broadcasts/sec) |
 | Cursor snapshots | extensions | Joining users instantly see existing cursor positions |
@@ -1140,6 +1140,8 @@ The copy is removed after a run in which everything passed. A failed run (includ
 Each minute the deployment can issue up to 600 new identity cookies, including up to 120 per source, within 10,000 retained session slots. At most 3,000 sessions can remain unconfirmed across the deployment, with 120 unconfirmed and 1,000 retained per source. Session expiry advances with returning visits as described above. Existing cookies refresh their own sessions independently of new-issuance limits. Anonymous WebSocket reconnects use the same source across workers. IPv6 addresses share a /64. Redis stores keyed digests and creates the shared HMAC key on first use. Each new connection or cookie issuance reads the current key. Replacing it starts new anonymous buckets on subsequent connections.
 
 The public deployment binds to IPv4 and publishes no AAAA record. The current /64 grouping assumes that IPv4-only ingress. Revisit the source prefix policy before binding an IPv6 or dual-stack address or adding AAAA DNS. An IPv6 ingress may need a broader bucket such as /48 to group address rotation across routed subnets.
+
+The RPC limiter checks the visitor's 100-action budget before spending from the network's shared 800-action budget per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Per-frame cursor moves, note drags, and document transport are exempt. Existing replicas enforce the network allowance after they upgrade.
 
 HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded sources share one anonymous bucket. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime. During a rolling deploy, older replicas can still renew sessions under their previous expiry rules until replaced.
 

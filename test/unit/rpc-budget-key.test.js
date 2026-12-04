@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { anonymousRpcIdentity, anonymousSourceUuid, attachSourceDigest, rpcBudgetKey, sourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
+import { anonymousRpcIdentity, anonymousSourceUuid, attachSourceDigest, rpcBudgetKey, rpcSourceBudgetKey, sourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 
 function storage() {
 	const keys = new Map()
@@ -42,6 +42,10 @@ test('HTTP-issued identities keep independent budgets behind one address while c
 	assert.equal(limitKey(two), 'user:two')
 	assert.equal(sourceDigestOf({ ...one }), digest)
 	assert.equal(sourceDigestOf({ ...two }), digest)
+	const sourceKey = user => rpcSourceBudgetKey({ getUserData: () => ({ ...user }) })
+	assert.match(sourceKey(one), /^source:[a-f0-9]{64}$/)
+	assert.equal(sourceKey(one), sourceKey(two))
+	assert.equal(sourceKey(one), sourceKey(anonymousRpcIdentity({}, digest)))
 	assert.ok(!JSON.stringify(one).includes(digest))
 })
 
