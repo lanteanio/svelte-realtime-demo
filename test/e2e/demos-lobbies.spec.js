@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage } from './helpers.js'
+import { skipVisitorCookie } from './visitor-demo-helpers.js'
 import {
 	expectMembership,
 	expectNoLobbyErrors,
@@ -81,6 +82,41 @@ test.describe('/demos/lobbies', () => {
 			const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 			expect(overflow, `horizontal overflow at ${viewport.width}px`).toBeLessThanOrEqual(1)
 		}
+	})
+
+	test('a temporary visitor owns and can close their table', async ({ page }) => {
+		const id = freshTableId()
+		let hold = true
+		const parked = []
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			const upstream = socket.connectToServer()
+			socket.onMessage((frame) => {
+				if (hold && typeof frame === 'string' && frame.includes(id)) {
+					parked.push(() => upstream.send(frame))
+				} else {
+					upstream.send(frame)
+				}
+			})
+		})
+		await skipVisitorCookie(page)
+		await openLobbies(page)
+		await expect(page.getByTestId('temporary-identity')).toBeVisible()
+		await joinById(page, id)
+		await expect.poll(() => parked.length).toBeGreaterThan(0)
+		await expect(page.getByTestId('lob-joining')).toHaveText('Joining table...')
+		await expect(page.getByTestId('lob-share-code')).toHaveCount(0)
+		await expect(page.getByTestId('lob-owner-badge')).toHaveCount(0)
+		hold = false
+		for (const send of parked.splice(0)) send()
+		await expectMembership(page, id, 1)
+		await expect(page.getByTestId('lob-joining')).toHaveCount(0)
+		await expect(page.getByTestId('lob-share-code')).toHaveText(/^[0-9A-Za-z]{6}$/)
+		await expect(page.getByTestId('lob-owner-badge')).toHaveText('you own this table')
+		await sendMessage(page, 'To be cleared')
+		const row = message(page, 'To be cleared')
+		await expect(row).toBeVisible()
+		await page.getByTestId('lob-close').click()
+		await expect(row).toHaveCount(0)
 	})
 
 	test('solo leave/rejoin cycles stay exactly 1/8 and code rejoin creates no ghosts', async ({ page }) => {

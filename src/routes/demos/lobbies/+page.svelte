@@ -14,9 +14,9 @@
 -->
 <script>
 	import { lobby, resolveCode } from '$live/demos/lobbies'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
 
 	// --- Lobby browser: live view of the export's active rooms ---
 	const browserView = lobby.rooms()
@@ -49,8 +49,10 @@
 			return
 		}
 		fieldError = ''
-		panelError = ''
-		joinedId = clean
+		if (clean !== joinedId) {
+			leaveTable()
+			joinedId = clean
+		}
 		scrollJoinedIntoView()
 	}
 
@@ -65,10 +67,8 @@
 				return
 			}
 			codeError = ''
-			panelError = ''
-			joinedId = id
+			joinTable(id)
 			codeInput = ''
-			scrollJoinedIntoView()
 		} catch (err) {
 			codeError = err?.message ?? 'Code lookup failed'
 		}
@@ -97,6 +97,8 @@
 		messages = []
 		presence = []
 		owner = null
+		streamError = null
+		panelError = ''
 	}
 
 	// --- Joined table: data + presence + owner sub-streams ---
@@ -122,9 +124,12 @@
 		}
 	})
 
-	// Owner keys are the same identity presence uses - the authenticated
-	// user id - so the layout's identity cookie id compares directly.
-	const isOwner = $derived(owner?.key != null && owner.key === me?.id)
+	// The panel becomes usable after the room browser has the share code
+	// and the socket is represented in the presence and ownership snapshots.
+	const joinedCode = $derived(tables.find((t) => t.key === joinedId)?.meta?.code ?? null)
+	const joinedReady = $derived(visitor.confirmed && joinedCode !== null && owner?.key != null &&
+		presence.some((member) => member.key === visitor.current?.id))
+	const isOwner = $derived(joinedReady && owner.key === visitor.current?.id)
 
 	// --- Actions ---
 	let draft = $state('')
@@ -165,9 +170,6 @@
 		return match?.data?.name ? { name: match.data.name, color: match.data.color } : null
 	})
 
-	// The joined table's share code, resolved from the same lobby browser
-	// the Active list renders.
-	const joinedCode = $derived(tables.find((t) => t.key === joinedId)?.meta?.code ?? null)
 </script>
 
 <div class="max-w-3xl mx-auto p-8 space-y-4">
@@ -257,10 +259,14 @@
 								</button>
 							</li>
 						{:else}
-							<li class="opacity-40 text-xs py-2">
-								No active tables. A table exists while someone is in it -
-								open one above.
-							</li>
+							{#if joinedId && !streamError}
+								<li class="opacity-60 text-xs py-2">Opening Table {joinedId}...</li>
+							{:else}
+								<li class="opacity-40 text-xs py-2">
+									No active tables. A table exists while someone is in it -
+									open one above.
+								</li>
+							{/if}
 						{/each}
 					</ul>
 				</div>
@@ -274,12 +280,12 @@
 						<h2 class="section-title card-title" data-testid="lob-table-title">Table {joinedId}</h2>
 						{#if isOwner}
 							<span class="badge badge-sm badge-primary" data-testid="lob-owner-badge">you own this table</span>
-						{:else if ownerName}
+						{:else if joinedReady && ownerName}
 							<span class="badge badge-sm badge-ghost gap-1" data-testid="lob-owner-badge">
 								<span class="inline-block w-2 h-2 rounded-full" style:background={ownerName.color ?? '#888'}></span>
 								owned by {ownerName.name}
 							</span>
-						{:else if owner?.key}
+						{:else if joinedReady && owner?.key}
 							<span class="badge badge-sm badge-ghost" data-testid="lob-owner-badge">owned by {owner.key.slice(0, 8)}</span>
 						{/if}
 						{#if joinedCode}
@@ -295,8 +301,9 @@
 						<div class="alert alert-warning text-xs py-2">
 							{streamError.code ?? 'ERROR'}: {streamError.message ?? ''}
 						</div>
-					{/if}
-
+					{:else if !joinedReady}
+						<p class="text-sm opacity-70" role="status" data-testid="lob-joining">Joining table...</p>
+					{:else}
 					<ul class="flex flex-wrap gap-1 text-xs" data-testid="lob-presence">
 						{#each presence as user (user.key)}
 							<li class="badge badge-sm gap-1" style="background-color: {user.data?.color ?? '#888'}; color: white;">
@@ -348,6 +355,7 @@
 							ownerOnly is enforced server-side - a forged close from a
 							non-owner gets a real FORBIDDEN, not a UI courtesy.
 						</p>
+					{/if}
 					{/if}
 				{:else}
 					<p class="opacity-40 text-sm my-auto text-center">
