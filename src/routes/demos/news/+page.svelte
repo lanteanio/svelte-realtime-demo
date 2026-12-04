@@ -29,14 +29,15 @@
 	} from '$live/demos/news'
 
 	let storyList = $state([])
-	let speedVal = $state(5)
+	let storiesLoaded = $state(false)
+	let speedVal = $state(/** @type {number | null} */ (null))
 	let maxHeadlineLen = $state(80)
 	let maxSummaryLen = $state(200)
 
-	let last30s = $state({ counts: {}, top: [] })
-	let thisMinute = $state({ counts: {}, top: [] })
-	let lifetime = $state({ counts: {}, top: [] })
-	let stats = $state({ totalStories: 0, totalViews: 0, newestId: null, newestHeadline: null, newestPublishedAt: null })
+	let last30s = $state(null)
+	let thisMinute = $state(null)
+	let lifetime = $state(null)
+	let stats = $state(null)
 
 	let headline = $state('')
 	let summary = $state('')
@@ -46,11 +47,11 @@
 
 	$effect(() => {
 		const offs = [
-			newsStories.subscribe((v) => { storyList = v ?? [] }),
-			trending.last30s.subscribe((v) => { last30s = v ?? { counts: {}, top: [] } }),
-			trending.thisMinute.subscribe((v) => { thisMinute = v ?? { counts: {}, top: [] } }),
-			trending.lifetime.subscribe((v) => { lifetime = v ?? { counts: {}, top: [] } }),
-			newsStats.subscribe((v) => { stats = v ?? stats }),
+			newsStories.subscribe((v) => { if (Array.isArray(v)) { storyList = v; storiesLoaded = true } }),
+			trending.last30s.subscribe((v) => { if (v != null) last30s = v }),
+			trending.thisMinute.subscribe((v) => { if (v != null) thisMinute = v }),
+			trending.lifetime.subscribe((v) => { if (v != null) lifetime = v }),
+			newsStats.subscribe((v) => { if (v != null) stats = v }),
 			// Streams carry prompt updates; authoritative reads reconcile any
 			// notifications batched together before this page receives them.
 			subscribeControl(newsControls, readNewsSpeed, (v) => { if (typeof v?.speed === 'number') speedVal = v.speed })
@@ -153,6 +154,7 @@
 				<h2 class="section-title card-title">Live stats</h2>
 				<span class="badge badge-xs badge-ghost font-mono">live.derived</span>
 			</div>
+			{#if stats}
 			<div class="grid grid-cols-2 @2xl:grid-cols-4 gap-3 text-sm">
 				<div>
 					<div class="text-xs opacity-60">Stories</div>
@@ -175,6 +177,9 @@
 					</div>
 				</div>
 			</div>
+			{:else}
+				<p class="flex items-center gap-2 text-sm" role="status" data-testid="news-stats-loading"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading live stats…</p>
+			{/if}
 		</div>
 	</div>
 
@@ -184,11 +189,12 @@
 				<label class="flex flex-col gap-1 flex-1 min-w-[12rem]">
 					<span class="opacity-70 text-xs">
 						Firehose rate:
-						<span class="font-mono" data-testid="news-speed-label">{speedVal === 0 ? 'paused' : `${speedVal} view events/sec`}</span>
+						<span class="font-mono" data-testid="news-speed-label">{speedVal === null ? 'Loading…' : speedVal === 0 ? 'paused' : `${speedVal} view events/sec`}</span>
 						<span class="badge badge-xs badge-ghost font-mono ms-1">live.cron</span>
 					</span>
 					<!-- oninput keeps the readout honest during the drag; the RPC
 					     stays on change so a drag is one call, not fifty. -->
+					{#if speedVal !== null}
 					<input
 						type="range"
 						class="range range-sm pointer-coarse:min-h-11"
@@ -202,6 +208,7 @@
 						<span>0</span>
 						<span>50</span>
 					</div>
+					{/if}
 				</label>
 			</div>
 		</div>
@@ -233,7 +240,9 @@
 						<span class="text-xs opacity-70">{panel.subtitle}</span>
 					</div>
 					<p class="text-[0.65rem] opacity-70">bars relative to this panel's leader</p>
-					{#if !data?.top?.length}
+					{#if !data}
+						<p class="flex items-center gap-2 text-xs py-3" role="status"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading rankings…</p>
+					{:else if !data.top?.length}
 						<p class="opacity-40 text-xs py-3" data-testid="{panel.testid}-empty">Waiting for first events...</p>
 					{:else}
 						{@const leaderCount = data.top[0].count}
@@ -316,8 +325,10 @@
 
 		<div class="card bg-base-100 border border-base-300 @5xl:col-span-2" data-testid="news-stories">
 			<div class="card-body py-3 space-y-2">
-				<h2 class="section-title card-title">Stories ({sortedStories.length})</h2>
-				{#if sortedStories.length === 0}
+				<h2 class="section-title card-title">Stories{storiesLoaded ? ` (${sortedStories.length})` : ''}</h2>
+				{#if !storiesLoaded}
+					<p class="text-sm" role="status">Loading stories…</p>
+				{:else if sortedStories.length === 0}
 					<p class="opacity-40 text-xs" data-testid="news-stories-empty">No stories yet.</p>
 				{:else}
 					<!-- The scroll box used to slice the next story mid-line at its

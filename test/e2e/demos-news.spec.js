@@ -67,6 +67,29 @@ function totalStories(page) {
 }
 
 test.describe('/demos/news', () => {
+	test('delayed startup shows loading states until the actual rate and stats arrive', async ({ page }) => {
+		let release = false
+		const blocked = []
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			const server = socket.connectToServer()
+			socket.onMessage((payload) => {
+				if (!release && String(payload).includes('"demos/news/')) blocked.push(() => server.send(payload))
+				else server.send(payload)
+			})
+		})
+		await open(page)
+		await expect(page.getByTestId('news-stats-loading')).toBeVisible()
+		await expect(page.getByTestId('stat-totalViews')).toHaveCount(0)
+		await expect(page.getByTestId('news-speed-label')).toHaveText('Loading…')
+		await expect(page.getByTestId('news-speed-input')).toHaveCount(0)
+		await expect(page.getByTestId('news-stories-empty')).toHaveCount(0)
+		release = true
+		for (const send of blocked) send()
+		await expect(page.getByTestId('news-speed-label')).toHaveText(/paused|\d+ view events\/sec/)
+		await expect(page.getByTestId('stat-totalViews')).toHaveText(/^\d+$/)
+		await expect(page.getByTestId('news-story').first()).toBeVisible()
+	})
+
 	test('renders the newsroom: trending panels, stats strip, speed slider, publish form, seed stories', async ({ page }) => {
 		await open(page)
 		await expect(page.getByTestId('lb-news-last30s')).toBeVisible()

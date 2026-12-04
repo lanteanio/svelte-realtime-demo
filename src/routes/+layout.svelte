@@ -169,6 +169,10 @@
 					<Globe size={13} />
 					<span>{globalUsers.length} online</span>
 				</div>
+			{:else if $status === 'connecting' || $status === 'open'}
+				<span class="hidden lg:flex items-center gap-1 whitespace-nowrap text-xs opacity-70" role="status" data-testid="online-loading">
+					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading presence…
+				</span>
 			{/if}
 
 			<!-- Connection status -->
@@ -181,7 +185,11 @@
 				onclick={() => (statusPinned = !statusPinned)}
 				onblur={() => (statusPinned = false)}
 			>
-				<StatusIcon size={16} class="{statusColor} {statusOpacity}" />
+				{#if $status === 'connecting'}
+					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+				{:else}
+					<StatusIcon size={16} class="{statusColor} {statusOpacity}" />
+				{/if}
 			</button>
 
 			<!-- Identity -->

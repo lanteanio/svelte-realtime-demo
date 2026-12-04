@@ -37,6 +37,7 @@
 	let modes = $state(['succeed', 'fail-once', 'fail-always'])
 
 	let list = $state([])
+	let listLoaded = $state(false)
 	let stats = $state({ pending: 0, running: 0, committed: 0, failed: 0, total: 0 })
 
 	let durationSec = $state(2)
@@ -51,7 +52,7 @@
 
 	$effect(() => {
 		const offs = [
-			jobsList.subscribe((v) => { list = Array.isArray(v) ? v : [] }),
+			jobsList.subscribe((v) => { if (Array.isArray(v)) { list = v; listLoaded = true } }),
 			// Only a real snapshot counts as a tick. The store emits undefined
 			// synchronously on subscribe, and stamping that moment claimed a live
 			// 1Hz tick before the stream had delivered anything at all.
@@ -267,27 +268,31 @@
 			<div class="card-body py-3 grid grid-cols-2 @2xl:grid-cols-3 @3xl:grid-cols-5 gap-3 text-sm">
 				<div>
 					<div class="text-xs opacity-60">Pending</div>
-					<div class="font-mono text-lg" data-testid="stat-pending">{stats.pending}</div>
+					<div class="font-mono text-lg" data-testid="stat-pending">{lastTickAt ? stats.pending : '—'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Running</div>
-					<div class="font-mono text-lg" data-testid="stat-running">{stats.running}</div>
+					<div class="font-mono text-lg" data-testid="stat-running">{lastTickAt ? stats.running : '—'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Committed</div>
-					<div class="font-mono text-lg" data-testid="stat-committed">{stats.committed}</div>
+					<div class="font-mono text-lg" data-testid="stat-committed">{lastTickAt ? stats.committed : '—'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Failed</div>
-					<div class="font-mono text-lg" data-testid="stat-failed">{stats.failed}</div>
+					<div class="font-mono text-lg" data-testid="stat-failed">{lastTickAt ? stats.failed : '—'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Total</div>
-					<div class="font-mono text-lg" data-testid="stat-total">{stats.total}</div>
+					<div class="font-mono text-lg" data-testid="stat-total">{lastTickAt ? stats.total : '—'}</div>
 				</div>
 				<!-- Liveness at a glance, even with every counter at zero. -->
-				<div class="col-span-full text-right text-[10px] opacity-60" data-testid="jobs-last-tick">
-					{lastTickAt > 0 ? `last tick ${fmtTime(lastTickAt)}` : 'waiting for the first 1Hz tick...'}
+				<div class="col-span-full text-right text-xs opacity-70" data-testid="jobs-last-tick">
+					{#if lastTickAt}
+						last tick {fmtTime(lastTickAt)}
+					{:else}
+						<span role="status"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Waiting for task statistics…</span>
+					{/if}
 				</div>
 			</div>
 		</div>
@@ -356,7 +361,7 @@
 				     form, and reports its own failures here rather than into the
 				     unrelated form's error slot. -->
 				<div class="flex flex-wrap items-baseline justify-between gap-2">
-					<h2 class="section-title card-title">Recent tasks ({list.length})</h2>
+					<h2 class="section-title card-title">Recent tasks{listLoaded ? ` (${list.length})` : ''}</h2>
 					<button
 						type="button"
 						class="btn btn-outline btn-error btn-sm pointer-coarse:min-h-11"
@@ -369,7 +374,9 @@
 				{#if clearError}
 					<p class="text-xs text-error" data-testid="jobs-clear-error">{clearError}</p>
 				{/if}
-				{#if list.length === 0}
+				{#if !listLoaded}
+					<p class="text-sm" role="status">Loading recent tasks…</p>
+				{:else if list.length === 0}
 					<p class="text-base-content/70 text-xs" data-testid="jobs-list-empty">
 						No tasks yet. Enqueue one above - try a 10s duration so you have
 						time to press Force takeover while it runs.

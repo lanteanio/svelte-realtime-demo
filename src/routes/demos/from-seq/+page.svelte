@@ -36,6 +36,7 @@
 	})
 
 	let entries = $state(/** @type {Array<{ id: string, seq: number, ts: number, message: string, tier: string }>} */ ([]))
+	let streamLoaded = $state(false)
 	let subscribed = $state(true)
 	let pausedAt = $state(/** @type {number | null} */ (null))
 	let fastPath = $state(false)
@@ -89,11 +90,11 @@
 		const armed = fastPath
 		const off = stream.subscribe((v) => {
 			untrack(() => {
-				const arr = Array.isArray(v) ? v : []
-				if (arr.length === 0) return
-				if (armed !== fastPath) return
+				if (armed !== fastPath || !Array.isArray(v)) return
+				streamLoaded = true
+				if (v.length === 0) return
 				const merged = new Map(entries.map((e) => [e.id, e]))
-				for (const e of arr) {
+				for (const e of v) {
 					merged.set(e.id, e)
 					// Arm on a live event ARRIVING, counted locally. Comparing the
 					// server-stamped `e.ts` against a browser Date.now() gates the
@@ -169,6 +170,7 @@
 		// rendered projection when switching so equal sequence numbers from
 		// the two domains cannot look duplicated.
 		entries = []
+		streamLoaded = false
 		replayFillSeqs.clear()
 		pausedAtSeq = 0
 		liveSinceArm = 0
@@ -224,7 +226,7 @@
 	const displayStatus = $derived(
 		!subscribed ? 'paused'
 		: $status === 'open' || $status === 'suspended'
-			? (entries.length === 0 ? 'subscribing...' : 'subscribed')
+			? (streamLoaded ? 'subscribed' : 'subscribing...')
 			: 'reconnecting'
 	)
 </script>
@@ -274,9 +276,11 @@
 					{fastPath ? 'fromSeq stream' : 'Use the fromSeq stream'}
 				</button>
 				<span class="text-xs opacity-60" data-testid="status">
+					{#if subscribed && !streamLoaded}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
 					status: <strong>{displayStatus}</strong>
 					{#if !subscribed}<span class="font-mono ml-2">({pausedFor()}s)</span>{/if}
 				</span>
+				{#if streamLoaded}
 				<span class="ml-auto flex flex-wrap justify-end gap-2">
 					<span class="badge badge-success badge-sm whitespace-nowrap" data-testid="tier-live">live: {tierCounts.live}</span>
 					<span class="badge badge-info badge-sm whitespace-nowrap" data-testid="tier-rehydrate">rehydrate: {tierCounts.rehydrate}</span>
@@ -285,6 +289,7 @@
 						<span class="badge badge-secondary badge-sm whitespace-nowrap" data-testid="tier-replay">replay: {tierCounts.replay}</span>
 					{/if}
 				</span>
+				{/if}
 			</div>
 			<!-- One visible mapping from delivery path to on-row tag, in rest state. -->
 			<p class="text-xs opacity-70" data-testid="tier-legend">
@@ -327,8 +332,10 @@
 	<!-- Events list -->
 	<section class="card bg-base-100 border border-base-300" data-testid="events-section">
 		<div class="card-body py-3 space-y-2">
-			<h2 class="section-title card-title">Events ({entries.length})</h2>
-			{#if entries.length === 0}
+			<h2 class="section-title card-title">Events{streamLoaded ? ` (${entries.length})` : ''}</h2>
+			{#if !streamLoaded}
+				<p class="text-sm" role="status">{subscribed ? 'Loading the event stream…' : 'Resume the subscription to load events.'}</p>
+			{:else if entries.length === 0}
 				<p class="opacity-40 text-sm" data-testid="events-empty">no events yet</p>
 			{:else}
 				<!--
