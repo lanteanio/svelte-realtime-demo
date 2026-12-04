@@ -7,7 +7,6 @@ import { sourceDigest } from '$lib/server/rpc-budget-key'
 
 export const POST = createNewsPost({
 	verify: verifyNewsRequest,
-	take: () => newsStore().take(),
 	takeInvalid: source => newsStore().takeInvalid(source),
 	sourceKey: ({ getClientAddress }) => {
 		let address = ''
@@ -16,6 +15,7 @@ export const POST = createNewsPost({
 	},
 	handle: input => newsWebhook.handle(input),
 	limit: NEWS_LIMITS.bodyBytes,
+	bodyDeadlineMs: NEWS_LIMITS.bodyDeadlineMs,
 	maxInFlight: NEWS_LIMITS.httpInFlight,
 	observe: recordWebhook
 })

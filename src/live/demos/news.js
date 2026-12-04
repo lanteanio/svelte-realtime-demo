@@ -58,7 +58,7 @@ import { live, LiveError, combineCounts, publish } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { readControl, writeControl } from '$lib/server/versioned-control'
-import { NEWS_LIMITS, signedRecently } from '$lib/server/news-stories'
+import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, signedRecently } from '$lib/server/news-stories'
 import { newsStore, recordCleanup, recordGroups } from '$lib/server/news-metrics'
 import { newsFirehose } from '$lib/server/firehoses'
 
@@ -473,7 +473,9 @@ export function verifyNewsRequest({ body, headers }) {
  * A duplicate receipt returns null to acknowledge the delivery without publishing.
  */
 export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
-	verify: verifyNewsRequest,
+	verify(input) {
+		return { ...verifyNewsRequest(input), source: input.headers[NEWS_PUBLISH_SOURCE] ?? 'unknown' }
+	},
 	async transform(payload) {
 		const id = payload.id
 		const headline = typeof payload?.headline === 'string' ? payload.headline.trim().slice(0, MAX_HEADLINE_LEN) : ''
@@ -483,9 +485,11 @@ export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
 			throw new Error('headline required')
 		}
 		const story = { id, headline, summary, source: 'webhook', publishedAt: Date.parse(publishedAt) || Date.now() }
-		const { status, dropped } = await newsStore().append(story)
+		const { status, dropped } = await newsStore().append(story, payload.source)
 		announceChanges(publish, dropped)
 		if (status === 'duplicate') return null
+		if (status === 'source-full') throw new NewsPublishLimitError('Your network has reached its newsroom publish limit')
+		if (status === 'fleet-full') throw new NewsPublishLimitError('Newsroom request budget exhausted')
 		if (status === 'busy') throw new Error('Newsroom retention cleanup in progress')
 		return { event: 'created', data: story }
 	}

@@ -3,23 +3,21 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { createNewsPost } from '../../src/lib/server/news-webhook.js'
-import { NEWS_LIMITS } from '../../src/lib/server/news-stories.js'
+import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError } from '../../src/lib/server/news-stories.js'
 
 const acceptAll = () => true
 const rejectAll = () => { throw new Error('invalid signature') }
 
 /** @param {any} [options] */
-function handler({ verify = acceptAll, take = async () => true, takeInvalid = async () => true, sourceKey = async () => 'src-a', handle = () => ({ status: 200 }), limit = 16 } = {}) {
-	const post = createNewsPost({ verify, take, takeInvalid, sourceKey, handle, limit, maxInFlight: 16, observe() {} })
+function handler({ verify = acceptAll, takeInvalid = async () => true, sourceKey = async () => 'src-a', handle = () => ({ status: 200 }), limit = 16, bodyDeadlineMs = 1000, maxInFlight = 16 } = {}) {
+	const post = createNewsPost({ verify, takeInvalid, sourceKey, handle, limit, bodyDeadlineMs, maxInFlight, observe() {} })
 	return (request, address = '198.51.100.1') => post({ request, platform: {}, getClientAddress: () => address })
 }
 
 test('unsigned or invalid requests spend only the per-source invalid budget and never touch the publish budget', async () => {
-	let publishBudgetCalls = 0
 	let invalidCalls = 0
 	const post = handler({
 		verify: rejectAll,
-		take: async () => { publishBudgetCalls++; return true },
 		takeInvalid: async (source) => {
 			assert.equal(source, 'src-a')
 			invalidCalls++
@@ -34,13 +32,11 @@ test('unsigned or invalid requests spend only the per-source invalid budget and 
 	const throttled = await post(makeReq())
 	assert.equal(throttled.status, 429)
 	assert.equal(throttled.headers.get('retry-after'), '60')
-	assert.equal(publishBudgetCalls, 0)
 
 	// Async rejecting verify is awaited and billed only to takeInvalid; missing verify fails fast.
 	let asyncInvalidCalls = 0
 	const asyncPost = handler({
 		verify: async () => { throw new Error('async mismatch') },
-		take: async () => assert.fail('take invoked for async verify failure'),
 		takeInvalid: async () => { asyncInvalidCalls++; return true },
 		handle: () => assert.fail('handler invoked'),
 		limit: 128
@@ -52,20 +48,20 @@ test('unsigned or invalid requests spend only the per-source invalid budget and 
 	assert.throws(() => createNewsPost(/** @type {any} */ ({ take: async () => true, takeInvalid: async () => true, handle: () => ({ status: 200 }), limit: 16, maxInFlight: 1, observe() {} })), TypeError)
 })
 
-test('a refused or unavailable publish budget rejects verified requests before invoking the handler', async () => {
-	/** @type {Array<[() => Promise<boolean>, number]>} */
-	const cases = [[async () => false, 429], [async () => { throw Error('offline') }, 503]]
-	for (const [take, status] of cases) {
+test('a publish allowance failure returns 429 and a store failure returns 503', async () => {
+	/** @type {Array<[Error, number]>} */
+	const cases = [[new NewsPublishLimitError('limit reached'), 429], [new Error('offline'), 503]]
+	for (const [error, status] of cases) {
 		let invalidCalls = 0
 		const post = handler({
 			verify: acceptAll,
-			take,
 			takeInvalid: async () => { invalidCalls++; return true },
-			handle: () => assert.fail('handler invoked'),
+			handle: () => { throw error },
 			limit: 128
 		})
 		const result = await post(new Request('http://local.invalid/', { method: 'POST', body: '{"ok":true}' }))
 		assert.equal(result.status, status)
+		assert.equal(result.headers.get('retry-after'), status === 429 ? '60' : null)
 		assert.equal(invalidCalls, 0)
 	}
 })
@@ -73,7 +69,7 @@ test('a refused or unavailable publish budget rejects verified requests before i
 test('an oversized declared or chunked body is refused before webhook verification or budget checks', async () => {
 	const admitted = handler({
 		verify: () => assert.fail('verify invoked'),
-		take: async () => assert.fail('take invoked'),
+		sourceKey: async () => assert.fail('source lookup invoked'),
 		takeInvalid: async () => assert.fail('takeInvalid invoked'),
 		handle: () => assert.fail('handler invoked')
 	})
@@ -97,10 +93,10 @@ test('a bounded UTF-8 verified request preserves the signed text and forwards th
 			assert.equal(headers['x-news-signature'], 'signature')
 			return true
 		},
-		take: async () => true,
 		handle: ({ body: text, headers }) => {
 			assert.equal(text, body)
 			assert.equal(headers['x-news-signature'], 'signature')
+			assert.equal(headers[NEWS_PUBLISH_SOURCE], 'src-a')
 			return { status: 201, body: 'received' }
 		}
 	})(new Request('http://local.invalid/', { method: 'POST', headers: { 'x-news-signature': 'signature' }, body }))
@@ -116,10 +112,11 @@ test('slow admission reserves a bounded worker slot before touching body or Redi
 	let calls = 0
 	const post = createNewsPost({
 		verify: acceptAll,
-		take: () => { calls++; markStarted(undefined); return admitted },
+		sourceKey: async () => 'src-a',
 		takeInvalid: async () => true,
-		handle: () => ({ status: 200 }),
+		handle: async () => { calls++; markStarted(undefined); await admitted; return { status: 200 } },
 		limit: 100,
+		bodyDeadlineMs: 1000,
 		maxInFlight: 1,
 		observe() {}
 	})
@@ -134,12 +131,30 @@ test('slow admission reserves a bounded worker slot before touching body or Redi
 	assert.equal((await post(event())).status, 200)
 })
 
+test('the body deadline cancels an incomplete stream and releases the worker slot', async () => {
+	let canceled = false
+	const body = new ReadableStream({
+		start(controller) { controller.enqueue(new TextEncoder().encode('partial')) },
+		cancel() { canceled = true }
+	})
+	const post = handler({ bodyDeadlineMs: 20, maxInFlight: 1 })
+	const response = await post({ headers: new Headers(), body })
+	assert.equal(response.status, 408)
+	assert.equal(canceled, true)
+	assert.equal(body.locked, false)
+	assert.equal((await post(new Request('http://local.invalid/', { method: 'POST', body: 'ok' }))).status, 200)
+})
+
 test('the webhook route wires signature verification, per-source invalid admission, and shared publish admission', async () => {
-	const calls = { verified: [], take: 0, takeInvalid: [], handled: 0, observed: [], digests: [], digestKeys: [] }
+	const calls = { verified: [], takeInvalid: [], handled: [], observed: [], digests: [], digestKeys: [] }
 	let allowPublish = true
 	let allowInvalid = true
 	const deps = {
-		newsWebhook: { handle: async () => { calls.handled++; return { status: 200, body: 'OK' } } },
+		newsWebhook: { handle: async ({ headers }) => {
+			calls.handled.push(headers[NEWS_PUBLISH_SOURCE])
+			if (!allowPublish) throw new NewsPublishLimitError('publish allowance reached')
+			return { status: 200, body: 'OK' }
+		} },
 		verifyNewsRequest: ({ headers }) => {
 			calls.verified.push(headers['x-news-signature'] ?? null)
 			if (headers['x-news-signature'] !== 'valid-sig') throw new Error('invalid signature')
@@ -147,7 +162,6 @@ test('the webhook route wires signature verification, per-source invalid admissi
 		},
 		NEWS_LIMITS,
 		newsStore: () => ({
-			take: async () => { calls.take++; return allowPublish },
 			takeInvalid: async (src) => { calls.takeInvalid.push(src); return allowInvalid }
 		}),
 		recordWebhook: (status) => calls.observed.push(status),
@@ -179,27 +193,22 @@ test('the webhook route wires signature verification, per-source invalid admissi
 	assert.equal((await route.POST(badReq())).status, 400)
 	allowInvalid = false
 	assert.equal((await route.POST(badReq())).status, 429)
-	assert.equal(calls.take, 0)
-	assert.equal(calls.handled, 0)
+	assert.deepEqual(calls.handled, [])
 	assert.deepEqual(calls.takeInvalid, ['digest:203.0.113.9', 'digest:203.0.113.9'])
 
-	// Signed request from another source bypasses takeInvalid and uses shared publish take().
+	// Verified requests carry the server's digest into the webhook transform.
 	const goodReq = () => ({
-		request: new Request('http://local.invalid/', { method: 'POST', headers: { 'x-news-signature': 'valid-sig' }, body: '{}' }),
+		request: new Request('http://local.invalid/', { method: 'POST', headers: { 'x-news-signature': 'valid-sig', 'news-publish-source': 'ignored' }, body: '{}' }),
 		platform: {},
 		getClientAddress: () => '203.0.113.10'
 	})
 	assert.equal((await route.POST(goodReq())).status, 200)
-	assert.equal(calls.take, 1)
-	assert.equal(calls.handled, 1)
 
-	// Dropping take() from the route fails this 429 assertion.
 	allowPublish = false
 	assert.equal((await route.POST(goodReq())).status, 429)
-	assert.equal(calls.take, 2)
-	assert.equal(calls.handled, 1)
+	assert.deepEqual(calls.handled, ['digest:203.0.113.10', 'digest:203.0.113.10'])
 	assert.deepEqual(calls.verified, [null, null, 'valid-sig', 'valid-sig'])
-	assert.deepEqual(calls.digests, ['203.0.113.9', '203.0.113.9'])
-	assert.deepEqual(calls.digestKeys, ['identity-source-secret', 'identity-source-secret'])
+	assert.deepEqual(calls.digests, ['203.0.113.9', '203.0.113.9', '203.0.113.10', '203.0.113.10'])
+	assert.deepEqual(calls.digestKeys, Array(4).fill('identity-source-secret'))
 	assert.deepEqual(calls.observed, [400, 429, 200, 429])
 })

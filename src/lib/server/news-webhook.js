@@ -1,4 +1,5 @@
 import { readBoundedText } from './bounded-request-text.js'
+import { NEWS_PUBLISH_SOURCE, NewsPublishLimitError } from './news-stories.js'
 
 /**
  * Reserve a worker slot before reading the body or asking Redis. A slow
@@ -8,7 +9,7 @@ import { readBoundedText } from './bounded-request-text.js'
  * unsigned, forged, or expired posts spend only their own per-source invalid
  * allowance and cannot starve legitimate publishes.
  */
-export function createNewsPost({ verify, take, takeInvalid, sourceKey = async (_event) => 'unknown', handle, limit, maxInFlight, observe }) {
+export function createNewsPost({ verify, takeInvalid, sourceKey, handle, limit, bodyDeadlineMs, maxInFlight, observe }) {
 	if (typeof verify !== 'function') throw new TypeError('verify function required')
 	let active = 0
 
@@ -23,8 +24,11 @@ export function createNewsPost({ verify, take, takeInvalid, sourceKey = async (_
 		active++
 		try {
 			let body
-			try { body = await readBoundedText(request, limit) }
-			catch (cause) { return reply(cause instanceof RangeError ? 413 : 400) }
+			try { body = await readBoundedText(request, limit, bodyDeadlineMs) }
+			catch (cause) {
+				if (cause instanceof RangeError) return reply(413)
+				return reply(cause?.name === 'TimeoutError' ? 408 : 400)
+			}
 
 			const headers = Object.fromEntries(request.headers)
 			let verified = false
@@ -35,19 +39,21 @@ export function createNewsPost({ verify, take, takeInvalid, sourceKey = async (_
 				verified = false
 			}
 
+			const source = await sourceKey(event)
 			if (!verified) {
-				const source = await sourceKey(event)
 				if (!await takeInvalid(source)) {
 					return reply(429, 'Too many invalid newsroom requests', { 'retry-after': '60' })
 				}
 				return reply(400, 'Verification failed')
 			}
 
-			if (!await take()) return reply(429, 'Newsroom request budget exhausted', { 'retry-after': '60' })
-
+			Object.defineProperty(headers, NEWS_PUBLISH_SOURCE, { value: source })
 			const result = await handle({ body, headers, platform })
 			return reply(result.status, result.body ?? '')
-		} catch { return reply(503, 'Newsroom temporarily unavailable') }
+		} catch (error) {
+			if (error instanceof NewsPublishLimitError) return reply(429, error.message, { 'retry-after': '60' })
+			return reply(503, 'Newsroom temporarily unavailable')
+		}
 		finally { active-- }
 	}
 }

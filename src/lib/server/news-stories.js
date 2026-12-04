@@ -4,10 +4,12 @@ export const NEWS_LIMITS = Object.freeze({
 	storyBytes: 2048,
 	trimBatch: 8,
 	httpPerMinute: 120,
+	publishPerSourcePerMinute: 30,
 	invalidPerSourcePerMinute: 20,
 	invalidSourcesPerMinute: 1024,
 	httpInFlight: 16,
 	bodyBytes: 4096,
+	bodyDeadlineMs: 2000,
 	windowMs: 5 * 60 * 1000,
 	skewMs: 60 * 1000
 })
@@ -17,14 +19,10 @@ export function signedRecently(signedAt, now = Date.now(), limits = NEWS_LIMITS)
 	return Number.isFinite(at) && at <= now + limits.skewMs && now - at <= limits.windowMs
 }
 
-// Keep one expiring counter for verified publish requests. The first request
-// opens the shared minute for every replica.
-const TAKE = `
-local used = tonumber(redis.call('GET', KEYS[1]) or '0')
-if used >= tonumber(ARGV[1]) then return 0 end
-if redis.call('INCR', KEYS[1]) == 1 then redis.call('PEXPIRE', KEYS[1], 60000) end
-return 1
-`
+// The HTTP bridge sets this after verification. Incoming headers are strings.
+export const NEWS_PUBLISH_SOURCE = Symbol('news publish source')
+
+export class NewsPublishLimitError extends Error {}
 
 // Per-source minute allowance for unsigned, forged, or expired requests.
 // Uses Redis time so every replica shares the same window, prefixes source
@@ -91,12 +89,20 @@ if #row > bytes then return redis.error_reply('news story exceeds byte limit') e
 local cutoff = now - ttl
 local score = redis.call('ZSCORE', KEYS[2], id)
 if score and tonumber(score) > cutoff then return {'duplicate', dropped} end
+local field = 's:' .. ARGV[8]
+local total = tonumber(redis.call('HGET', KEYS[3], 'total') or '0')
+local used = tonumber(redis.call('HGET', KEYS[3], field) or '0')
+if total >= tonumber(ARGV[9]) then return {'fleet-full', dropped} end
+if used >= tonumber(ARGV[10]) then return {'source-full', dropped} end
 local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', cutoff, 'LIMIT', 0, batch)
 if #expired > 0 then redis.call('ZREM', KEYS[2], unpack(expired)) end
 if not limitRows(cap - 1) then return {'busy', dropped} end
 redis.call('ZADD', KEYS[2], now, id)
 redis.call('PEXPIRE', KEYS[2], ttl)
 redis.call('RPUSH', KEYS[1], row)
+redis.call('HINCRBY', KEYS[3], 'total', 1)
+redis.call('HINCRBY', KEYS[3], field, 1)
+if total == 0 then redis.call('PEXPIRE', KEYS[3], 60000) end
 return {'appended', dropped}
 `
 
@@ -167,9 +173,6 @@ export function createNewsStories(client, keys, limits = NEWS_LIMITS) {
 	const receiptMs = limits.windowMs + 2 * limits.skewMs
 	const lastCleanup = keys.stories + ':last-cleanup'
 	return {
-		async take() {
-			return (await client.eval(TAKE, 1, keys.stories + ':ingress', limits.httpPerMinute)) === 1
-		},
 		async takeInvalid(source) {
 			return (await client.eval(
 				TAKE_INVALID,
@@ -186,9 +189,9 @@ export function createNewsStories(client, keys, limits = NEWS_LIMITS) {
 		async snapshot() {
 			return client.eval(SNAPSHOT, 1, keys.stories, limits.stories, limits.storyBytes)
 		},
-		async append(story, now = Date.now()) {
-			const [status, dropped] = await client.eval(APPEND, 2, keys.stories, keys.receipts,
-				...common, now, story.id, JSON.stringify(story), receiptMs)
+		async append(story, source, now = Date.now()) {
+			const [status, dropped] = await client.eval(APPEND, 3, keys.stories, keys.receipts, keys.stories + ':ingress-publish',
+				...common, now, story.id, JSON.stringify(story), receiptMs, source, limits.httpPerMinute, limits.publishPerSourcePerMinute)
 			return { status, dropped }
 		},
 		async trim() {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { combineCounts } from 'svelte-realtime/server'
-import { NEWS_LIMITS, createNewsStories, signedRecently } from '../../src/lib/server/news-stories.js'
+import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, createNewsStories, signedRecently } from '../../src/lib/server/news-stories.js'
 
 // Evaluate the real module with its imports replaced. The story script runs
 // against real Redis in test/redis/news-stories.test.js; here it records
@@ -18,7 +18,7 @@ async function newsModule({ appended = [], trimmed = [], purged = { dropped: 1, 
 		seed: async () => {},
 		snapshot: async () => [JSON.stringify({ id: 'story-a' }), JSON.stringify({ id: 'story-b' })],
 		purge: async (seeds) => { calls.purgeSeeds.push(seeds); return purged },
-		append: async (story) => { calls.appended.push(story.id); return { status: appended === null ? 'duplicate' : 'appended', dropped: appended ?? [] } },
+		append: async (story, source) => { calls.appended.push({ id: story.id, source }); return { status: appended === null ? 'duplicate' : 'appended', dropped: appended ?? [] } },
 		trim: async () => { calls.trimmed++; return trimmed }
 	}
 	const live = Object.assign((handler) => handler, {
@@ -45,7 +45,7 @@ async function newsModule({ appended = [], trimmed = [], purged = { dropped: 1, 
 		publish: (...args) => calls.published.push(args),
 		TOPICS: { demoNewsStories: 'stories', demoNewsView: 'views', demoNewsControl: 'control', demoNewsTopkBase: 'topk' },
 		redis, readControl: async () => ({ value: null, revision: 0 }), writeControl: async () => 1,
-		NEWS_LIMITS, newsStore: () => store, signedRecently, recordCleanup() {}, recordGroups() {},
+		NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, newsStore: () => store, signedRecently, recordCleanup() {}, recordGroups() {},
 		newsFirehose: { hooks: { onSubscribe() {}, onUnsubscribe() {} }, observed: () => firehose.watched }
 	}
 	let source = readFileSync(new URL('../../src/live/demos/news.js', import.meta.url), 'utf8')
@@ -94,10 +94,12 @@ test('an accepted story announces each story the cap dropped, then is published 
 	const dropped = [JSON.stringify({ id: 'old-1' }), JSON.stringify({ id: 'old-2' })]
 	const { module, calls } = await newsModule({ appended: dropped })
 	const fresh = story()
-	const mapped = await module.newsWebhook.transform(fresh)
+	const input = signed(fresh)
+	Object.defineProperty(input.headers, NEWS_PUBLISH_SOURCE, { value: 'server-digest' })
+	const mapped = await module.newsWebhook.transform(module.newsWebhook.verify(input))
 	assert.deepEqual(mapped.event, 'created')
 	assert.equal(mapped.data.id, fresh.id)
-	assert.deepEqual(calls.appended, [fresh.id])
+	assert.deepEqual(calls.appended, [{ id: fresh.id, source: 'server-digest' }])
 	assert.deepEqual(calls.direct, [])
 	assert.deepEqual(calls.published, [['stories', 'deleted', { id: 'old-1' }], ['stories', 'deleted', { id: 'old-2' }], ['views', 'retired', { ids: ['old-1', 'old-2'] }]])
 })
