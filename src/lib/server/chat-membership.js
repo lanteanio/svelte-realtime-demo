@@ -1,14 +1,25 @@
 import { DEMO_TENANTS } from './tenants.js'
+import { sourceDigestOf } from './rpc-budget-key.js'
 
 /** Refresh rooms that still have real socket subscriptions on this worker. */
 export async function renewOccupiedChatRooms(store, platform) {
 	const occupied = []
-	for (const room of await store.tracked()) {
+	const sources = new Map(await store.trackedSources())
+	for (const [room, source] of sources) {
 		const topic = 'demos:chat:' + room
 		const scopes = [topic, ...DEMO_TENANTS.map(tenant => '@t/' + tenant + '/' + topic)]
-		if (scopes.some(t => platform.subscribers(t) > 0 || platform.subscribers(t + ':presence') > 0)) occupied.push(room)
+		const matchingSubscriber = topic => {
+			if (!platform.subscribers(topic)) return false
+			if (!source) return true
+			let sameNetwork = false
+			platform.forEachSubscriber(topic, (_ws, userData) => {
+				sameNetwork ||= sourceDigestOf(userData) === source
+			})
+			return sameNetwork
+		}
+		if (scopes.some(t => matchingSubscriber(t) || matchingSubscriber(t + ':presence'))) occupied.push(room)
 	}
-	if (occupied.length) await store.renew(occupied)
+	if (occupied.length) await store.renew(occupied, sources)
 }
 
 export function startChatRoomRenewal(store, platform) {

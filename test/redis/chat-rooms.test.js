@@ -289,6 +289,32 @@ test('Redis time governs lease expiry; renewal touches only existing live rooms 
 	assert.equal(await store.admit('extra', 'carol'), false)
 })
 
+test('only the reserving network can refresh a bound room through a passive join or heartbeat', async () => {
+	const store = createChatRooms(a)
+	const owner = 'a'.repeat(64)
+	const other = 'b'.repeat(64)
+	assert.equal(await store.admit('bound', 'alice', { sourceDigest: owner }), true)
+	const last = Number(await a.zscore('demos:chat:leases', 'bound')) - 10_000
+	await a.zadd('demos:chat:leases', last, 'bound')
+	assert.equal(await store.admit('bound', 'bob', { sourceDigest: other }), true)
+	await store.renew(['bound'], new Map([['bound', other]]))
+	assert.equal(Number(await a.zscore('demos:chat:leases', 'bound')), last)
+	assert.deepEqual(await store.trackedSources(), [['bound', owner]])
+	await store.renew(['bound'], new Map([['bound', owner]]))
+	assert.ok(Number(await a.zscore('demos:chat:leases', 'bound')) > last)
+})
+
+test('a malformed source charge does not skip valid rows later in the recount batch', async () => {
+	const store = createChatRooms(a)
+	const source = 'c'.repeat(64)
+	assert.equal((await store.push('one', 'first', 'alice', { sourceDigest: source })).admitted, true)
+	assert.equal((await store.push('two', 'second', 'bob', { sourceDigest: source })).admitted, true)
+	await a.rpush('demos:chat:charges:one', '{')
+	for (let i = 0; i < 10 && !await store.reconcile({ restart: i === 0 }); i++) { /* continue bounded pages */ }
+	assert.equal((await store.stats()).ready, true)
+	assert.equal(Number(await a.hget('demos:chat:source-bytes', source)), Buffer.byteLength('firstsecond'))
+})
+
 test('a naturally expired message list refunds sender charges before the next write to the same room', async () => {
 	const store = createChatRooms(a, { bytesPerIdentity: 3 })
 	await store.push('general', 'abc', 'alice')

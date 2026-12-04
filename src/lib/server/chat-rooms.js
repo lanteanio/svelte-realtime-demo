@@ -20,7 +20,7 @@ export const CHAT_OFFERED_ROOMS = Object.freeze(['general', 'random', 'private']
 export class ChatIdentityRevokedError extends Error {
 	constructor() { super('The chat visitor session has ended') }
 }
-/** @typedef {{sessionKey?: string | null, sourceDigest?: string | null, isCurrent?: () => boolean}} ChatAuthorization */
+/** @typedef {{sessionKey?: string | null, sourceDigest?: string | null, isCurrent?: () => boolean, onRefusal?: (reason: string) => void}} ChatAuthorization */
 export const chatRoomKey = (roomId) => `demos:chat:room:${roomId}`
 export function validRoomId(roomId) {
 	return typeof roomId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(roomId)
@@ -93,8 +93,9 @@ export function createChatRooms(client, overrides = {}) {
 			if (!validRoomId(roomId) || !validOwner(ownerId)) return false
 			const source = peerSource(authorization)
 			await prepare()
-			const [ok] = /** @type {[number]} */ (await execute(CHAT_WRITE, [roomId, ownerId, '', source], authorization))
+			const [ok, , reason] = /** @type {[number, string[], string?]} */ (await execute(CHAT_WRITE, [roomId, ownerId, '', source], authorization))
 			if (ok === -1) throw new ChatIdentityRevokedError()
+			if (!ok && reason) authorization?.onRefusal?.(reason)
 			return ok === 1
 		},
 		/** @param {string} roomId @param {string} serialized @param {string} ownerId @param {ChatAuthorization} [authorization] */
@@ -102,8 +103,9 @@ export function createChatRooms(client, overrides = {}) {
 			if (!validRoomId(roomId) || !validOwner(ownerId) || typeof serialized !== 'string' || !serialized.length) return { admitted: false, evicted: [] }
 			const source = peerSource(authorization)
 			await prepare()
-			const [ok, evicted] = /** @type {[number, string[]]} */ (await execute(CHAT_WRITE, [roomId, ownerId, serialized, source], authorization))
+			const [ok, evicted, reason] = /** @type {[number, string[], string?]} */ (await execute(CHAT_WRITE, [roomId, ownerId, serialized, source], authorization))
 			if (ok === -1) throw new ChatIdentityRevokedError()
+			if (!ok && reason) authorization?.onRefusal?.(reason)
 			return { admitted: ok === 1, evicted }
 		},
 		async takePurgeRooms() {
@@ -118,9 +120,14 @@ export function createChatRooms(client, overrides = {}) {
 			await prepare(true)
 			return /** @type {string[]} */ (await run(CHAT_TRACKED))
 		},
-		async renew(roomIds) {
+		async trackedSources() {
+			await prepare(true)
+			return /** @type {[string, string][]} */ (await run(CHAT_TRACKED, 'sources'))
+		},
+		/** @param {string[]} roomIds @param {Map<string, string>} [sources] */
+		async renew(roomIds, sources) {
 			const ids = [...new Set(roomIds.filter(validRoomId))].slice(0, limits.rooms + CHAT_OFFERED_ROOMS.length)
-			if (ids.length > 0) await run(CHAT_RENEW, ...ids)
+			if (ids.length > 0) await run(CHAT_RENEW, ...ids.flatMap(id => [id, sources?.get(id) ?? '']))
 		},
 		async stats() {
 			const [rooms, bytes, backlog, ownerRooms, fleetRooms, ownerBytes, fleetBytes, legacy, ready, lastVerified, liveRooms, legacyRooms, legacyBytes,

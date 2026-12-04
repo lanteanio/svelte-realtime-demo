@@ -36,10 +36,10 @@
 	const denied = $derived(error?.code === 'FORBIDDEN')
 	// The server keeps a bounded number of rooms open and accepts only plain
 	// room names; either refusal arrives on the join or on a send.
-	const refusalCodes = ['FULL', 'VALIDATION', 'UNAVAILABLE', 'UNAUTHENTICATED']
+	const refusalCodes = ['FULL', 'CHAT_CHECKING', 'VALIDATION', 'UNAVAILABLE', 'UNAUTHENTICATED']
 	const unavailable = $derived([error, sendError].find((e) => refusalCodes.includes(e?.code))?.code ?? null)
 	const blocked = $derived(denied || refusalCodes.includes(error?.code) ||
-		(unavailable !== null && unavailable !== 'FULL'))
+		(unavailable !== null && unavailable !== 'FULL' && unavailable !== 'CHAT_CHECKING'))
 
 	// Explicit .subscribe() in $effect: lets the same code handle a
 	// reactive roomId (re-runs and cleans up on change) without relying
@@ -136,6 +136,12 @@
 					{/if}
 				</div>
 			</div>
+		</div>
+	{:else if unavailable === 'CHAT_CHECKING'}
+		<div class="alert alert-info" role="status" data-testid="room-checking-banner">
+			{error?.code === 'CHAT_CHECKING'
+				? 'Chat storage limits are being checked. Reload this room in a moment.'
+				: 'Chat storage limits are being checked. You can retry this message shortly.'}
 		</div>
 	{:else if unavailable === 'UNAUTHENTICATED'}
 		<div class="alert alert-warning" data-testid="room-session-banner">Your session has ended. Reload to join as a new visitor.</div>

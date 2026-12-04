@@ -346,15 +346,19 @@ test.describe('/demos/chat room names', () => {
 			await waitForWS(page)
 			const identity = (await page.context().cookies()).find((cookie) => cookie.name === 'identity')
 			expect(identity).toBeTruthy()
-			const helper = await connect(baseURL, `identity=${identity.value}`, sockets)
+			const separateSource = process.env.LOCAL_E2E === '1' ? { localAddress: '127.0.0.2' } : undefined
+			const helper = await connect(baseURL, `identity=${identity.value}`, sockets, separateSource)
+			let admitted = 0
 			for (let i = 0; i < CHAT_ROOM_LIMITS.roomsPerIdentity; i++) {
 				try {
 					await callRpc(helper.ws, 'demos/chat/chat/__data', [freshRoom(`cap-${i}`)], { stream: true })
+					admitted++
 				} catch (error) {
 					if (error?.code !== 'FULL') throw error
 					break
 				}
 			}
+			expect(admitted).toBeGreaterThan(0)
 			await expect(callRpc(helper.ws, 'demos/chat/chat/__data', [freshRoom('refused')], { stream: true }))
 				.rejects.toMatchObject({ code: 'FULL' })
 			helper.ws.close()

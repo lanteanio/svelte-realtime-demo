@@ -45,7 +45,7 @@ import { sessionOf } from '$lib/server/session-revocation'
 import { ChatIdentityRevokedError, chatRoomKey, createChatRooms, validRoomId } from '$lib/server/chat-rooms'
 
 // Each room list keeps up to 100 messages and expires two hours after its last
-// message (leases renew while occupied and otherwise expire after two hours).
+// message. A room's network can keep its lease alive through subscriptions.
 // The demo-purge cron (src/live/_purge.js) trims bounded batches (up to 8
 // messages from each of 4 dirty rooms per tick) while leaving occupied room
 // reservations intact; busy rooms retain their newest 100 messages until idle
@@ -62,7 +62,7 @@ function requireRoomId(roomId) {
 }
 
 function requireRoomCapacity(admitted) {
-	if (!admitted) throw new LiveError('FULL', 'The chat room or message allowance is full or being checked')
+	if (!admitted) throw new LiveError('FULL', 'The chat room or message allowance is full')
 }
 
 function chatPrincipal(ctx) {
@@ -78,12 +78,16 @@ function chatPrincipal(ctx) {
 		authorization: {
 			sessionKey: session && identitySessionKey(session),
 			sourceDigest: source,
-			isCurrent: () => !sessionRevocation.refuses(ctx.ws)
+			isCurrent: () => !sessionRevocation.refuses(ctx.ws),
+			onRefusal(reason) {
+				if (reason === 'legacy_pending') throw new LiveError('CHAT_CHECKING', 'Chat storage limits are being checked. Try again shortly.')
+			}
 		}
 	}
 }
 
 function throwChatStorageError(error) {
+	if (error instanceof LiveError && error.code === 'CHAT_CHECKING') throw error
 	if (error instanceof ChatIdentityRevokedError) throw new LiveError('UNAUTHENTICATED', 'Your session has ended')
 	throw new LiveError('UNAVAILABLE', 'Chat storage is temporarily unavailable')
 }

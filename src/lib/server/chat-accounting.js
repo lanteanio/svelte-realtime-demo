@@ -136,7 +136,7 @@ local function release(id)
 end
 local function reject(reason)
   redis.call('HINCRBY', totals, 'reject:' .. reason, 1)
-  return {0, {}}
+  return {0, {}, reason}
 end
 
 -- Previous writers kept the same wire list and a bounded last-touch index.
@@ -308,8 +308,12 @@ local function recountSourceRoom(id)
   end
   redis.call('HDEL', oldRoomSources, id)
   for _, encoded in ipairs(redis.call('LRANGE', charges(id), 0, 99)) do
-    local entry = cjson.decode(encoded)
-    if entry[4] then adjustment(sourceBytes, entry[4], entry[2]) end
+    local ok, entry = pcall(cjson.decode, encoded)
+    if ok and type(entry) == 'table' and type(entry[4]) == 'string' and #entry[4] == 64
+        and string.match(entry[4], '^[a-f0-9]+$') and type(entry[2]) == 'number' and entry[2] > 0
+        and entry[2] <= fleetBytes and entry[2] % 1 == 0 then
+      adjustment(sourceBytes, entry[4], entry[2])
+    end
   end
 end
 `
@@ -386,7 +390,9 @@ if not active and not offered[room] then
   if source and count(sourceRooms, source) >= roomsPerSource then return reject('source_rooms') end
 end
 if not raw then
-  if active or offered[room] then track(room, '<legacy>', now)
+  if active or offered[room] then
+    local binding = redis.call('HGET', roomSources, room)
+    if not binding or string.sub(binding, 1, 64) == source then track(room, '<legacy>', now) end
   else track(room, token(owner), now, source) end
   return {1, {}}
 end
@@ -489,13 +495,23 @@ return ids
 
 export const CHAT_TRACKED = CHAT_ACCOUNTING + `
 maintenance()
-return redis.call('ZREVRANGE', leases, 0, fleetRooms + 2)
+local rooms = redis.call('ZREVRANGE', leases, 0, fleetRooms + 2)
+if room ~= 'sources' then return rooms end
+local result = {}
+for i, id in ipairs(rooms) do
+  local binding = redis.call('HGET', roomSources, id)
+  result[i] = {id, binding and string.sub(binding, 1, 64) or ''}
+end
+return result
 `
 
 export const CHAT_RENEW = CHAT_ACCOUNTING + `
-for i = 11, #ARGV do
-  local last = redis.call('ZSCORE', leases, ARGV[i])
-  if last and tonumber(last) > now - idle * 1000 then track(ARGV[i], '<legacy>', now) end
+for i = 11, #ARGV, 2 do
+  local id = ARGV[i]
+  local last = redis.call('ZSCORE', leases, id)
+  local binding = redis.call('HGET', roomSources, id)
+  local source = binding and string.sub(binding, 1, 64) or ''
+  if last and tonumber(last) > now - idle * 1000 and source == ARGV[i + 1] then track(id, '<legacy>', now) end
 end
 return 1
 `

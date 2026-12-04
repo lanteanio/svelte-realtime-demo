@@ -121,10 +121,7 @@ test.describe('topic gates on the wire', () => {
 			const sockets = []
 			try {
 				const lobby = await connect(baseURL, await visitor(playwright, baseURL, { org: 'acme', tenant }), sockets)
-				// Use a separate source in the local harness so the open-room
-				// control can create a room after the chat suite fills its source.
-				const guestSource = process.env.LOCAL_E2E === '1' ? { localAddress: '127.0.0.2' } : undefined
-				const guest = await connect(baseURL, await visitor(playwright, baseURL, { org: 'acme', tenant }), sockets, guestSource)
+				const guest = await connect(baseURL, await visitor(playwright, baseURL, { org: 'acme', tenant }), sockets)
 				await callRpc(lobby.ws, 'demos/chat/chat/__rooms', [], { stream: true })
 
 				// The app gate refuses the room's data, presence and a post into it.
@@ -135,7 +132,7 @@ test.describe('topic gates on the wire', () => {
 				// Strict grant check discriminator for chat: the app gate allows an
 				// open room, so before calling __data only strict mode refuses raw
 				// subscribe; after __data grants the room, the same subscribe passes.
-				const open = `e2e-gates-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
+				const open = 'random'
 				const openWire = wireTopic(tenant, `demos:chat:${open}`)
 				const sentinel = `open-room-${crypto.randomUUID()}`
 				const raw = (topic, ref) => control(guest, { type: 'subscribe', topic, ref }, (e) => e?.ref === ref && (e.type === 'subscribed' || e.type === 'subscribe-denied'))
