@@ -247,6 +247,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Visitors whose session carries a tenant get `/demos/from-seq`'s live ticks, replay fill and fromSeq gap fill. The cron publishes each tick unscoped and into every tenant's scope, from one shared list of the demo's tenants.
 
 - Public boards share board listings, settings, notes, and activity across the tenant picker. Visitors on the same board receive each other's changes, including arrangements.
+- The checkout counter, replayed counter, offline guestbook, pagination log, schema-evolution counters, and cluster cron update live in every tenant scope.
 
 - Managed board roles share one roster and cursor topic per public board while releasing observers and participants independently. Read-only roster access holds an explicit grant, and participation retains background pressure admission.
 

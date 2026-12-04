@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const IDS = ['alpha', 'beta', 'gamma']
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -88,12 +89,13 @@ test.describe('cluster: /demos/schema-evolution', () => {
 	// _schema-order-probe.cluster.spec.js, which captures the frames and reports
 	// the rate instead of gating on one draw.
 
-	test('Reset on replica B zeroes all keys on A and raw publishes flip both stale projections to loader', async ({ browser }) => {
+	test('Globex reset on replica B zeroes all keys for Acme on A and flips both stale projections to loader', async ({ browser }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
 			await reset(a)
 			await a.getByTestId('bump-beta').click()

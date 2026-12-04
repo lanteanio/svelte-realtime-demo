@@ -28,6 +28,7 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { publishToEveryScope } from '$lib/server/tenants'
 import { paginationLog, recordDropped, recordPurge, recordRefusal } from '$lib/server/pagination'
 import { PAGINATION_LOG_LIMITS } from '$lib/server/pagination-log'
 
@@ -39,7 +40,7 @@ Promise.resolve().then(() => paginationLog().initialize()).catch(() => {})
 
 function announceDeleted(ctx, ids) {
 	for (const id of ids) {
-		try { ctx.publish(TOPICS.demoPaginationLog, 'deleted', { id }) }
+		try { publishToEveryScope(ctx, TOPICS.demoPaginationLog, 'deleted', { id }) }
 		catch (error) { console.error('[pagination] deletion publication failed', error?.name) }
 	}
 }
@@ -75,7 +76,7 @@ export const appendLogEntry = live(async (ctx, args) => {
 		recordRefusal()
 		throw new LiveError('FULL', 'The log is clearing old entries. Try again.')
 	}
-	ctx.publish(TOPICS.demoPaginationLog, 'created', entry)
+	publishToEveryScope(ctx, TOPICS.demoPaginationLog, 'created', entry)
 	return entry
 })
 

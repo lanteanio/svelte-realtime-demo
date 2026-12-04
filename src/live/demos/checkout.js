@@ -22,6 +22,7 @@
 import { live } from 'svelte-realtime/server'
 import { checkoutIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
 import { TOPICS } from '$lib/server/topics'
+import { publishToEveryScope } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
 
 const COUNT_KEY = 'demos:checkout:count'
@@ -29,7 +30,7 @@ const COUNT_KEY = 'demos:checkout:count'
 export const placeOrder = live.idempotent({ ttl: 60, store: idempotencyStore }, async (ctx) => {
 	const count = await redis.redis.incr(COUNT_KEY)
 	const result = { count, ts: Date.now() }
-	ctx.publish(TOPICS.demoCheckoutCount, 'set', count)
+	publishToEveryScope(ctx, TOPICS.demoCheckoutCount, 'set', count)
 	return result
 })
 
@@ -40,6 +41,6 @@ export const count = live.stream(TOPICS.demoCheckoutCount, async () => {
 
 export const reset = live(async (ctx) => {
 	await redis.redis.set(COUNT_KEY, 0)
-	ctx.publish(TOPICS.demoCheckoutCount, 'set', 0)
+	publishToEveryScope(ctx, TOPICS.demoCheckoutCount, 'set', 0)
 	return { count: 0 }
 })

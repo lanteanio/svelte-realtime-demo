@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -152,13 +153,14 @@ test.describe('cluster: /demos/cluster-cron', () => {
 		})
 	})
 
-	test('global sequence advances at one cron per second and fans out continuously to both replicas', async ({ browser }) => {
+	test('one global cron per second reaches Acme and Globex on separate replicas', async ({ browser }) => {
 		test.setTimeout(65_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
 			await waitForConvergence(a, b)
 			const start = await latestSeq(a)

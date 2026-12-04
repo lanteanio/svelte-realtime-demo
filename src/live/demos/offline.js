@@ -28,6 +28,7 @@ import { live, LiveError } from 'svelte-realtime/server'
 import { offlineIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
 import { redis } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 const MAX_ENTRIES = 50
 const ENTRIES_KEY = 'demos:offline:list'
@@ -68,7 +69,7 @@ export const addEntry = live.idempotent(
 		pipeline.lpush(ENTRIES_KEY, JSON.stringify(entry))
 		pipeline.ltrim(ENTRIES_KEY, 0, MAX_ENTRIES - 1)
 		await pipeline.exec()
-		ctx.publish(TOPICS.demoOfflineEntries, 'created', entry)
+		publishToEveryScope(ctx, TOPICS.demoOfflineEntries, 'created', entry)
 		return entry
 	}
 )
@@ -82,6 +83,6 @@ export const addEntry = live.idempotent(
 export async function purge(ctx) {
 	const removed = await redis.redis.llen(ENTRIES_KEY)
 	await redis.redis.del(ENTRIES_KEY)
-	ctx.publish(TOPICS.demoOfflineEntries, 'set', [])
+	publishToEveryScope(ctx, TOPICS.demoOfflineEntries, 'set', [])
 	return { entries: removed }
 }

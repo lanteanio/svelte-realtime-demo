@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { confirmAndClick, dismissConfirmation, waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 // Exhaustive human-like coverage for /demos/checkout - the idempotency demo.
 // Drives Place Order, Retry x5 (same key), Reset, and asserts REAL outcomes:
@@ -212,25 +213,26 @@ test.describe('/demos/checkout idempotency', () => {
 		await expect(page.getByTestId('checkout-count')).toHaveText('1', { timeout: 10_000 })
 	})
 
-	test('the live counter syncs across two tabs', async ({ browser }) => {
+	test('Acme, Globex, and public visitors share the live order counter', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext()
 		const ctxB = await browser.newContext()
+		const ctxPublic = await browser.newContext()
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const publicPage = await ctxPublic.newPage()
 		try {
-			await open(a)
-			await open(b)
-			await confirmAndClick(a.getByTestId('checkout-reset'))
-			await expect(a.getByTestId('checkout-count')).toHaveText('0', { timeout: 10_000 })
-			await expect(b.getByTestId('checkout-count')).toHaveText('0', { timeout: 10_000 })
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
+			const visitors = [a, b, publicPage]
+			await Promise.all(visitors.map(open))
+			const before = await readCount(a)
 
-			// A places an order; B's live stream reflects it without a reload.
 			await a.getByTestId('checkout-place').click()
-			await expect(b.getByTestId('checkout-count')).toHaveText('1', { timeout: 10_000 })
+			for (const page of visitors) await expect(page.getByTestId('checkout-count')).toHaveText(String(before + 1))
+			await confirmAndClick(b.getByTestId('checkout-reset'))
+			for (const page of visitors) await expect(page.getByTestId('checkout-count')).toHaveText('0')
 		} finally {
-			await ctxA.close()
-			await ctxB.close()
+			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxPublic.close()])
 		}
 	})
 })

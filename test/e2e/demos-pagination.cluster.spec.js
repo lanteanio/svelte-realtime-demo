@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 // Cross-replica coverage for /demos/pagination: two tabs forced onto DIFFERENT
 // SO_REUSEPORT replicas (instance A vs instance B) against shared Redis +
@@ -111,13 +112,14 @@ test.describe('cluster: /demos/pagination cross-replica', () => {
 		} finally { await context.close() }
 	})
 
-	test('an append on replica A lands live at the bottom on replica B', async ({ browser }) => {
+	test('an Acme append on replica A lands live for Globex on replica B', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await openAt(a, INSTANCE_A)
 			await openAt(b, INSTANCE_B)
 			const beforeB = (await seqsOf(b)).length

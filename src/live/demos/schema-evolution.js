@@ -33,6 +33,7 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { publishToEveryScope } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
 
 const SEED_IDS = ['alpha', 'beta', 'gamma']
@@ -185,14 +186,14 @@ export const incrementCounter = live(async (ctx, id) => {
 	// the same script so it is the same observation as the value.
 	const [value, modifiedAt] = await redis.redis.eval(INCREMENT_SCRIPT, 2, VALUES_KEY, TIMES_KEY, id)
 	const payload = v2Shape({ id, value, modifiedAt })
-	ctx.publish(TOPICS.demoSchemaCounter, 'updated', payload)
+	publishToEveryScope(ctx, TOPICS.demoSchemaCounter, 'updated', payload)
 	return payload
 })
 
 export const resetCounters = live(async (ctx) => {
 	const modifiedAt = await redis.redis.eval(RESET_SCRIPT, 2, VALUES_KEY, TIMES_KEY, ...SEED_IDS)
 	for (const id of SEED_IDS) {
-		ctx.publish(TOPICS.demoSchemaCounter, 'updated', v2Shape({ id, value: 0, modifiedAt }))
+		publishToEveryScope(ctx, TOPICS.demoSchemaCounter, 'updated', v2Shape({ id, value: 0, modifiedAt }))
 	}
 	return { ok: true }
 })

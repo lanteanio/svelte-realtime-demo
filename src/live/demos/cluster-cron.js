@@ -40,6 +40,7 @@
 
 import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { publishToEveryScope } from '$lib/server/tenants'
 import { leader, redis } from '$lib/server/redis'
 
 const TICK_CAP = 30
@@ -135,8 +136,8 @@ export const cronTick = live.cron('* * * * * *', TOPICS.demoClusterCronTick, asy
 	for (const evictedRaw of evicted) {
 		try {
 			const dropped = JSON.parse(evictedRaw)
-			ctx.publish(TOPICS.demoClusterCronTick, 'deleted', { id: dropped.id })
+			publishToEveryScope(ctx, TOPICS.demoClusterCronTick, 'deleted', { id: dropped.id })
 		} catch { /* corrupt entry already evicted */ }
 	}
-	ctx.publish(TOPICS.demoClusterCronTick, 'created', entry)
+	publishToEveryScope(ctx, TOPICS.demoClusterCronTick, 'created', entry)
 })

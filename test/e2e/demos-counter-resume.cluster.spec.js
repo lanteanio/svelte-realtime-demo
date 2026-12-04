@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 // Cross-replica coverage for /demos/counter-resume: two tabs forced onto
 // DIFFERENT SO_REUSEPORT replicas (instance A vs instance B) against shared
@@ -60,20 +61,23 @@ test.describe('cluster: /demos/counter-resume cross-replica', () => {
 		}
 	})
 
-	test('a subscriber on replica B sees the counter advance and converge with replica A', async ({ browser }) => {
+	test('Acme and Globex subscribers see the same ticks on separate replicas', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await openAt(a, INSTANCE_A)
 			await openAt(b, INSTANCE_B)
 
 			// B is very likely on the non-leader replica; the cross-replica pub/sub
 			// relay must still deliver ticks, so B's counter advances...
-			const startB = await counterValue(b)
-			await expect.poll(() => counterValue(b), { timeout: 8_000 }).toBeGreaterThanOrEqual(startB + 2)
+			for (const page of [a, b]) {
+				const start = await counterValue(page)
+				await expect.poll(() => counterValue(page), { timeout: 8_000 }).toBeGreaterThanOrEqual(start + 2)
+			}
 
 			// ...and both replicas agree on the shared value within one in-flight tick.
 			await expect
@@ -85,28 +89,34 @@ test.describe('cluster: /demos/counter-resume cross-replica', () => {
 		}
 	})
 
-	test('a Reset on replica A resets the counter on replica B', async ({ browser }) => {
+	test('a Reset from Acme on replica A resets Globex and public viewers on replica B', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const ctxPublic = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const publicPage = await ctxPublic.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await openAt(a, INSTANCE_A)
 			await openAt(b, INSTANCE_B)
-			await expect.poll(() => counterValue(a), { timeout: 15_000 }).toBeGreaterThan(6)
-			const beforeB = await counterValue(b)
+			await openAt(publicPage, INSTANCE_B)
+			const peers = [b, publicPage]
+			const before = await Promise.all(peers.map(async (page) => {
+				await expect.poll(() => counterValue(page), { timeout: 15_000 }).toBeGreaterThan(6)
+				return counterValue(page)
+			}))
 
 			await confirmAndClick(a.getByTestId('reset-button'))
 
 			// The reset RPC ran on replica A; its 'set' 0 broadcast must cross the
 			// cluster and drop B's counter (B never touched Reset).
-			await expect
-				.poll(() => counterValue(b), { timeout: 10_000 })
-				.toBeLessThan(beforeB - 3)
+			await Promise.all(peers.map((page, index) => expect
+				.poll(() => counterValue(page), { timeout: 10_000 })
+				.toBeLessThan(before[index] - 3)))
 		} finally {
-			await ctxA.close()
-			await ctxB.close()
+			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxPublic.close()])
 		}
 	})
 })

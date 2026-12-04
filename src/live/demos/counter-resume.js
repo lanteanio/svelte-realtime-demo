@@ -27,6 +27,7 @@
 
 import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
 
 const COUNTER_KEY = 'demos:counter-resume:counter'
@@ -34,11 +35,12 @@ const COUNTER_KEY = 'demos:counter-resume:counter'
 /**
  * 1Hz cluster-singleton tick. INCR is atomic across replicas, so even
  * if leadership flips between workers the counter never regresses or
- * skips a value. The handler's return value is auto-published as 'set'
- * on the topic; subscribers see one monotonic stream.
+ * skips a value. The return value publishes to the public scope. Explicit
+ * tenant publishes deliver the same tick to each tenant connection.
  */
-export const tick = live.cron('* * * * * *', TOPICS.demoCounterTick, async () => {
+export const tick = live.cron('* * * * * *', TOPICS.demoCounterTick, async (ctx) => {
 	const next = await redis.redis.incr(COUNTER_KEY)
+	for (const tenantId of DEMO_TENANTS) ctx.tenant(tenantId).publish(TOPICS.demoCounterTick, 'set', next)
 	return next
 })
 
@@ -49,6 +51,6 @@ export const count = live.stream(TOPICS.demoCounterTick, async () => {
 
 export const reset = live(async (ctx) => {
 	await redis.redis.set(COUNTER_KEY, 0)
-	ctx.publish(TOPICS.demoCounterTick, 'set', 0)
+	publishToEveryScope(ctx, TOPICS.demoCounterTick, 'set', 0)
 	return { count: 0 }
 })

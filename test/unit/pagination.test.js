@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { PAGINATION_LOG_LIMITS } from '../../src/lib/server/pagination-log.js'
+import { DEMO_TENANTS, publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 // Exercise the real handlers with the datastore and metrics recorded here.
 // Redis integration tests exercise the store independently on two connections.
@@ -27,7 +28,8 @@ async function paginationModule({ evicted = [], trimmed = [], trimmedCount = tri
 		recordDropped: count => calls.dropped.push(count),
 		recordPurge: seconds => calls.purges.push(seconds),
 		recordRefusal: () => { calls.refusals++ },
-		PAGINATION_LOG_LIMITS
+		PAGINATION_LOG_LIMITS,
+		publishToEveryScope
 	}
 	let source = readFileSync(new URL('../../src/live/demos/pagination.js', import.meta.url), 'utf8')
 	for (const item of (/** @type {any} */ (parseAst(source))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
@@ -39,8 +41,13 @@ async function paginationModule({ evicted = [], trimmed = [], trimmedCount = tri
 	try {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	const ctx = { publish: (topic, event, data) => calls.published.push([topic, event, data.id]) }
-	return { module, calls, ctx }
+	const tenantPublications = new Map(DEMO_TENANTS.map((tenantId) => [tenantId, []]))
+	const recorder = (publications) => (topic, event, data) => publications.push([topic, event, data.id])
+	const ctx = {
+		publish: recorder(calls.published),
+		tenant: (tenantId) => ({ publish: recorder(tenantPublications.get(tenantId)) })
+	}
+	return { module, calls, ctx, tenantPublications }
 }
 
 test('an append announces the displaced identity before the new entry', async () => {
@@ -61,9 +68,10 @@ test('legacy recovery announces deletions on refusal and records one refused app
 })
 
 test('purge announces only the returned deletions while reporting the full removed count', async () => {
-	const { module, calls, ctx } = await paginationModule({ trimmed: ['log-201', 'log-202'], trimmedCount: 50 })
+	const { module, calls, ctx, tenantPublications } = await paginationModule({ trimmed: ['log-201', 'log-202'], trimmedCount: 50 })
 	assert.deepEqual(await module.purge(ctx), { trimmed: 50 })
 	assert.deepEqual(calls.published, [['pagination', 'deleted', 'log-201'], ['pagination', 'deleted', 'log-202']])
+	for (const tenantId of DEMO_TENANTS) assert.deepEqual(tenantPublications.get(tenantId), calls.published)
 	assert.equal(calls.purges.length, 1)
 	assert.ok(calls.purges[0] >= 0)
 })
