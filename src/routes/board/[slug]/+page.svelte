@@ -402,7 +402,7 @@
 		FAB (Floating Action Button) menu for board arrangement actions.
 		The trigger opens the actions, then confirmation protects the shared board.
 	-->
-	<div class="fab fab-flower" onfocusout={(event) => {
+	<div class="fixed bottom-7 end-3 z-30 flex flex-col-reverse items-end gap-2 sm:end-5" onfocusout={(event) => {
 		const next = event.relatedTarget
 		if (!(next instanceof Node) || !event.currentTarget.contains(next)) arrangementsOpen = false
 	}}>
