@@ -174,6 +174,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The reconnect demos label skipped counter ranges and count replayed events separately from live deliveries.
 - Background tabs explain that live updates may be delayed and clear the message on return.
 - The live connection limit tells refused visitors which capacity was reached and lets the browser retry.
+- Upload accepts multiple files through the labeled picker or drop area and explains how identical content shares a file record.
 - Chat passive renewal follows the opening network. During the initial inventory invalid historic room names are unlinked, and appending may be refused while unattributed history could exceed 64 KiB per visitor or over 200 custom rooms remain. The after-drain rebuild reports a temporary storage-check refusal while it runs.
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.

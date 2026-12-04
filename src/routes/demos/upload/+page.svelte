@@ -57,6 +57,10 @@
 	let stats = $state({ fileCount: 0, chunkCount: 0, bytesStored: 0 })
 
 	let uploading = $state(false)
+	let batchActive = $state(false)
+	let batchCancelled = false
+	let fileInput = $state()
+	const MAX_BATCH_FILES = 10
 	let progress = $state({ sent: 0, total: 0, chunks: 0, deduped: 0, filename: '' })
 	let lastError = $state('')
 	let lastResult = $state(null)
@@ -121,10 +125,36 @@
 	)
 
 	async function handleFile(e) {
-		const file = e.target.files?.[0]
-		if (!file) return
-		await uploadOne(file)
-		e.target.value = ''
+		const input = e.currentTarget
+		const selection = Array.from(input.files ?? [])
+		input.value = ''
+		await uploadSelection(selection)
+	}
+
+	async function handleDrop(e) {
+		e.preventDefault()
+		await uploadSelection(Array.from(e.dataTransfer?.files ?? []))
+	}
+
+	async function uploadSelection(selection) {
+		if (batchActive || uploading || selection.length === 0) return
+		if (selection.length > MAX_BATCH_FILES) {
+			lastError = `Choose up to ${MAX_BATCH_FILES} files at a time.`
+			return
+		}
+		batchActive = true
+		batchCancelled = false
+		const errors = []
+		try {
+			for (const file of selection) {
+				if (batchCancelled) break
+				await uploadOne(file)
+				if (lastError) errors.push(`${file.name} - ${lastError}`)
+			}
+		} finally {
+			lastError = errors.join('\n')
+			batchActive = false
+		}
 	}
 
 	async function uploadOne(file) {
@@ -138,23 +168,22 @@
 		lastResult = null
 		progress = { sent: 0, total: file.size, chunks: 0, deduped: 0, filename: file.name }
 
-		const handle = uploadFile(file, {
-			filename: file.name,
-			mime: file.type || 'application/octet-stream'
-		})
-		activeHandle = handle
-
-		const offProgress = handle.on('progress', (p) => {
-			progress = {
-				sent: p.sent,
-				total: p.total ?? file.size,
-				chunks: p.chunks,
-				deduped: progress.deduped,
-				filename: file.name
-			}
-		})
-
+		let offProgress
 		try {
+			const handle = uploadFile(file, {
+				filename: file.name,
+				mime: file.type || 'application/octet-stream'
+			})
+			activeHandle = handle
+			offProgress = handle.on('progress', (p) => {
+				progress = {
+					sent: p.sent,
+					total: p.total ?? file.size,
+					chunks: p.chunks,
+					deduped: progress.deduped,
+					filename: file.name
+				}
+			})
 			const result = await handle
 			lastResult = result ?? null
 			if (result?.dedupedChunks != null) {
@@ -170,6 +199,7 @@
 	}
 
 	function handleCancel() {
+		batchCancelled = true
 		activeHandle?.cancel?.('user cancelled')
 	}
 
@@ -251,22 +281,25 @@
 
 	<section class="card bg-base-100 border border-base-300" data-testid="upload-form">
 		<div class="card-body py-3 space-y-2">
-			<h2 class="section-title card-title">Pick a file</h2>
-			<div class="flex flex-wrap gap-3 items-end">
-				<!-- Compact dress on fine pointers, 44px floor where taps land. -->
+			<h2 class="section-title card-title">Upload files</h2>
+			<div class="flex flex-wrap gap-3 items-center rounded-box border border-dashed border-base-content/30 p-3"
+				role="region" aria-label="File drop area" data-testid="file-drop-area" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
 				<input
 					type="file"
-					class="file-input file-input-bordered file-input-sm flex-1 min-w-0 w-full @2xl:w-auto @2xl:min-w-[16rem] pointer-coarse:min-h-11"
+					multiple
+					hidden
+					bind:this={fileInput}
 					onchange={handleFile}
-					disabled={uploading}
-					aria-label="Pick a file to upload"
+					disabled={batchActive}
 					data-testid="file-input"
 				/>
+				<button type="button" class="btn btn-primary pointer-coarse:min-h-11" disabled={batchActive} onclick={() => fileInput?.click()} data-testid="choose-files">Choose files</button>
+				<p class="min-w-0 flex-1 text-sm text-base-content/70">Or drop up to {MAX_BATCH_FILES} files here.</p>
 				<button
 					type="button"
 					class="btn btn-outline btn-error btn-sm pointer-coarse:min-h-11"
 					onclick={handleClear}
-					disabled={uploading || files.length === 0}
+					disabled={batchActive || files.length === 0}
 					data-testid="clear-button"
 				>
 					Clear all
@@ -295,7 +328,7 @@
 				</div>
 			{/if}
 			{#if lastError}
-				<p class="text-xs text-error" data-testid="upload-error">{lastError}</p>
+				<p class="whitespace-pre-line text-xs text-error" data-testid="upload-error">{lastError}</p>
 			{/if}
 			{#if lastResult}
 				<p class="text-xs text-success" data-testid="upload-result">
@@ -330,9 +363,10 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="files-list">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent files ({files.length})</h2>
+			<p class="text-xs text-base-content/70">Uploads with identical contents share one file record. Each upload still gets its own result and notification.</p>
 			{#if sortedFiles.length === 0}
 				<p class="text-base-content/70 text-xs" data-testid="files-list-empty">
-					No files yet. Pick one above.
+					No files yet. Choose or drop files above.
 				</p>
 			{:else}
 				<ul class="space-y-2 max-h-96 overflow-y-auto pr-1">

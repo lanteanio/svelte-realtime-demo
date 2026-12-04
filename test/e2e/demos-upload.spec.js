@@ -15,12 +15,34 @@ const RUN = `e2e-upload-${Date.now()}-${Math.random().toString(16).slice(2)}`
 test.describe.configure({ mode: 'serial' })
 
 test.describe('/demos/upload', () => {
+	test('the picker and drop area accept several files', async ({ page }) => {
+		await openUpload(page)
+		await clearUploads(page)
+		const pickerFiles = [`${RUN}-picked-one.txt`, `${RUN}-picked-two.txt`]
+		await page.getByTestId('file-input').setInputFiles(pickerFiles.map(name => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })))
+		for (const name of pickerFiles) await waitForFile(page, name)
+		await expect(page.getByTestId('choose-files')).toBeEnabled()
+		const droppedFiles = [`${RUN}-dropped-one.txt`, `${RUN}-dropped-two.txt`]
+		const dataTransfer = await page.evaluateHandle(names => {
+			const transfer = new DataTransfer()
+			for (const name of names) transfer.items.add(new File([name], name, { type: 'text/plain' }))
+			return transfer
+		}, droppedFiles)
+		try { await page.getByTestId('file-drop-area').dispatchEvent('drop', { dataTransfer }) }
+		finally { await dataTransfer.dispose() }
+		for (const name of droppedFiles) await waitForFile(page, name)
+		await expect(page.getByText('Uploads with identical contents share one file record.', { exact: false })).toBeVisible()
+		await clearUploads(page)
+	})
+
 	test('renders every idle control, stats state, limits disclosure, and empty clear behavior', async ({ page }) => {
 		await openUpload(page)
 		await clearUploads(page)
 		await expect(page.getByRole('heading', { name: 'Upload: streaming uploads with content-addressed dedup' })).toBeVisible()
 		await expect(page.getByTestId('upload-stats-strip')).toBeVisible()
 		await expect(page.getByTestId('file-input')).toHaveAttribute('type', 'file')
+		await expect(page.getByTestId('file-input')).toHaveAttribute('multiple', '')
+		await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible()
 		await expect(page.getByTestId('file-input')).toBeEnabled()
 		await expect(page.getByTestId('clear-button')).toBeDisabled()
 		await expect(page.getByTestId('cancel-button')).toHaveCount(0)
@@ -129,7 +151,7 @@ test.describe('/demos/upload', () => {
 		const { context, page } = await openTouchPage(browser)
 		try {
 			await openUpload(page)
-			await expectTouchTarget(page.getByTestId('file-input'), { minWidth: 0 })
+			await expectTouchTarget(page.getByTestId('choose-files'))
 			await expectTouchTarget(page.getByTestId('clear-button'))
 			// The smallest control only exists mid-flight: start a real upload
 			// large enough to keep it on screen, then measure it live.
