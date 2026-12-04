@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
-import { sharedIdentityState } from './helpers.js'
+import { sharedIdentityState, watchWire } from './helpers.js'
+import { formatDeliverySince, markDelivery } from './wire-report.js'
 import {
 	inStableRound,
 	openPrivacy,
@@ -40,6 +41,7 @@ test.describe('cluster: /demos/privacy', () => {
 		const freshB = await ctxFreshB.newPage()
 		const contexts = [ctxA, ctxSameB, ctxFreshA, ctxFreshB]
 		const pages = [a, sameB, freshA, freshB]
+		const observers = ['original identity on A', 'cloned identity on B', 'fresh identity on A', 'fresh identity on B']
 		try {
 			await Promise.all([
 				openPrivacy(sameB, `${INSTANCE_B}/demos/privacy`),
@@ -81,6 +83,10 @@ test.describe('cluster: /demos/privacy', () => {
 				expect(await protectedSnapshot(a)).toBe(held)
 				expect(await protectedSnapshot(sameB)).toBe(held)
 
+				const protectedDeliveries = pages.map((page) => {
+					const wire = watchWire(page)
+					return { wire, mark: markDelivery(wire, 'privateMood') }
+				})
 				await submitMood(freshA, 2)
 				await submitMood(freshB, 4)
 				// Bring all three identities into the round together before k is
@@ -93,7 +99,12 @@ test.describe('cluster: /demos/privacy', () => {
 				await submitMood(freshB, 3)
 				await waitForDistinct(a, 3)
 				const values = await Promise.all(pages.map((page) => waitForProtected(page)))
-				expect(new Set(values).size).toBe(1)
+				const distinctValues = new Set(values).size
+				if (distinctValues !== 1) {
+					const report = protectedDeliveries.map(({ wire, mark }, index) =>
+						`${observers[index]} displayed ${JSON.stringify(values[index])}\n${formatDeliverySince(wire, mark)}`)
+					expect(distinctValues, `Protected values diverged in round ${initialRound.roundId}.\n\n${report.join('\n\n')}`).toBe(1)
+				}
 				for (const page of pages) expect((await roundState(page)).k).toBe(3)
 			})
 		} finally {
