@@ -169,6 +169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pagination keeps live appends in sequence when visitors load older rows, and sample severities match their log messages.
 - Aggregate privacy labels the latest protected value accurately, and submission feedback keeps the contributor button in place.
 - Budgeted RPCs share an 800-action allowance per network every 10 seconds across replicas and tenant scopes.
+- The effect burst uses the selected product and quantity for all five orders, and the feeds display rows in source order.
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 

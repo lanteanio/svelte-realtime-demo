@@ -31,26 +31,26 @@
 	})
 
 	let ordersList = $state([])
-	let auditList = $state([])
-	let notifsList = $state([])
+	let auditRows = $state([])
+	let notificationRows = $state([])
 
 	$effect(() => {
 		const off = ordersStream.subscribe((v) => {
-			ordersList = (v ?? []).slice().sort((a, b) => b.ts - a.ts)
+			ordersList = (v ?? []).toSorted((a, b) => b.ts - a.ts || a.id.localeCompare(b.id))
 		})
 		return () => off()
 	})
 
 	$effect(() => {
 		const off = auditStream.subscribe((v) => {
-			auditList = (v ?? []).slice().sort((a, b) => b.ts - a.ts)
+			auditRows = v ?? []
 		})
 		return () => off()
 	})
 
 	$effect(() => {
 		const off = notificationsStream.subscribe((v) => {
-			notifsList = (v ?? []).slice().sort((a, b) => b.ts - a.ts)
+			notificationRows = v ?? []
 		})
 		return () => off()
 	})
@@ -86,10 +86,8 @@
 		burstBusy = true
 		lastError = ''
 		try {
-			const orders = await Promise.all(Array.from({ length: 5 }, (_, i) => placeOrder.fresh({
-				productName: state.products[i % state.products.length]?.name ?? selectedProduct,
-				qty: 1 + (i % 3)
-			})))
+			const input = { productName: selectedProduct, qty: Math.floor(qty) }
+			const orders = await Promise.all(Array.from({ length: 5 }, () => placeOrder.fresh(input)))
 			receipt = { burst: orders.length }
 		} catch (err) {
 			receipt = null
@@ -132,6 +130,13 @@
 	// caused by; the source order carries the buyer identity. Joining
 	// them here is what lets every downstream row wear its cause.
 	const orderById = $derived(new Map(ordersList.map((o) => [o.id, o])))
+	const auditList = $derived(auditRows.toSorted(bySourceOrder))
+	const notifsList = $derived(notificationRows.toSorted(bySourceOrder))
+	function bySourceOrder(a, b) {
+		const timeA = orderById.get(a.orderId)?.ts ?? a.orderTs ?? a.ts
+		const timeB = orderById.get(b.orderId)?.ts ?? b.orderTs ?? b.ts
+		return timeB - timeA || a.orderId.localeCompare(b.orderId)
+	}
 	const refOf = (id) => `#${String(id ?? '').replace(/^ord-/, '')}`
 </script>
 

@@ -174,6 +174,7 @@ export const orderEffects = live.effect(
 		const auditEntry = {
 			id: 'aud-' + crypto.randomUUID().slice(0, 8),
 			orderId: order.id,
+			orderTs: order.ts,
 			level: 'info',
 			message: `order ${order.id}: ${order.qty}x ${order.productName} for $${order.total} placed by ${order.buyerName}`,
 			ts: Date.now()
@@ -181,6 +182,7 @@ export const orderEffects = live.effect(
 		const notification = {
 			id: 'ntf-' + crypto.randomUUID().slice(0, 8),
 			orderId: order.id,
+			orderTs: order.ts,
 			message: `Thanks ${order.buyerName}! Your ${order.qty}x ${order.productName} is confirmed.`,
 			ts: Date.now()
 		}

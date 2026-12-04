@@ -153,14 +153,18 @@ test.describe('/demos/effect', () => {
 		await expect(rowsWith(page, 'orders-row', '20x cookie').locator('span').last()).toHaveText('$60')
 	})
 
-	test('Burst (5) emits the documented composition exactly once through both effects', async ({ page }) => {
+	test('Burst (5) uses the selected inputs and keeps both effects in order', async ({ page }) => {
 		await openEffect(page)
 		await clearFeeds(page)
+		await page.getByTestId('place-product').selectOption('cookie')
+		await page.getByTestId('place-qty').fill('2')
 		await burst(page)
 		await expectCounts(page, 5)
 
-		const products = (await page.getByTestId('orders-product').allTextContents()).sort()
-		expect(products).toEqual(['1x bagel', '1x muffin', '2x bagel', '2x coffee', '3x cookie'].sort())
+		await expect(page.getByTestId('orders-product')).toHaveText(Array(5).fill('2x cookie'))
+		const references = await page.getByTestId('orders-ref').allTextContents()
+		await expect(page.getByTestId('audit-ref')).toHaveText(references)
+		await expect(page.getByTestId('notifications-ref')).toHaveText(references)
 		await page.waitForTimeout(500)
 		await expectCounts(page, 5)
 	})
