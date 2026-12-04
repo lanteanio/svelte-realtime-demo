@@ -8,14 +8,14 @@ test.describe.serial('Activity Ticker', () => {
 		boardUrl = await createBoard(page, `Activity Test ${Date.now()}`);
 	});
 
-	test('empty board shows "No activity yet" message', async ({ page }) => {
+	test('an empty activity feed describes recent edits', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
 		// Two copies of this line ship - one per pointer type, switched by CSS -
 		// so the bare substring is ambiguous. Assert the fine-pointer variant,
 		// which is the one this browser context renders.
-		await expect(page.getByText('No activity yet - double-click the canvas to add a note')).toBeVisible();
+		await expect(page.getByText('No recent edits · Double-click the canvas to add a note')).toBeVisible();
 	});
 
 	test('activity ticker stays at the bottom of the viewport', async ({ page }) => {
@@ -36,9 +36,9 @@ test.describe.serial('Activity Ticker', () => {
 
 		await createNote(page, 300, 300);
 
-		// Activity ticker should now show an entry (not "No activity yet")
+		// The activity ticker replaces its empty state with the new edit.
 		await page.waitForTimeout(1000);
-		const noActivity = page.getByText('No activity yet');
+		const noActivity = page.getByText('No recent edits');
 		await expect(noActivity).not.toBeVisible({ timeout: 5000 });
 	});
 
