@@ -49,9 +49,13 @@
 			return
 		}
 		fieldError = ''
-		if (clean !== joinedId) {
+		openTable(String(Number(clean)))
+	}
+
+	function openTable(id) {
+		if (id !== joinedId) {
 			leaveTable()
-			joinedId = clean
+			joinedId = id
 		}
 		scrollJoinedIntoView()
 	}
@@ -67,7 +71,7 @@
 				return
 			}
 			codeError = ''
-			joinTable(id)
+			openTable(id)
 			codeInput = ''
 		} catch (err) {
 			codeError = err?.message ?? 'Code lookup failed'
@@ -126,8 +130,9 @@
 
 	// The panel becomes usable after the room browser has the share code
 	// and the socket is represented in the presence and ownership snapshots.
-	const joinedCode = $derived(tables.find((t) => t.key === joinedId)?.meta?.code ?? null)
-	const joinedReady = $derived(visitor.confirmed && joinedCode !== null && owner?.key != null &&
+	const joinedMeta = $derived(tables.find((t) => t.key === joinedId)?.meta ?? null)
+	const joinedCode = $derived(joinedMeta?.code ?? null)
+	const joinedReady = $derived(visitor.confirmed && joinedMeta !== null && owner?.key != null &&
 		presence.some((member) => member.key === visitor.current?.id))
 	const isOwner = $derived(joinedReady && owner.key === visitor.current?.id)
 
@@ -251,7 +256,7 @@
 								<span class="opacity-60 text-xs ml-auto" data-testid="lob-room-count">{t.count}/{t.meta?.cap ?? '-'}</span>
 								<button
 									class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-									onclick={() => joinTable(t.key)}
+									onclick={() => openTable(t.key)}
 									disabled={joinedId === t.key}
 									data-testid={`lob-room-join-${t.key}`}
 								>

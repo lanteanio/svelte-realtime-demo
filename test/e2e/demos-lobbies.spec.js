@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { shortCodes } from 'svelte-realtime/server'
 import { expectTouchTarget, openTouchPage } from './helpers.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
 import {
@@ -137,6 +138,25 @@ test.describe('/demos/lobbies', () => {
 		await expect(page.getByTestId('lob-owner-badge')).toHaveText('you own this table')
 		await page.getByTestId('lob-leave').click()
 		await expectTableGone(page, id)
+	})
+
+	test('room numbers round-trip with leading zeros and shared codes can open longer IDs', async ({ page }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable server’s share-code configuration')
+		await openLobbies(page)
+		const id = freshTableId()
+		await page.getByTestId('lob-new-id').fill(`0${id}`)
+		await page.getByTestId('lob-create').click()
+		await expectMembership(page, id, 1)
+		const code = await shareCode(page, id)
+		await page.getByTestId('lob-leave').click()
+		await joinByCode(page, code, id)
+		await expectMembership(page, id, 1)
+
+		const longId = '1234567890'
+		const codes = shortCodes({ secret: process.env.ROOMS_CODE_SECRET || 'demo-lobbies-code-secret', length: 6 })
+		await joinByCode(page, codes.encode(Number(longId)), longId)
+		await expectMembership(page, longId, 1)
+		await expect(page.getByTestId('lob-close')).toBeEnabled()
 	})
 
 	test('active-row join has exact presence and late-join/live feed semantics in both directions', async ({ browser }) => {
