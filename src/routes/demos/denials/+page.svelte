@@ -17,10 +17,13 @@
 -->
 <script>
 	import { onMount } from 'svelte'
-	import { auditLog, appendEntry, myOrg } from '$live/demos/denials'
+	import { auditLog, appendEntry } from '$live/demos/denials'
 	import { denials as adapterDenials } from 'svelte-adapter-uws/client'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
-	let me = $state({ org: null, name: null })
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.confirmed ? visitor.current : { org: null, name: null })
+	const canSwitch = $derived(visitor.confirmed && !visitor.temporary)
 	let acmeEntries = $state([])
 	let acmeError = $state(null)
 	let globexEntries = $state([])
@@ -45,8 +48,6 @@
 	}
 
 	onMount(() => {
-		myOrg().then((r) => { me = r })
-
 		const acmeStore = auditLog('acme')
 		const offAcme = acmeStore.subscribe((v) => { acmeEntries = v ?? [] })
 		const offAcmeErr = acmeStore.error.subscribe((v) => {
@@ -76,7 +77,7 @@
 	})
 
 	async function switchTo(org) {
-		if (switching || org === me.org) return
+		if (!canSwitch || switching || org === me.org) return
 		switching = org
 		switchError = null
 		try {
@@ -149,7 +150,7 @@
 						class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 						class:btn-primary={me.org === 'acme'}
 						onclick={() => switchTo('acme')}
-						disabled={switching !== null}
+						disabled={!canSwitch || switching !== null}
 						aria-pressed={me.org === 'acme'}
 						data-testid="switch-acme"
 					>
@@ -159,14 +160,16 @@
 						class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 						class:btn-primary={me.org === 'globex'}
 						onclick={() => switchTo('globex')}
-						disabled={switching !== null}
+						disabled={!canSwitch || switching !== null}
 						aria-pressed={me.org === 'globex'}
 						data-testid="switch-globex"
 					>
 						{switching === 'globex' ? 'Switching...' : 'Globex'}
 					</button>
 				</div>
-				{#if me.org}
+				{#if visitor.temporary}
+					<p class="text-xs opacity-70">Switching organizations requires a saved visitor session.</p>
+				{:else if me.org}
 					<p class="text-xs opacity-60">Switch to {ORG_LABELS[otherOrg]} and watch the denial flip sides.</p>
 				{/if}
 				{#if switchError}

@@ -13,18 +13,12 @@
 -->
 <script>
 	import { onMount } from 'svelte'
-	import { pad, addNote, whoami } from '$live/demos/tenants'
+	import { pad, addNote } from '$live/demos/tenants'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
-	let { data } = $props()
-
-	// Server-trusted tenant, confirmed over the live connection.
-	// undefined = whoami still in flight; fall back to the SSR value
-	// so the banner renders instantly.
-	let wsTenant = $state(undefined)
-	let whoamiError = $state(null)
-	const activeTenant = $derived(
-		wsTenant !== undefined ? wsTenant : (data.identity?.tenant ?? null)
-	)
+	const visitor = useVisitorIdentity()
+	const activeTenant = $derived(visitor.current.tenant)
+	const canSwitch = $derived(visitor.confirmed && !visitor.temporary)
 	// One vocabulary for the tenant, shared by the switcher, the lede and
 	// the pad title. The badge deliberately keeps the raw id: it reads back
 	// the server-trusted ctx.tenantId, which is not a display string.
@@ -46,16 +40,12 @@
 	let postError = $state(null)
 
 	onMount(() => {
-		whoami()
-			.then((r) => { wsTenant = r.tenantId })
-			.catch((err) => { whoamiError = `${err?.code ?? 'ERROR'}: ${err?.message ?? err}` })
-
 		const offErr = pad.error.subscribe((v) => { padError = v })
 		return () => offErr()
 	})
 
 	async function switchTenant(tenant) {
-		if (switching || tenant === activeTenant) return
+		if (!canSwitch || switching || tenant === activeTenant) return
 		switching = true
 		switchError = null
 		try {
@@ -124,7 +114,7 @@
 						{:else}
 							<span class="badge badge-ghost" data-testid="tn-active-tenant">none</span>
 						{/if}
-						{#if wsTenant === undefined && !whoamiError}
+						{#if !visitor.confirmed}
 							<span class="text-xs opacity-40 ml-1" data-testid="tn-ws-pending">confirming over WS...</span>
 						{/if}
 					</div>
@@ -136,7 +126,7 @@
 						class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 						class:btn-primary={activeTenant === 'acme'}
 						onclick={() => switchTenant('acme')}
-						disabled={switching}
+						disabled={!canSwitch || switching}
 						aria-pressed={activeTenant === 'acme'}
 						data-testid="tn-set-acme"
 					>
@@ -146,7 +136,7 @@
 						class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 						class:btn-primary={activeTenant === 'globex'}
 						onclick={() => switchTenant('globex')}
-						disabled={switching}
+						disabled={!canSwitch || switching}
 						aria-pressed={activeTenant === 'globex'}
 						data-testid="tn-set-globex"
 					>
@@ -156,7 +146,7 @@
 						class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 						class:btn-primary={activeTenant === null}
 						onclick={() => switchTenant(null)}
-						disabled={switching}
+						disabled={!canSwitch || switching}
 						aria-pressed={activeTenant === null}
 						data-testid="tn-clear"
 					>
@@ -185,8 +175,8 @@
 			{#if switchError}
 				<div class="text-xs text-error" data-testid="tn-switch-error">{switchError}</div>
 			{/if}
-			{#if whoamiError}
-				<div class="text-xs text-error" data-testid="tn-whoami-error">{whoamiError}</div>
+			{#if visitor.temporary}
+				<p class="text-xs opacity-70">Switching tenants requires a saved visitor session.</p>
 			{/if}
 		</div>
 	</div>
