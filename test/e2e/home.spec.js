@@ -212,6 +212,19 @@ test.describe('home + gallery', () => {
 		await expect(page.getByTestId('demos-filter-count')).toHaveText('34 / 34')
 	})
 
+	test('the wide home aligns the boards and demo sections and labels its palette', async ({ page }) => {
+		await page.setViewportSize({ width: 1600, height: 900 })
+		await openHome(page)
+		const boards = page.getByRole('region', { name: 'Boards' })
+		const demos = page.getByRole('region', { name: 'Demos' })
+		const [boardBox, demoBox] = await Promise.all([boards.boundingBox(), demos.boundingBox()])
+		expect(boardBox.x).toBeCloseTo(demoBox.x, 0)
+		expect(boardBox.width).toBeCloseTo(demoBox.width, 0)
+		const introSize = section => section.locator('p').first().evaluate(el => getComputedStyle(el).fontSize)
+		expect(await introSize(boards)).toBe(await introSize(demos))
+		await expect(page.getByText('Default note color', { exact: true }).filter({ visible: true })).toBeVisible()
+	})
+
 	test('button/Enter board creation, live cards, presence sorting, leave cleanup, and card opening converge', async ({ browser }) => {
 		test.setTimeout(120_000)
 		const ctxA = await browser.newContext()

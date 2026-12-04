@@ -193,6 +193,7 @@
 
 				<!-- Note color picker (wide desktop only) -->
 				<div class="hidden lg:flex items-center gap-1">
+					<span class="shrink-0 text-xs text-base-content/70">Default note color</span>
 					{#each NOTE_COLORS as color}
 						<button
 							class="w-6 h-6 shrink-0 rounded-full border-2 transition-transform hover:scale-110"
@@ -210,6 +211,7 @@
 						<span class="size-5 rounded-full border border-base-content/30" style:background={noteColor}></span>
 					</summary>
 					<ul class="dropdown-content z-50 grid grid-cols-3 gap-1 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+						<li class="col-span-3 whitespace-nowrap px-1 text-xs text-base-content/70">Default note color</li>
 						{#each NOTE_COLORS as color}
 							<li>
 								<button

@@ -178,11 +178,8 @@
 		</p>
 	</header>
 
-	<!-- The board list keeps the original narrow measure even where the
-	     page widens for the two-column catalog; a row of title + meta has
-	     nothing to gain from 900px of track. -->
-	<div class="2xl:max-w-xl 2xl:mx-auto">
-		<h2 class="section-title mb-2">Boards</h2>
+	<section aria-labelledby="boards-heading" data-testid="home-boards">
+		<h2 class="section-title mb-2" id="boards-heading">Boards</h2>
 		<p class="text-sm text-base-content/70 mb-6">Pick a board or create a new one. Boards expire after 1 hour of inactivity.</p>
 
 		<form onsubmit={handleCreate} class="flex gap-2 mb-6">
@@ -208,7 +205,7 @@
 				<span class="loading loading-spinner"></span>
 			</div>
 		{:else}
-			<div class="grid gap-3">
+			<div class="grid gap-3 2xl:grid-cols-2">
 				{#each sortedBoards as board (board.board_id)}
 					<!-- min-w-0 rides on the animation wrapper because it, not the
 					     card, is now the grid item; without it the track sizes to
@@ -218,15 +215,15 @@
 					</div>
 				{/each}
 				{#if sortedBoards.length === 0}
-					<p class="text-center text-base-content/70 py-8">No boards yet. Create the first one.</p>
+					<p class="text-center text-base-content/70 py-8 2xl:col-span-2">No boards yet. Create the first one.</p>
 				{/if}
 			</div>
 		{/if}
-	</div>
+	</section>
 
-	<section class="mt-12">
-		<h2 class="section-title mb-1">Demos</h2>
-		<p class="text-xs opacity-50 mb-3">Each tile shows the compatible <code>svelte-realtime</code> version range for that demo.</p>
+	<section class="mt-12" aria-labelledby="demos-heading" data-testid="home-demos">
+		<h2 class="section-title mb-2" id="demos-heading">Demos</h2>
+		<p class="text-sm text-base-content/70 mb-6">Each tile shows the compatible <code>svelte-realtime</code> version range for that demo.</p>
 		<div class="flex items-center gap-2 mb-3">
 			<input
 				type="search"
