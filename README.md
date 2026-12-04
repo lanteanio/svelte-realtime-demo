@@ -217,9 +217,11 @@ Identity persistence admits at most 600 new sessions per Redis minute (up to 120
 per source) within 10,000 active persisted sessions across the deployment. New
 sessions start in a 5-minute probation window (capped at 3,000 unconfirmed
 sessions across the deployment, 120 unconfirmed per source, and 1,000 total
-retained per source) and extend to their 30-day sliding lifetime once a second
-request or WebSocket upgrade presents the cookie back; reads and profile updates
-extend the corresponding capacity reservation atomically. A full or unavailable
+retained per source). Returning the cookie earns a one-hour sliding expiry.
+A return at least 30 minutes after confirmation earns one day. A return at
+least 12 hours after the one-day promotion earns 30 days. HTTP reads, WebSocket
+upgrades and profile updates follow the same stages and extend the corresponding
+capacity reservation atomically. A full or unavailable
 session store leaves a new page visitor ephemeral and issues no unusable cookie.
 The session hash contains the keyed address digest. A sorted set per digest
 holds the session IDs and their deadlines for up to 30 days.
@@ -1135,9 +1137,9 @@ The copy is removed after a run in which everything passed. A failed run (includ
 
 ## Session admission
 
-Each minute the deployment can issue up to 600 new identity cookies, including up to 120 per source, within 10,000 retained session slots. New sessions start in a 5-minute probation window (capped at 3,000 unconfirmed sessions across the deployment, 120 unconfirmed per source, and 1,000 retained sessions per source) and are promoted to the full 30-day sliding expiry once a second request or WebSocket upgrade presents the cookie back. Existing cookies refresh their own sessions independently of new-issuance limits. Anonymous WebSocket reconnects use the same source across workers. IPv6 addresses share a /64. Redis stores keyed digests and creates the shared HMAC key on first use. Each new connection or cookie issuance reads the current key. Replacing it starts new anonymous buckets on subsequent connections.
+Each minute the deployment can issue up to 600 new identity cookies, including up to 120 per source, within 10,000 retained session slots. At most 3,000 sessions can remain unconfirmed across the deployment, with 120 unconfirmed and 1,000 retained per source. Session expiry advances with returning visits as described above. Existing cookies refresh their own sessions independently of new-issuance limits. Anonymous WebSocket reconnects use the same source across workers. IPv6 addresses share a /64. Redis stores keyed digests and creates the shared HMAC key on first use. Each new connection or cookie issuance reads the current key. Replacing it starts new anonymous buckets on subsequent connections.
 
-HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded sources share one anonymous bucket. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result; every replica reads and reports the shared Redis fleet totals, so aggregate across replicas with `max` (or read one replica) rather than `sum` (which multiplies fleet totals by the replica count). Session admission uses single-node multi-key Redis scripts without hash tags; during a rolling deploy older replicas keep issuing 30-day sessions without the probation and per-source retained limits until replaced.
+HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded sources share one anonymous bucket. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime. During a rolling deploy, older replicas can still renew sessions under their previous expiry rules until replaced.
 
 ## Environment variables
 
@@ -1248,9 +1250,9 @@ network allowance in place.
 
 No login. Every visitor gets a random two-word name (like "Cosmic Penguin")
 and a random color. An opaque 128-bit session id is held in a `Secure`,
-`SameSite=Lax`, `HttpOnly` cookie. The Redis record starts with a five-minute
-expiry and gets a 30-day sliding expiry on the first returning cookie request
-or WebSocket upgrade. Browsers attach the cookie without exposing the bearer
+`SameSite=Lax`, `HttpOnly` cookie. The Redis record lasts five minutes until the
+cookie returns. Continued use increases its sliding expiry from one hour to
+one day, then to 30 days. Browsers attach the cookie without exposing the bearer
 token to client JavaScript. When a session cannot be stored, the page identifies
 the visitor as temporary. Cookie-less board and chat connections share allowances
 with other visitors on their network.

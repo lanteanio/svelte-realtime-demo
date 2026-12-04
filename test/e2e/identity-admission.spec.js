@@ -26,14 +26,45 @@ test('session capacity and the temporary identity notice follow the production R
 		expect(source).toMatch(/^[a-f0-9]{64}$/)
 		const retained = store.key('identity-session-src-slots:' + source)
 		const probation = store.key('identity-session-src-unconfirmed:' + source)
+		const fleet = store.key('identity-session-slots')
+		const minute = 60 * 1000
+		const hour = 60 * minute
+		const day = 24 * hour
+
+		async function redisNow() {
+			const [seconds, micros] = await redis.time()
+			return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000)
+		}
+
+		async function expectExpiry(stage, lifetime) {
+			expect(await redis.hget(session, 'expiry_stage')).toBe(stage)
+			const expires = Number(await redis.call('PEXPIRETIME', session))
+			const remaining = expires - await redisNow()
+			expect(remaining).toBeGreaterThan(lifetime - 5000)
+			expect(remaining).toBeLessThanOrEqual(lifetime)
+			expect(Number(await redis.zscore(retained, id))).toBe(expires)
+			expect(Number(await redis.zscore(fleet, id))).toBe(expires)
+		}
+
 		expect(Number(await redis.zscore(probation, id))).toBeGreaterThan(Date.now())
-		expect(await redis.ttl(session)).toBeLessThanOrEqual(300)
-		expect(await redis.ttl(session)).toBeGreaterThan(0)
+		await expectExpiry('0', 5 * minute)
 
 		expect((await request.get('/__data.json', { headers: { Cookie: cookie } })).status()).toBe(200)
 		expect(await redis.zscore(probation, id)).toBeNull()
-		expect(await redis.ttl(session)).toBeGreaterThan(2_591_900)
-		expect(Number(await redis.zscore(retained, id))).toBeGreaterThan(Date.now() + 2_591_900_000)
+		await expectExpiry('1', hour)
+		const confirmed = await redis.hget(session, 'expiry_since')
+		await connect(baseURL, cookie, sockets)
+		await expectExpiry('1', hour)
+		expect(await redis.hget(session, 'expiry_since')).toBe(confirmed)
+
+		await redis.hset(session, 'expiry_since', await redisNow() - 30 * minute)
+		await connect(baseURL, cookie, sockets)
+		await expectExpiry('2', day)
+		await redis.hset(session, 'expiry_since', await redisNow() - 12 * hour)
+		const update = await request.post('/api/demos/set-tenant', { headers: { Cookie: cookie }, data: { tenant: 'globex' } })
+		expect(update.status()).toBe(200)
+		await expectExpiry('3', 30 * day)
+		expect(await redis.hget(session, 'tenant')).toBe('globex')
 
 		// 120 confirmed slots fit inside the retained share. A full
 		// probation share independently refuses an additional new session.

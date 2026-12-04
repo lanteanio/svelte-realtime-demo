@@ -21,9 +21,9 @@
  *     anyway.
  *
  * New sessions start in a 5-minute probation window until a returning
- * request or WebSocket upgrade presents the cookie, which promotes them
- * to a 30-day sliding expiry (refreshed on every read). Cookie maxAge
- * matches the 30-day confirmed TTL.
+ * request or WebSocket upgrade presents the cookie. Active sessions
+ * advance through one-hour, one-day and 30-day sliding expiry stages.
+ * The cookie can retain its id for up to 30 days.
  *
  * @module identity-session
  */
@@ -40,6 +40,7 @@ import {
 	REVOKE_SESSION,
 	SESSION_CAPACITY,
 	SESSION_ISSUANCE_PER_MINUTE,
+	SESSION_MAX_TTL_SEC,
 	SESSION_PROBATION_TTL_SEC,
 	SESSION_SOURCE_CAPACITY,
 	SESSION_SOURCE_PER_MINUTE,
@@ -50,8 +51,7 @@ import {
 import { sourceDigest, anonymousRpcIdentity, attachSourceDigest } from './rpc-budget-key.js'
 import { createSessionRevocation } from '$lib/server/session-revocation'
 
-const SESSION_TTL_SEC = 60 * 60 * 24 * 30
-export const SESSION_COOKIE_MAX_AGE = SESSION_TTL_SEC
+export const SESSION_COOKIE_MAX_AGE = SESSION_MAX_TTL_SEC
 const KEY_PREFIX = 'identity-session:'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -135,7 +135,7 @@ export async function lookupSession(sessionId) {
 	const values = await withSessionStore((client) => client.eval(
 		REFRESH_SESSION, 3,
 		fullKey(sessionId), redis.key('identity-session-slots'), redis.key('identity-session-unconfirmed'),
-		SESSION_TTL_SEC, sessionId, SESSION_CAPACITY, redis.key(SRC_SLOTS_PREFIX), redis.key(SRC_UNCONFIRMED_PREFIX)
+		sessionId, SESSION_CAPACITY, redis.key(SRC_SLOTS_PREFIX), redis.key(SRC_UNCONFIRMED_PREFIX), SESSION_SOURCE_CAPACITY
 	))
 	const hash = Object.fromEntries(Array.from({ length: values.length / 2 }, (_, i) => [values[i * 2], values[i * 2 + 1]]))
 	if (!hash || Object.keys(hash).length === 0) return null
@@ -233,8 +233,8 @@ export async function updateSessionField(sessionId, field, value) {
 		const updated = await withSessionStore((client) => client.eval(
 			UPDATE_SESSION_FIELD, 3,
 			key, redis.key('identity-session-slots'), redis.key('identity-session-unconfirmed'),
-			field, value, SESSION_TTL_SEC, sessionId, SESSION_CAPACITY,
-			redis.key(SRC_SLOTS_PREFIX), redis.key(SRC_UNCONFIRMED_PREFIX)
+			field, value, sessionId, SESSION_CAPACITY,
+			redis.key(SRC_SLOTS_PREFIX), redis.key(SRC_UNCONFIRMED_PREFIX), SESSION_SOURCE_CAPACITY
 		))
 		return updated === 1
 	} catch {
