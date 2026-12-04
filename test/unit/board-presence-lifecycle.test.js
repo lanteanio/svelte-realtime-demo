@@ -35,7 +35,8 @@ function harness({ failAttach = false, denyGrant = false, syncGate = null } = {}
 	return { lifecycle, roles, grants, calls, ctx: () => ({ ws, platform }) }
 }
 
-const topic = '@t/acme/board:12345678-1234-1234-1234-123456789abc'
+const topic = 'board:12345678-1234-1234-1234-123456789abc'
+const roleBase = `@t/acme/${topic}`
 
 test('canonical and role board topics bypass automatic plugin participation in every scope', () => {
 	for (const prefix of ['', '@t/acme/']) {
@@ -53,15 +54,15 @@ for (const first of ['observer', 'participant']) {
 		const h = harness()
 		for (const role of ['observer', 'participant']) {
 			const ctx = h.ctx()
-			await h.lifecycle.attach(ctx, `${topic}:${role}`, role)
+			await h.lifecycle.attach(ctx, `${roleBase}:${role}`, role)
 			assert.deepEqual(h.lifecycle.load(ctx), { topic })
 		}
 		assert.deepEqual(h.roles, new Set(['observer', 'participant', 'cursor']))
-		await h.lifecycle.detach(h.ctx(), `${topic}:${first}`, first)
+		await h.lifecycle.detach(h.ctx(), `${roleBase}:${first}`, first)
 		assert.deepEqual(h.roles, new Set(first === 'observer' ? ['participant', 'cursor'] : ['observer']))
 		assert.ok(h.grants.has(topic))
 		const last = first === 'observer' ? 'participant' : 'observer'
-		await h.lifecycle.detach(h.ctx(), `${topic}:${last}`, last)
+		await h.lifecycle.detach(h.ctx(), `${roleBase}:${last}`, last)
 		assert.equal(h.roles.size, 0)
 		assert.equal(h.grants.size, 0)
 		assert.deepEqual(h.calls, [['grant', topic], ['revoke', topic]])
@@ -71,24 +72,24 @@ for (const first of ['observer', 'participant']) {
 test('partial participant attach rolls back without evicting an observer', async () => {
 	const h = harness({ failAttach: true })
 	const observer = h.ctx()
-	await h.lifecycle.attach(observer, `${topic}:observer`, 'observer')
+	await h.lifecycle.attach(observer, `${roleBase}:observer`, 'observer')
 	h.lifecycle.load(observer)
 	const participant = h.ctx()
-	await h.lifecycle.attach(participant, `${topic}:participant`, 'participant')
+	await h.lifecycle.attach(participant, `${roleBase}:participant`, 'participant')
 	assert.throws(() => h.lifecycle.load(participant), { code: 'REALTIME_UNAVAILABLE' })
-	await h.lifecycle.detach(h.ctx(), `${topic}:participant`, 'participant')
+	await h.lifecycle.detach(h.ctx(), `${roleBase}:participant`, 'participant')
 	assert.deepEqual(h.roles, new Set(['observer']))
 	assert.ok(h.grants.has(topic))
-	await h.lifecycle.detach(h.ctx(), `${topic}:observer`, 'observer')
+	await h.lifecycle.detach(h.ctx(), `${roleBase}:observer`, 'observer')
 	assert.equal(h.grants.size, 0)
 })
 
 test('denied canonical grant never starts a plugin role', async () => {
 	const h = harness({ denyGrant: true })
 	const ctx = h.ctx()
-	await h.lifecycle.attach(ctx, `${topic}:observer`, 'observer')
+	await h.lifecycle.attach(ctx, `${roleBase}:observer`, 'observer')
 	assert.throws(() => h.lifecycle.load(ctx), { code: 'FORBIDDEN' })
-	await h.lifecycle.detach(h.ctx(), `${topic}:observer`, 'observer')
+	await h.lifecycle.detach(h.ctx(), `${roleBase}:observer`, 'observer')
 	assert.equal(h.roles.size, 0)
 	assert.equal(h.grants.size, 0)
 })
@@ -98,8 +99,8 @@ test('cleanup queued during an awaited snapshot drains its eventual role', async
 	const gate = new Promise((resolve) => { release = () => resolve(undefined) })
 	const h = harness({ syncGate: gate })
 	const ctx = h.ctx()
-	const attached = h.lifecycle.attach(ctx, `${topic}:observer`, 'observer')
-	const detached = h.lifecycle.detach(h.ctx(), `${topic}:observer`, 'observer')
+	const attached = h.lifecycle.attach(ctx, `${roleBase}:observer`, 'observer')
+	const detached = h.lifecycle.detach(h.ctx(), `${roleBase}:observer`, 'observer')
 	await new Promise((resolve) => setImmediate(resolve))
 	assert.ok(h.grants.has(topic))
 	release()

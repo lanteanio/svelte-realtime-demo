@@ -19,6 +19,7 @@ import {
 	setNoteColor
 } from './board-helpers.js'
 import { waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -43,7 +44,7 @@ test.describe('cluster: /board/[slug]', () => {
 		}
 	})
 
-	test('notes, settings, cursor pixels, activity, and exact leave cleanup converge across replicas', async ({ browser }) => {
+	test('Acme and Globex share notes, settings, cursors, and roster cleanup across replicas', async ({ browser }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const ctxHome = await browser.newContext({ baseURL: INSTANCE_A })
@@ -53,6 +54,7 @@ test.describe('cluster: /board/[slug]', () => {
 		const title = `Board cluster ${Date.now()}`
 		let path
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			path = await createFreshBoard(a, title, INSTANCE_A)
 			await Promise.all([
 				openBoard(b, `${INSTANCE_B}${path}`),

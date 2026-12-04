@@ -76,14 +76,14 @@ async function assertReady(page, connection, expectedReplies, expectedRequests =
 	expect(connection.legacy).toEqual([])
 	const reply = connection.replies.at(-1)
 	const request = connection.requests.find((item) => item.id === reply.id)
-	const topic = `@t/acme/board:${request.args[0]}`
+	const topic = `board:${request.args[0]}`
 	expect(reply.data.topic).toBe(topic)
 	await expectOnline(page, 1)
 	const canvas = await boardCanvas(page).boundingBox()
 	if (!canvas) throw new Error('board canvas has no bounding box')
 	await page.mouse.move(canvas.x + 180, canvas.y + 160)
 	await expect.poll(() => connection.pluginFrames.filter((frame) => frame.type === 'cursor' && frame.topic === topic).length).toBeGreaterThan(0)
-	expect(connection.pluginFrames.filter((frame) => frame.topic.startsWith('board:'))).toEqual([])
+	expect(connection.pluginFrames.filter((frame) => frame.topic.startsWith('@t/'))).toEqual([])
 	// A home-card observer may already have permission to request presence.
 	// Cursor access belongs to participation and must follow its reply.
 	for (const type of ['cursor-snapshot', 'cursor']) {

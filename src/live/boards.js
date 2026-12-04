@@ -61,7 +61,7 @@ export const createBoard = live.idempotent({ ttl: 60 }, async (ctx, title) => {
 		}
 	}
 	if (!board) throw new LiveError('SERVER_ERROR', 'Could not generate a unique board URL, please try again')
-	ctx.publish(TOPICS.boards, 'created', board)
+	publishToEveryScope(ctx, TOPICS.boards, 'created', board)
 	return board
 })
 

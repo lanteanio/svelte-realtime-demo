@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { getPlatform, setCronPlatform } from 'svelte-realtime/server'
 import { DEMO_TENANTS, isDemoTenant, publishToEveryScope } from '../../src/lib/server/tenants.js'
 
-function recordingCtx() {
+function recordingCtx(tenantId = null) {
 	const calls = []
 	return {
 		calls,
-		publish: (...args) => { calls.push({ scope: null, args }) },
+		tenantId,
+		publish: (...args) => { calls.push({ scope: tenantId, args }) },
 		tenant: (id) => ({ publish: (...args) => { calls.push({ scope: id, args }) } })
 	}
 }
@@ -30,16 +32,19 @@ test('an event without options keeps options undefined in every scope', () => {
 	for (const call of ctx.calls) assert.equal(call.args[3], undefined)
 })
 
-test('a context that carries a tenant is refused before anything is published', () => {
+test('a tenant writer reaches the public scope and both tenants exactly once', (t) => {
+	const previousPlatform = getPlatform()
+	t.after(() => setCronPlatform(/** @type {any} */ (previousPlatform)))
 	for (const tenantId of ['acme', 'globex']) {
-		const ctx = { ...recordingCtx(), tenantId }
-		assert.throws(() => publishToEveryScope(ctx, 'demos:ticker', 'created', {}), /without a tenant/)
-		assert.deepEqual(ctx.calls, [])
-	}
-	for (const tenantId of [null, undefined]) {
-		const ctx = { ...recordingCtx(), tenantId }
-		publishToEveryScope(ctx, 'demos:ticker', 'created', {})
-		assert.equal(ctx.calls.length, 1 + DEMO_TENANTS.length)
+		const ctx = recordingCtx(tenantId)
+		setCronPlatform(/** @type {any} */ ({ publish: (...args) => { ctx.calls.push({ scope: null, args }) } }))
+		const data = { id: 'evt-7' }
+		const options = { seq: 7 }
+		publishToEveryScope(ctx, 'demos:ticker', 'created', data, options)
+		assert.deepEqual(ctx.calls, [null, 'acme', 'globex'].map((scope) => ({
+			scope,
+			args: ['demos:ticker', 'created', data, options]
+		})))
 	}
 })
 

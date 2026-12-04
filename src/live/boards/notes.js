@@ -35,6 +35,7 @@ import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
+import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
 import { cascadeColumns } from '$lib/server/board-layout'
 import { activityEvent } from './activity'
@@ -57,10 +58,10 @@ function touch(ctx, boardId) {
 	touchBoard(boardId).then(board => {
 		if (!board) return
 		// Update the home page board list timer
-		ctx.publish(TOPICS.boards, 'updated', board)
+		publishToEveryScope(ctx, TOPICS.boards, 'updated', board)
 		// Update the board page header timer. The settings stream uses 'set'
 		// merge (replaces the whole object), so we send all fields.
-		ctx.publish(TOPICS.settings(boardId), 'set', board)
+		publishToEveryScope(ctx, TOPICS.settings(boardId), 'set', board)
 	}).catch(() => {})
 }
 
@@ -97,8 +98,8 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
 		creatorName: ctx.user.name,
 		...boardOwnerBinding(ctx)
 	}))
-	ctx.publish(TOPICS.notes(boardId), 'created', note)
-	ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'added a note'))
+	publishToEveryScope(ctx, TOPICS.notes(boardId), 'created', note)
+	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'added a note'))
 	touch(ctx, boardId)
 	return note
 })
@@ -264,7 +265,7 @@ export const moveNote = live(async (ctx, boardId, noteId, x, y) => {
 	entry.dirty = true
 	entry.version++
 	entry.lastTouch = now
-	ctx.publish(TOPICS.notes(boardId), 'updated', entry.note)
+	publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', entry.note)
 })
 
 /**
@@ -284,12 +285,12 @@ export const editNote = live.lock(
 		const note = await writeBoardData(() => dbUpdateNote(noteId, clean))
 		if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
 		const merged = _mergeNoteCache(note)
-		ctx.publish(TOPICS.notes(boardId), 'updated', merged)
+		publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', merged)
 		if (clean.content !== undefined) {
-			ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'edited a note'))
+			publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'edited a note'))
 		}
 		if (clean.color) {
-			ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'recolored a note'))
+			publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'recolored a note'))
 		}
 		touch(ctx, boardId)
 		return merged
@@ -310,7 +311,7 @@ export const focusNote = live(async (ctx, boardId, noteId, zIndex) => {
 	const note = await dbUpdateNote(noteId, { z_index: validateZIndex(zIndex) })
 	if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
 	const merged = _mergeNoteCache(note)
-	ctx.publish(TOPICS.notes(boardId), 'updated', merged)
+	publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', merged)
 	return merged
 })
 
@@ -320,13 +321,13 @@ function publishNoteWindow(ctx, boardId, result, event, data) {
 	const topic = TOPICS.notes(boardId)
 	const changes = result[BOARD_WINDOW_EVENTS]
 	if (!changes) {
-		ctx.publish(topic, event, data)
+		publishToEveryScope(ctx, topic, event, data)
 		return
 	}
 	for (const change of changes) {
-		if (change.event === 'refreshed') ctx.publish(topic, 'refreshed', change.notes)
-		else if (change.event === 'created') ctx.publish(topic, 'created', change.note)
-		else ctx.publish(topic, 'deleted', { note_id: change.note_id })
+		if (change.event === 'refreshed') publishToEveryScope(ctx, topic, 'refreshed', change.notes)
+		else if (change.event === 'created') publishToEveryScope(ctx, topic, 'created', change.note)
+		else publishToEveryScope(ctx, topic, 'deleted', { note_id: change.note_id })
 	}
 }
 
@@ -351,7 +352,7 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 	}
 	if (!receipt) throw new LiveError('NOT_FOUND', 'Note not found')
 	publishNoteWindow(ctx, boardId, receipt, 'deleted', { note_id: noteId })
-	ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'removed a note'))
+	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'removed a note'))
 	touch(ctx, boardId)
 	return receipt
 })
@@ -368,7 +369,7 @@ export const undoNoteDeletion = live(async (ctx, boardId, token) => {
 	if (!note) throw new LiveError('CONFLICT', 'Undo expired, was already used, or the note already exists')
 	_noteCache.delete(note.note_id)
 	publishNoteWindow(ctx, boardId, note, 'created', note)
-	ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'restored a deleted note'))
+	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'restored a deleted note'))
 	touch(ctx, boardId)
 	return note
 })
@@ -383,16 +384,18 @@ export const purgeNoteDeletions = live.cron('* * * * *', 'board-note-undo-cleanu
 // everything back in a single SQL query using batchUpdateNotes().
 
 /**
- * Publish an arrangement: every moved note plus one activity entry.
- *
- * Unscoped connections send it as one wire batch per subscriber. The raw
- * `platform.publishBatched` applies no tenant scope, so a connection with a
- * tenant publishes the same events through `ctx.batch`, which maps each topic
- * into that tenant (one frame per event).
+ * Pack the public arrangement into a wire batch. The explicit tenant
+ * publishers route the same notes and activity to the two tenant scopes.
  */
 function publishArrangement(ctx, messages) {
-	if (ctx.tenantId == null) ctx.platform.publishBatched(messages)
-	else ctx.batch(messages)
+	ctx.platform.publishBatched(messages)
+	for (const tenantId of DEMO_TENANTS) {
+		if (tenantId === ctx.tenantId) ctx.batch(messages)
+		else {
+			const { publish } = ctx.tenant(tenantId)
+			for (const { topic, event, data } of messages) publish(topic, event, data)
+		}
+	}
 }
 
 /** Sort notes by position (top-left to bottom-right) and reset z-order. */

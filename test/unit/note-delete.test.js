@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
+import { DEMO_TENANTS, publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers(overrides = {}) {
 	let row = { note_id: 'note', board_id: 'board', content: 'Saved', x: 10, y: 20, color: '#fef08a', creator_name: 'Visitor', z_index: 0 }
@@ -19,7 +20,8 @@ async function handlers(overrides = {}) {
 	})
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const deps = {
-		live, LiveError, BOARD_WINDOW_EVENTS, boardWrite: async write => await write(), boardOwnerBinding: ctx => ({ ownerId: ctx.user.id }),
+		live, LiveError, BOARD_WINDOW_EVENTS, DEMO_TENANTS, publishToEveryScope,
+		boardWrite: async write => await write(), boardOwnerBinding: ctx => ({ ownerId: ctx.user.id }),
 		listNotes: async () => row ? [row] : [],
 		dbGetNote: async () => { calls.reads++; return row ? { ...row } : null },
 		dbCreateNote: async () => row,
@@ -61,7 +63,12 @@ async function handlers(overrides = {}) {
 		module, calls, receipt, flush: () => flush(),
 		failRemove: () => { removalFails = true },
 		onUpdate: (fn) => { updateBehavior = fn },
-		ctx: { user: { id: 'actor', name: 'Visitor' }, shed: () => false, publish: (...args) => calls.published.push(args) }
+		ctx: {
+			user: { id: 'actor', name: 'Visitor' },
+			shed: () => false,
+			publish: (topic, event, data) => calls.published.push([topic, event, data]),
+			tenant: () => ({ publish() {} })
+		}
 	}
 }
 

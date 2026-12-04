@@ -34,7 +34,7 @@ test('board observers receive the granted wire topic and clean up their observer
 	for (const tenant of [null, 'acme']) {
 		const visitor = h.env.connect({ id: 'visitor', tenant })
 		const stream = visitor.subscribe('observer/observeBoard', BOARD_ID)
-		const expected = `${tenant ? `@t/${tenant}/` : ''}board:${BOARD_ID}`
+		const expected = `board:${BOARD_ID}`
 		assert.deepEqual(await stream.waitFor((value) => value?.topic), { topic: expected })
 		assert.equal(h.calls.granted.at(-1).topic, expected)
 		visitor.disconnect()

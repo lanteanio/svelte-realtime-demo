@@ -245,9 +245,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Visitors whose session carries a tenant get `/demos/from-seq`'s live ticks, replay fill and fromSeq gap fill. The cron publishes each tick unscoped and into every tenant's scope, from one shared list of the demo's tenants.
 
-- Board arrangements (tidy, rearrange, shuffle, group by author) by a visitor whose session carries a tenant reach the other visitors of that tenant, and the arrangement and its activity entry no longer reach unscoped visitors of the same board. Unscoped visitors keep receiving arrangements as one batch frame.
+- Public boards share board listings, settings, notes, and activity across the tenant picker. Visitors on the same board receive each other's changes, including arrangements.
 
-- Managed board roles share the server-resolved tenant topic while releasing observers and participants independently. Read-only roster access holds an explicit grant, and participation retains background pressure admission.
+- Managed board roles share one roster and cursor topic per public board while releasing observers and participants independently. Read-only roster access holds an explicit grant, and participation retains background pressure admission.
 
 - Alarm schedules, fired records and retention use separate Redis keys for each tenant and the public scope.
 

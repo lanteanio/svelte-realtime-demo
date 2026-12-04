@@ -8,7 +8,7 @@ export function usesExplicitBoardPresenceLifecycle(topic) {
 	return typeof topic === 'string' && BOARD_PRESENCE_TOPIC_RE.test(topic)
 }
 
-/** Independent managed roles sharing one explicitly authorized roster topic. */
+/** Independent managed roles sharing the gallery's board roster and cursors. */
 export function createBoardPresenceLifecycle({ presence, cursor }) {
 	const sockets = new WeakMap()
 	const results = new WeakMap()
@@ -18,8 +18,8 @@ export function createBoardPresenceLifecycle({ presence, cursor }) {
 		if (!resolvedTopic.endsWith(suffix) || !usesExplicitBoardPresenceLifecycle(resolvedTopic)) {
 			throw new LiveError('FORBIDDEN', 'Invalid board role topic')
 		}
-		// Remove only our role suffix from the trusted lifecycle-hook topic.
-		return resolvedTopic.slice(0, -suffix.length)
+		// The managed role is scoped. Its trusted board ID selects the shared roster.
+		return resolvedTopic.slice(resolvedTopic.lastIndexOf('/') + 1, -suffix.length)
 	}
 
 	function enqueue(ctx, topic, operation) {

@@ -100,15 +100,11 @@
 		<p class="text-sm opacity-70 mt-1" data-testid="tn-lede">
 			One scratchpad stream on one literal topic.
 			{#if activeTenant}
-				<b>{tenantLabel(activeTenant)}</b> is active, so everything this
-				connection touches lives under <code>@t/{activeTenant}/...</code>
-				- the other tenant's tab literally cannot subscribe to it, not
-				even by hand-rolled wire frames.
+				<b>{tenantLabel(activeTenant)}</b> is active. Its scratchpad lives under
+				<code>@t/{activeTenant}/...</code> and is available only in that tenant.
 			{:else}
-				Pick <b>Acme</b> below and everything this connection touches
-				will live under <code>@t/acme/...</code> - a Globex tab
-				literally cannot subscribe to it, not even by hand-rolled wire
-				frames.
+				Pick <b>Acme</b> below to open its scratchpad at
+				<code>@t/acme/...</code>.
 			{/if}
 			The handlers are byte-identical to a single-tenant app; the
 			framework scopes the topics, the app scopes its own Redis keys
@@ -172,9 +168,6 @@
 				Switching reloads the page: the tenant resolver runs once per
 				connection at WebSocket upgrade, never mid-connection.
 			</p>
-			<!-- Site-wide isolation is a live condition, not a standing caveat.
-			     Neutral while it is hypothetical; the amber field is spent on
-			     the state that actually earns it. -->
 			<div
 				class="alert py-2 text-xs"
 				class:alert-warning={activeTenant}
@@ -182,14 +175,11 @@
 			>
 				<span>
 					{#if activeTenant}
-						EVERY demo page on this site is currently isolated to
-						{tenantLabel(activeTenant)} - presence counts, boards, chat.
-						Clear the tenant to return to the shared world.
+						The scratchpad and alarms are currently isolated to {tenantLabel(activeTenant)}.
 					{:else}
-						Picking a tenant will isolate EVERY demo page on this site
-						to it - presence counts, boards, chat. Clearing it returns
-						you to the shared world.
+						Picking a tenant will open its own scratchpad and alarms.
 					{/if}
+					Boards, notes, and board presence are shared across tenants.
 				</span>
 			</div>
 			{#if switchError}

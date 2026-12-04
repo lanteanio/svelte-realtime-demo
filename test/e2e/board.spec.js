@@ -111,31 +111,48 @@ test.describe('/board/[slug]', () => {
 		await expect(activityTicker(page)).toContainText('removed a note')
 	})
 
-	// Visitors whose sessions carry a tenant share `@t/<tenant>/...` topics, and
-	// an arrangement by one of them must land there too. The note created first
-	// shows the two pages share a scope at all; the attach frames show it is
-	// the tenant's.
-	test('an arrangement by a visitor with a tenant reaches another visitor of that tenant', async ({ browser }) => {
+	test('Acme, Globex, and public visitors share live notes, arrangements, and board presence', async ({ browser }) => {
 		const ctxA = await browser.newContext()
 		const ctxB = await browser.newContext()
+		const ctxPublic = await browser.newContext()
 		try {
 			const a = await ctxA.newPage()
 			const b = await ctxB.newPage()
+			const publicPage = await ctxPublic.newPage()
 			await setSessionTenant(a, 'acme')
-			await setSessionTenant(b, 'acme')
+			await setSessionTenant(b, 'globex')
+			const attachedA = captureAttachedTopics(a)
 			const attachedB = captureAttachedTopics(b)
-			const path = await createFreshBoard(a, `Board tenant arrange ${Date.now()}`)
-			await openBoard(b, path)
-			await expect.poll(() => attachedB.some((topic) => topic.startsWith('@t/acme/board:'))).toBe(true)
-			expect(attachedB.some((topic) => topic.startsWith('board:'))).toBe(false)
+			const attachedPublic = captureAttachedTopics(publicPage)
+			const title = `Shared board ${Date.now()}`
+			await publicPage.goto('/')
+			await waitForWS(publicPage)
+			// A nonempty board list confirms the live stream loaded before creation.
+			await expect(publicPage.locator('a.card[href^="/board/"]').first()).toBeVisible()
+			const path = await createFreshBoard(a, title)
+			await expectCardPresence(publicPage, path, 1)
+			await Promise.all([openBoard(b, path), openBoard(publicPage, path)])
+			for (const [prefix, attached] of [['@t/acme/', attachedA], ['@t/globex/', attachedB], ['', attachedPublic]]) {
+				await expect.poll(() => attached.some((topic) => topic.startsWith(`${prefix}board:`) && topic.endsWith(':notes'))).toBe(true)
+			}
+			await Promise.all([a, b, publicPage].map((page) => expectOnline(page, 3)))
 			const note = await createNoteAt(a, 100, 120)
-			await editNote(note, 'Tenant arrange')
-			await expect(noteWithText(b, 'Tenant arrange')).toHaveCount(1, { timeout: 15_000 })
-			await clickFabAction(a, 'Tidy z-order')
-			await expect(activityTicker(a)).toContainText('tidied the board')
-			await expect(activityTicker(b)).toContainText('tidied the board', { timeout: 10_000 })
+			await editNote(note, 'Edited by Acme')
+			await expect(noteWithText(b, 'Edited by Acme')).toHaveCount(1)
+			await expect(noteWithText(publicPage, 'Edited by Acme')).toHaveCount(1)
+			await editNote(boardNotes(b).first(), 'Edited by Globex')
+			await expect(noteWithText(a, 'Edited by Globex')).toHaveCount(1)
+			await expect(noteWithText(publicPage, 'Edited by Globex')).toHaveCount(1)
+			await clickFabAction(a, 'Re-arrange by color')
+			for (const page of [a, b, publicPage]) {
+				await expect(activityTicker(page)).toContainText('rearranged the board')
+				await expect.poll(() => positions(page)).toEqual([{ left: 40, top: 40, z: 0 }])
+			}
+			await moveBoardCursor(a, 220, 180)
+			await expect.poll(() => overlayHasInk(b, 220, 180)).toBe(true)
+			await expect.poll(() => overlayHasInk(publicPage, 220, 180)).toBe(true)
 		} finally {
-			await Promise.allSettled([ctxA.close(), ctxB.close()])
+			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxPublic.close()])
 		}
 	})
 

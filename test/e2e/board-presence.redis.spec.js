@@ -75,7 +75,7 @@ for (const tenant of [null, 'acme']) {
 				}
 				const topic = ready.observer.data.topic
 				expect(ready.participant.data.topic).toBe(topic)
-				expect(topic).toBe(`${tenant ? '@t/acme/' : ''}board:${BOARD_ID}`)
+				expect(topic).toBe(`board:${BOARD_ID}`)
 				expect(await presence.list(topic)).toEqual([{ id: 'visitor' }])
 				const ws = [...server.wsConnections][0]
 				ready[first].stop()
@@ -145,7 +145,7 @@ for (const role of ['observer', 'participant']) {
 			await expect.poll(() => connectionStatus).toBe('open')
 			connection.send({ rpc: `boards/${role === 'observer' ? 'observeBoard' : 'participateBoard'}`, id: 'closing', args: [BOARD_ID], stream: true })
 			await expect.poll(() => parked).toBe(true)
-			const topic = `@t/acme/board:${BOARD_ID}`
+			const topic = `board:${BOARD_ID}`
 			const ws = [...server.wsConnections][0]
 			expect(ws.isSubscribed(topic)).toBe(true)
 			expect(await presence.list(topic)).toEqual(role === 'participant' ? [{ id: 'closing' }] : [])

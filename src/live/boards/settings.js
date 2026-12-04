@@ -12,6 +12,7 @@ import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { getBoard, updateBoard } from '$lib/server/db'
 import { validateBoardId, validateBoardFields } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
+import { publishToEveryScope } from '$lib/server/tenants'
 import { activityEvent } from './activity'
 
 // Keep the wire errors in this live module so the client generator includes them.
@@ -27,14 +28,14 @@ export const updateSettings = live(async (ctx, boardId, fields) => {
 	if (Object.keys(clean).length === 0) throw new LiveError('VALIDATION', 'No valid fields to update')
 	const board = await writeBoardData(() => updateBoard(boardId, clean))
 	if (!board) throw new LiveError('NOT_FOUND', 'Board not found')
-	ctx.publish(TOPICS.settings(boardId), 'set', board)
+	publishToEveryScope(ctx, TOPICS.settings(boardId), 'set', board)
 	// updateBoard already sets last_activity = now(), broadcast to home page
-	ctx.publish(TOPICS.boards, 'updated', { board_id: board.board_id, title: board.title, slug: board.slug, last_activity: board.last_activity })
+	publishToEveryScope(ctx, TOPICS.boards, 'updated', { board_id: board.board_id, title: board.title, slug: board.slug, last_activity: board.last_activity })
 	if (clean.title !== undefined) {
-		ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'renamed the board'))
+		publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'renamed the board'))
 	}
 	if (clean.background !== undefined) {
-		ctx.publish(TOPICS.activity(boardId), 'created', activityEvent(ctx, 'changed the background'))
+		publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'changed the background'))
 	}
 	return board
 })

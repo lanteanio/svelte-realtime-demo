@@ -43,7 +43,8 @@ test.describe('/demos/tenants', () => {
 		await expect(page.getByTestId('tn-set-acme')).toHaveAttribute('aria-pressed', 'false')
 		// No tenant is active, so the isolation caveat is hypothetical: it says
 		// so, and spends no amber on it.
-		await expect(page.getByTestId('tn-scope-warning')).toContainText('Picking a tenant will isolate EVERY demo page')
+		await expect(page.getByTestId('tn-scope-warning')).toContainText('Picking a tenant will open its own scratchpad and alarms.')
+		await expect(page.getByTestId('tn-scope-warning')).toContainText('Boards, notes, and board presence are shared across tenants.')
 		await expect(page.getByTestId('tn-scope-warning')).not.toHaveClass(/alert-warning/)
 		// The lede points at the action the visitor can take from here.
 		await expect(page.getByTestId('tn-lede')).toContainText('Pick Acme below')

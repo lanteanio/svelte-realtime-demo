@@ -1,3 +1,5 @@
+import { publish } from 'svelte-realtime/server'
+
 /**
  * The demo's tenants: the two fictional companies /demos/tenants switches a
  * session between. A session's tenant is one of these or null.
@@ -10,16 +12,11 @@ export function isDemoTenant(value) {
 }
 
 /**
- * Publish an event that every visitor sees, whatever tenant their session
- * carries, from a context without a connection (a cron tick).
+ * Publish a shared gallery event once in the public scope and once in each
+ * demo tenant's scope. Use this only for topics intentionally shared by the app.
  *
- * A connection with a tenant subscribes inside `@t/<tenant>/...`, and a cron
- * has no connection to take a tenant from, so a public event goes out once
- * unscoped and once into each tenant's namespace. Each copy takes the path
- * `ctx.publish` takes: the cluster bus, and the explicit `seq` in `options`.
- *
- * A handler context of a tenant connection publishes inside that tenant, so
- * its `ctx.publish` cannot reach the unscoped namespace; it is refused.
+ * The server publish helper reaches the public scope from a scoped handler
+ * through the same cluster and replay routing as ordinary publication.
  *
  * @param {{ tenantId?: string | null, publish: (topic: string, event: string, data: any, options?: any) => any, tenant: (id: string) => { publish: (topic: string, event: string, data: any, options?: any) => any } }} ctx
  * @param {string} topic
@@ -28,7 +25,10 @@ export function isDemoTenant(value) {
  * @param {any} [options]
  */
 export function publishToEveryScope(ctx, topic, event, data, options) {
-	if (ctx.tenantId != null) throw new Error(`publishToEveryScope needs a context without a tenant, got tenant ${ctx.tenantId}`)
-	ctx.publish(topic, event, data, options)
-	for (const tenantId of DEMO_TENANTS) ctx.tenant(tenantId).publish(topic, event, data, options)
+	if (ctx.tenantId == null) ctx.publish(topic, event, data, options)
+	else publish(topic, event, data, options)
+	for (const tenantId of DEMO_TENANTS) {
+		if (tenantId === ctx.tenantId) ctx.publish(topic, event, data, options)
+		else ctx.tenant(tenantId).publish(topic, event, data, options)
+	}
 }
