@@ -393,4 +393,10 @@
 	.mp-reaction {
 		animation: mp-float 2.5s ease-out forwards;
 	}
+	@media (prefers-reduced-motion: reduce) {
+		.mp-reaction {
+			animation: none;
+			transform: translate(-50%, -50%);
+		}
+	}
 </style>

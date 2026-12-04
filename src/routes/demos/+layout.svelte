@@ -168,6 +168,7 @@
 </script>
 
 <div class="demos-shell">
+	<a href="#demo-content" class="demo-skip-link">Skip to demo content</a>
 	<aside class="demos-aside" data-testid="demos-nav">
 		<nav class="demos-nav">
 			<a href="/" class="demos-home-link">&larr; Home</a>
@@ -206,12 +207,25 @@
 		</nav>
 	</aside>
 
-	<div class="demos-content">
+	<main id="demo-content" class="demos-content" tabindex="-1">
 		{@render children()}
-	</div>
+	</main>
 </div>
 
 <style>
+	.demo-skip-link {
+		position: fixed;
+		top: 0.5rem;
+		left: 0.5rem;
+		z-index: 20;
+		padding: 0.5rem 1rem;
+		background: var(--color-base-100);
+		color: var(--color-base-content);
+		transform: translateY(calc(-100% - 1rem));
+	}
+	.demo-skip-link:focus {
+		transform: none;
+	}
 	.demos-shell {
 		display: block;
 		/*
@@ -348,6 +362,11 @@
 		opacity: 0.7;
 	}
 
+	/* Keep the first content link below the sticky, two-row phone switcher
+	   when the keyboard skip link navigates to this fragment. */
+	@media (max-width: 1023px) {
+		.demos-content { scroll-margin-block-start: 8rem; }
+	}
 	@media (min-width: 1024px) {
 		.demos-shell {
 			display: block;

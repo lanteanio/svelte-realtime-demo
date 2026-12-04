@@ -17,6 +17,7 @@
 -->
 <script>
 	import { page } from '$app/stores'
+	import { labelColorOn } from '$lib/label-contrast'
 	import { chat, sendMessage } from '$live/demos/chat'
 
 	const roomId = $derived($page.params.roomId)
@@ -158,7 +159,8 @@
 				<h2 class="section-title card-title">Online</h2>
 				<ul class="flex flex-wrap gap-2 text-xs">
 					{#each presence as user (user.key)}
-						<li class="badge gap-1" style="background-color: {user.data?.color ?? '#888'}; color: white;">
+						{@const color = user.data?.color ?? '#888'}
+						<li class="badge gap-1" style:background-color={color} style:color={labelColorOn(color)}>
 							{user.data?.name ?? 'anon'}
 						</li>
 					{:else}
@@ -175,9 +177,9 @@
 			<ul class="space-y-1 text-sm" data-testid="messages">
 				{#each messages as msg (msg.id)}
 					<li class="flex gap-2 items-baseline">
-						<span class="font-semibold" style="color: {msg.color}">{msg.name}</span>
-						<span>{msg.text}</span>
-						<span class="opacity-30 text-xs ml-auto">
+						<span class="font-semibold border-s-2 ps-1" style:border-inline-start-color={msg.color}>{msg.name}</span>
+						<span class="min-w-0 [overflow-wrap:anywhere]">{msg.text}</span>
+						<span class="opacity-70 text-xs ml-auto shrink-0">
 							{new Date(msg.ts).toLocaleTimeString()}
 						</span>
 					</li>
@@ -190,9 +192,9 @@
 		</div>
 	</div>
 
-	<form onsubmit={handleSend} class="flex gap-2">
+	<form onsubmit={handleSend} class="flex flex-wrap gap-2">
 		<input
-			class="input input-bordered flex-1"
+			class="input input-bordered min-w-0 basis-full sm:flex-1"
 			bind:value={draft}
 			placeholder={denied ? 'Cannot send to a denied room' : blocked ? 'This room is not available' : 'Type a message...'}
 			aria-label="Message"

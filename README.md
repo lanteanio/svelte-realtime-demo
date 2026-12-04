@@ -45,6 +45,8 @@ gallery of focused demo pages, one per framework primitive.
 
 ## Demo gallery
 
+See [demo routes and behavior](FEATURE-QUALITY.md) for what each page demonstrates and where its browser coverage lives.
+
 Every page lives at `/demos/<slug>`, backed by one module in
 `src/live/demos/` and one Playwright spec in `test/e2e/`.
 

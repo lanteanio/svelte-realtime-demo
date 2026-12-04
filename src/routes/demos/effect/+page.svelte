@@ -118,7 +118,7 @@
 	let columnsEl = $state(null)
 
 	function jumpToFeeds() {
-		columnsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+		columnsEl?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
 	}
 
 	function timeOf(ts) {

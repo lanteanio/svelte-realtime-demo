@@ -78,7 +78,7 @@
 	// the visitor after a join instead of mutating below the fold.
 	function scrollJoinedIntoView() {
 		setTimeout(() => {
-			document.querySelector('[data-testid="lob-table"]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+			document.querySelector('[data-testid="lob-table"]')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' })
 		}, 50)
 	}
 

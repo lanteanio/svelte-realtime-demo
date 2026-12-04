@@ -191,6 +191,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added a keyboard skip link for the demo navigation. Chat messages wrap on narrow screens, and the effect, lobby, and multiplayer demos respect reduced-motion preferences.
+
 - Updated `ws` to 8.23.0, which bounds queued automatic pong responses.
 
 - Aligned README, page copy, and code comments with current runtime behavior: qualified the 100-call/10s RPC budget as the JSON lane while pinned `svelte-realtime` runs binary ingress targets outside the before-execute hook, corrected anonymous RPC budget sharing to the Redis-shared fleet key across replicas, noted that field-performance minute/day budgets reserve no per-sender share, aligned newsroom webhook and session-probation summaries in the Performance section, listed all six app-owned families and the 60-second per-replica board/note creation idempotency cache on `/demos/forget`, and described `/demos/todos-rollback` toggle/remove as JavaScript read plus compare-and-swap Redis script.

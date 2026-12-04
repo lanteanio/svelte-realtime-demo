@@ -1,0 +1,94 @@
+import { expect, test } from '@playwright/test'
+import { freshTableId, joinById } from './lobbies-helpers.js'
+import { contrastOfComputed, waitForWS } from './helpers.js'
+
+test('a keyboard visitor can skip the navigation on the current demo', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.goto('/demos/alarms')
+	await waitForWS(page)
+	const timeOrigin = await page.evaluate(() => performance.timeOrigin)
+	for (const [slug, control] of [['checkout', 'checkout-retry'], ['effect', 'place-product']]) {
+		await page.getByTestId('demos-nav-link-' + slug).click()
+		await expect(page).toHaveURL(new RegExp('/demos/' + slug + '$'))
+		expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin)
+		const skip = page.getByRole('link', { name: 'Skip to demo content' })
+		await skip.focus()
+		await expect(skip).toBeInViewport()
+		await page.keyboard.press('Tab')
+		await expect(page.locator('.demos-home-link')).toBeFocused()
+		await page.keyboard.press('Shift+Tab')
+		await expect(skip).toBeFocused()
+		await page.keyboard.press('Enter')
+		await expect(page.getByRole('main')).toBeFocused()
+		await page.keyboard.press('Tab')
+		await expect(page.getByTestId(control)).toBeFocused()
+		await expect(page.getByTestId(control)).toBeInViewport()
+	}
+})
+
+test('demo reveal actions and reactions honor reduced motion', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 640 })
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await page.addInitScript(() => {
+		const scroll = Element.prototype.scrollIntoView
+		Element.prototype.scrollIntoView = function (options) {
+			if (typeof options === 'object') this.setAttribute('data-scroll-behavior', options.behavior ?? 'auto')
+			return scroll.call(this, options)
+		}
+	})
+	await page.goto('/demos/effect')
+	await waitForWS(page)
+	await page.getByTestId('place-submit').click()
+	await page.getByTestId('receipt-jump').click()
+	await expect(page.getByTestId('columns')).toHaveAttribute('data-scroll-behavior', 'auto')
+	await expect(page.getByTestId('columns')).toBeInViewport()
+
+	await page.goto('/demos/lobbies')
+	await waitForWS(page)
+	await joinById(page, freshTableId())
+	await expect(page.getByTestId('lob-table')).toHaveAttribute('data-scroll-behavior', 'auto')
+	await expect(page.getByTestId('lob-table')).toBeInViewport()
+
+	await page.goto('/demos/multiplayer')
+	await waitForWS(page)
+	await page.getByTestId('mp-react-heart').click()
+	const reaction = page.getByTestId('mp-reaction').last()
+	await expect(reaction).toBeVisible()
+	await expect(reaction).toHaveCSS('animation-name', 'none')
+})
+
+test('phone chat preserves readable names, long messages, and composer actions', async ({ browser, page }) => {
+	await page.setViewportSize({ width: 320, height: 844 })
+	await page.goto('/demos/chat/general')
+	await waitForWS(page)
+	const peer = await browser.newPage()
+	try {
+		await peer.goto(new URL('/demos/chat/general', page.url()).href)
+		await waitForWS(peer)
+		const badge = page.getByRole('heading', { name: 'Online' }).locator('..').locator('li.badge').first()
+		await expect(badge).toBeVisible()
+		const { color, backgroundColor } = await badge.evaluate(el => {
+			const style = getComputedStyle(el)
+			return { color: style.color, backgroundColor: style.backgroundColor }
+		})
+		expect(contrastOfComputed(color, backgroundColor)).toBeGreaterThanOrEqual(4.5)
+
+		const text = 'https://example.test/' + 'a'.repeat(470)
+		const field = page.getByRole('textbox', { name: 'Message' })
+		await field.fill(text)
+		for (const id of ['message-input', 'send-button', 'retry-five-button']) {
+			const box = await page.getByTestId(id).boundingBox()
+			expect(box.x).toBeGreaterThanOrEqual(0)
+			expect(box.x + box.width).toBeLessThanOrEqual(320)
+		}
+		await field.press('Enter')
+		const message = page.getByTestId('messages').getByText(text, { exact: true })
+		await expect(message).toBeVisible()
+		expect(await message.evaluate(el => {
+			const bounds = el.closest('li').getBoundingClientRect()
+			const range = document.createRange()
+			range.selectNodeContents(el)
+			return [...range.getClientRects()].every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
+		})).toBe(true)
+	} finally { await peer.close() }
+})
