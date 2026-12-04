@@ -110,3 +110,28 @@ test('phone visitors can read their full name and change their default note colo
 	await blue.click()
 	await expect(blue).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('a backgrounded chat tab labels possible delays and receives chat on return', async ({ browser, page }) => {
+	await page.goto('/demos/chat/general')
+	await waitForWS(page)
+	const peer = await browser.newPage()
+	try {
+		await peer.goto(new URL('/demos/chat/general', page.url()).href)
+		await waitForWS(peer)
+		const visibility = hidden => page.evaluate(hidden => {
+			Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+			Object.defineProperty(document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
+			document.dispatchEvent(new Event('visibilitychange'))
+		}, hidden)
+		const status = page.getByTestId('background-update-status')
+		await visibility(true)
+		await expect(status).toContainText('Live updates may be delayed')
+		const message = `background-check-${Date.now()}`
+		await peer.getByTestId('message-input').fill(message)
+		await peer.getByTestId('send-button').click()
+		await expect(peer.getByTestId('messages')).toContainText(message)
+		await visibility(false)
+		await expect(status).toHaveCount(0)
+		await expect(page.getByTestId('messages')).toContainText(message)
+	} finally { await peer.close() }
+})

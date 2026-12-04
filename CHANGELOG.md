@@ -172,6 +172,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The effect burst uses the selected product and quantity for all five orders, and the feeds display rows in source order.
 - The offline guestbook keeps the composer in place, shows queued and posted counts, and preserves the composed time through replay.
 - The reconnect demos label skipped counter ranges and count replayed events separately from live deliveries.
+- Background tabs explain that live updates may be delayed and clear the message on return.
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 

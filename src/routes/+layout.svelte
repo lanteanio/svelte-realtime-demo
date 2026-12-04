@@ -248,6 +248,12 @@
 		</div>
 	</div>
 
+	{#if $status === 'suspended'}
+		<p class="fixed top-14 end-2 z-40 max-w-[calc(100vw-1rem)] rounded-box border border-base-300 bg-base-200 px-3 py-2 text-sm text-base-content shadow pointer-events-none" role="status" data-testid="background-update-status">
+			Live updates may be delayed while this tab is in the background.
+		</p>
+	{/if}
+
 	{#if $health === 'outdated'}
 		<!-- Sticky for the session: this tab's bundle predates the server's
 		     protocol version. The app decides what to do - we prompt, never
