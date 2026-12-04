@@ -74,6 +74,7 @@
 		['Uploads', 'name and id', 'the last 30 files or 50 MB, until the upload sweep (every 5 minutes by default, skipped while an upload runs)'],
 		['Effect orders, the denials audit log, the tenants pad, the offline guestbook', 'name', 'their last 30, 200 per org, 20 per tenant and 50 entries'],
 		['The multiplayer headline', 'name', 'until someone posts a new one'],
+		['Shared control editor labels', 'display name', 'Top-K and News keep the latest editor label for up to 10 minutes in Redis. A flag keeps its editor label with its current value until another edit or the scheduled demo reset. Open tabs can retain the displayed label until their next update.'],
 		['Mood totals on the other replicas', 'your score', 'until the round ends, within a minute'],
 		['Erasure markers', 'a hash of your id; your id', 'the revocation stream until 10,000 later revocations; the webhook dead-letter marker 10 minutes']
 	]

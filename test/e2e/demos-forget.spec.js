@@ -43,18 +43,19 @@ test.describe('/demos/forget', () => {
 		for (const expected of [
 			'Chat messages',
 			'Board notes',
-			'Board activity feed',
+			'Board note and activity updates',
 			'Board storage network allowance',
 			'Board and note creation idempotency cache on other replicas',
 			'Auction lots and bids',
 			'Flash-sale purchases',
+			'Shared control editor labels',
 			'Uploads'
 		]) {
 			expect(keptItems, `kept table should list ${expected}`).toContain(expected)
 		}
-		const activityRow = page.getByTestId('fg-kept-row').filter({ hasText: 'Board activity feed' })
+		const activityRow = page.getByTestId('fg-kept-row').filter({ hasText: 'Board note and activity updates' })
 		await expect(activityRow).toBeVisible()
-		await expect(activityRow.locator('td').nth(2)).toContainText('up to 200 entries per board in the replay buffer for 1 hour')
+		await expect(activityRow.locator('td').nth(2)).toContainText('up to 200 entries per board and scope in each replay buffer for 1 hour after the last event')
 		const boardCacheRow = page.getByTestId('fg-kept-row').filter({ hasText: 'Board and note creation idempotency cache on other replicas' })
 		await expect(boardCacheRow).toBeVisible()
 		await expect(boardCacheRow.locator('td').nth(2)).toContainText('up to 60 seconds per replica')
