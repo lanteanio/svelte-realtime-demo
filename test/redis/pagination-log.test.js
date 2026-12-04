@@ -24,6 +24,17 @@ const fields = (i) => ({ ts: i, severity: 'info', message: 'message ' + i })
 const legacy = (i) => JSON.stringify({ id: 'log-' + i, ts: i, severity: 'warn', message: 'legacy', seq: i })
 const limits = { ...PAGINATION_LOG_LIMITS, seeded: 5, appended: 5, trimBatch: 2 }
 
+test('sample severities are corrected at read time and visitor rows retain their choices', async () => {
+	const { first, key } = open({ ...limits, seeded: 12 })
+	const visitor = await first.append({ ts: 1, severity: 'error', message: 'GET /api/users/me 304 4ms' })
+	const { data } = await first.page(0, 13)
+	assert.equal(data[5].severity, 'info')
+	assert.equal(data[11].severity, 'info')
+	assert.equal(data[12].severity, 'error')
+	assert.equal(data[12].id, visitor.entry.id)
+	assert.equal(JSON.parse(await a.lindex(key, 11)).severity, 'error')
+})
+
 test('a page cursor stays on surviving rows across evictions and a purge', async () => {
 	const { first, second } = open(limits)
 	for (let i = 0; i < 5; i++) await first.append(fields(i))

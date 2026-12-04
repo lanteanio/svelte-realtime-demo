@@ -32,7 +32,7 @@
 
 	$effect(() => {
 		const off = logFeed.subscribe((v) => {
-			entries = Array.isArray(v) ? v.slice() : []
+			entries = Array.isArray(v) ? v.toSorted((a, b) => a.seq - b.seq) : []
 			// The store holds the pagination metadata the server sent; read it
 			// here so the caption reports the wire rather than a local guess.
 			hasMore = logFeed.hasMore
@@ -166,6 +166,7 @@
 			<code>loadMore()</code> call's subscribe envelope. New entries
 			published via <code>appendLogEntry</code> land at the bottom of
 			the visible list regardless of how many pages you've loaded.
+			The sample entries keep their original timestamps.
 			The log keeps the newest {state.appendedCap} appended entries; each
 			one past that replaces the oldest appended entry, which leaves
 			every viewer's list.
@@ -235,7 +236,7 @@
 							data-entry-id={e.id}
 							data-seq={e.seq}
 						>
-							<span class="opacity-50 w-20" data-testid="entry-time">{timeOf(e.ts)}</span>
+							<span class="opacity-50 w-20" title={new Date(e.ts).toLocaleString()} data-testid="entry-time">{timeOf(e.ts)}</span>
 							<span class="opacity-50 w-12 text-right">#{e.seq}</span>
 							<span class="badge badge-xs {severityClass(e.severity)}" data-testid="entry-severity">{e.severity}</span>
 							<span class="flex-1 min-w-40 truncate" data-testid="entry-message">{e.message}</span>

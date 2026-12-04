@@ -58,6 +58,10 @@ test.describe('/demos/pagination', () => {
 		await page.getByTestId('load-more').click()
 		await expect(page.getByTestId('entry-row')).toHaveCount(51)
 		await expect(cursor).toHaveText('next cursor: {"offset":50}')
+		await expect(page.getByTestId('entry-row').last().getByTestId('entry-message')).toHaveText(message)
+		const seqs = await seqsOf(page)
+		expectContiguousFromOne(seqs.slice(0, -1), 50)
+		expect(seqs.at(-1)).toBeGreaterThan(SEEDED_TOTAL)
 	})
 
 	test('hydrates with exactly page 1: seqs 1..25 oldest-first, hasMore true', async ({ page }) => {
@@ -67,6 +71,8 @@ test.describe('/demos/pagination', () => {
 		// The first page is the oldest 25 seeded entries, in chronological
 		// order - exact, not just a count.
 		expectContiguousFromOne(await seqsOf(page), PAGE_SIZE)
+		await expect(page.getByTestId('entry-row').nth(5).getByTestId('entry-severity')).toHaveText('info')
+		await expect(page.getByTestId('entry-row').nth(11).getByTestId('entry-severity')).toHaveText('info')
 		await expect(page.getByTestId('entries-count')).toHaveText(String(PAGE_SIZE))
 		// Discriminating BECAUSE the page no longer initialises hasMore to
 		// true: until a frame lands the caption reads "waiting for the first

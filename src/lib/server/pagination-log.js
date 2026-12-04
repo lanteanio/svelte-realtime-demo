@@ -15,6 +15,7 @@ const messages = [
 	'feature-flag refresh: 18 entries', 'GET /api/users/me 304 4ms'
 ]
 const levels = ['info', 'info', 'info', 'info', 'warn', 'error']
+const sampleLevels = ['info', 'info', 'info', 'warn', 'info', 'info', 'warn', 'info', 'warn', 'warn', 'info', 'info']
 
 export function seedRows(now, count = PAGINATION_LOG_LIMITS.seeded) {
 	return Array.from({ length: count }, (_, i) => JSON.stringify({
@@ -98,6 +99,7 @@ elseif offset > seed then
 end
 local raws = {}
 if offset < seed then raws = redis.call('LRANGE', KEYS[1], offset, math.min(seed, offset + pageSize) - 1) end
+local seedCount = #raws
 local start = suffix + math.max(0, offset - seed)
 local remaining = pageSize - #raws
 if remaining > 0 and start < size then
@@ -108,7 +110,7 @@ local after = nextIndex > seed and token(raws[#raws]) or ''
 for i, raw in ipairs(raws) do
 	if #raw > tonumber(ARGV[3]) then raws[i] = '' end
 end
-return {raws, nextIndex < visible and nextIndex or -1, after}
+return {raws, nextIndex < visible and nextIndex or -1, after, seedCount}
 `
 
 // Trim from the oldest visitor row. A legacy overflow is drained in
@@ -227,10 +229,15 @@ export function createPaginationLog(client, prefix, limits = PAGINATION_LOG_LIMI
 			await run(INSPECT + 'return 1')
 		},
 		async page(offset, pageSize, after = '') {
-			const [raws, next, anchor] = await run(PAGE, offset, pageSize, after)
+			const [raws, next, anchor, seedCount] = await run(PAGE, offset, pageSize, after)
 			const data = []
-			for (const raw of raws) {
-				try { data.push(JSON.parse(raw)) } catch { /* advance past an unreadable row */ }
+			for (const [index, raw] of raws.entries()) {
+				try {
+					const row = JSON.parse(raw)
+					// Preserve stored seed bytes so older replicas can still recognize the prefix.
+					if (index < seedCount) row.severity = sampleLevels[(row.seq - 1) % sampleLevels.length]
+					data.push(row)
+				} catch { /* advance past an unreadable row */ }
 			}
 			const cursor = next < 0 ? null : anchor ? { offset: next, after: anchor } : { offset: next }
 			return { data, hasMore: cursor !== null, cursor }

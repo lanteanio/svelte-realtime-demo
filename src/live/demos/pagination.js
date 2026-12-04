@@ -13,8 +13,8 @@
  * Live updates compose: a new entry appended via `appendLogEntry`
  * publishes 'created' on the same topic, lands at the bottom of the
  * list regardless of which page boundaries the user has paged
- * through. The framework picks the right behaviour from
- * `merge: 'crud'` plus the per-event publish kind.
+ * through. The page renders the merged rows by sequence, so filling
+ * an older page leaves live appends at the bottom.
  *
  * One headline primitive: paginated subscribe via the loader
  * returning `{ data, hasMore, cursor }` plus the client store's
