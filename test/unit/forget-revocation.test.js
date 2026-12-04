@@ -23,7 +23,7 @@ function forgetMeWith({ revoke, failScope = (_tenantId) => false, failCoupon = (
 	const declared = (name) => nodes.map((node) => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
 		.find((node) => (node?.type === 'VariableDeclaration' && node.declarations.some((d) => d.id?.name === name))
 			|| (node?.type === 'FunctionDeclaration' && node.id?.name === name))
-	const bodies = ['FORGET_RPC', 'FORGET_SCOPES', 'APP_FAMILIES', 'onForget', 'forgetMe'].map((name) => {
+	const bodies = ['FORGET_RPC', 'FORGET_SCOPES', 'APP_FAMILIES', 'onForget', 'requireSubject', 'forgetMe'].map((name) => {
 		const declaration = declared(name)
 		assert.ok(declaration, `forget.js declares ${name}`)
 		return source.slice(declaration.start, declaration.end)
@@ -138,11 +138,13 @@ function leaveTracesWith(status) {
 		.find((node) => node?.type === 'VariableDeclaration' && node.declarations.some((d) => d.id?.name === 'leaveTraces'))
 	assert.ok(declaration, 'forget.js declares leaveTraces')
 	const body = source.slice(declaration.start, declaration.end)
+	const guard = nodes.find((node) => node.type === 'FunctionDeclaration' && node.id?.name === 'requireSubject')
+	assert.ok(guard, 'forget.js declares requireSubject')
 	const appended = []
 	let refusals = 0
 	const leaveTraces = new Function(
 		'live', 'LiveError', 'sessionOf', 'identitySessionKey', 'sessionRevocation', 'traceStore', 'sourceDigestOf', 'warmTraceStorage', 'recordTraceRefusal', 'TRACE_SOURCE_FULL',
-		`${body}; return leaveTraces`
+		`${source.slice(guard.start, guard.end)}; ${body}; return leaveTraces`
 	)(
 		(fn) => fn,
 		LiveError,
