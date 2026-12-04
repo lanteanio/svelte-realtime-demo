@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
-import { confirmAndClick, waitForWS } from './helpers.js'
+import { waitForWS } from './helpers.js'
+import { confirmSaleReset } from './flash-sales-helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -16,7 +17,7 @@ async function openAt(page, origin) {
 }
 
 async function reset(page) {
-	await confirmAndClick(page.getByTestId('reset'))
+	await confirmSaleReset(page)
 	await expect(page.getByTestId('product-stock-phone')).toHaveText('5 / 5 left')
 	await expect(page.getByTestId('sales-row')).toHaveCount(0)
 }
@@ -73,6 +74,7 @@ test.describe('cluster: /demos/flash-sales', () => {
 			expect(outcomesB).toBe(8)
 			for (const page of [a, b]) {
 				await expect(page.getByTestId('product-soldout-phone')).toBeVisible()
+				await expect(page.getByTestId('product-stock-phone')).toHaveText('0 / 5 left')
 				await expect(page.getByTestId('product-sold-phone')).toHaveText('sold: 5')
 				await expect(page.getByTestId('sales-row')).toHaveCount(5)
 			}

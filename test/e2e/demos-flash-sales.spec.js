@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
-import { confirmAndClick, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
-import { openSale } from './flash-sales-helpers.js'
+import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { confirmSaleReset, openSale } from './flash-sales-helpers.js'
+import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 const PRODUCTS = [
 	{ id: 'phone', name: 'Wireless earbuds', original: 99, sale: 29, stock: 5 },
@@ -10,7 +11,7 @@ const PRODUCTS = [
 
 async function reset(page) {
 	await openSale(page)
-	await confirmAndClick(page.getByTestId('reset'))
+	await confirmSaleReset(page)
 	for (const product of PRODUCTS) {
 		await expect(page.getByTestId(`product-stock-${product.id}`)).toHaveText(`${product.stock} / ${product.stock} left`)
 		await expect(page.getByTestId(`product-sold-${product.id}`)).toHaveText('sold: 0')
@@ -101,7 +102,9 @@ test.describe('/demos/flash-sales', () => {
 	})
 
 	test('one buy of every product updates exact stock/sold math, outcome, and newest-first sales', async ({ page }) => {
+		await skipVisitorCookie(page)
 		await reset(page)
+		await expect(page.getByTestId('temporary-identity')).toBeVisible()
 		const buyer = (await page.locator('header strong').textContent())?.trim() ?? ''
 		for (const [index, product] of PRODUCTS.entries()) {
 			await page.getByTestId(`product-buy-${product.id}`).click()
@@ -113,6 +116,18 @@ test.describe('/demos/flash-sales', () => {
 			await expect(page.getByTestId('sales-row').first()).toContainText(`${buyer} bought ${product.name}`)
 			await expect(page.getByTestId('sales-row').first()).toContainText(`$${product.sale}`)
 		}
+	})
+
+	test('a recent sale uses hours and days as it ages', async ({ page }) => {
+		await page.clock.install()
+		await reset(page)
+		await page.getByTestId('product-buy-phone').click()
+		const age = page.getByTestId('sales-age')
+		await expect(age).toHaveText('just now')
+		await page.clock.fastForward(2 * 60 * 60 * 1000)
+		await expect(age).toHaveText('2h ago')
+		await page.clock.fastForward(2 * 24 * 60 * 60 * 1000)
+		await expect(age).toHaveText('2d ago')
 	})
 
 	test('an accidental double-click spends one unit, not two', async ({ page }) => {
@@ -137,7 +152,10 @@ test.describe('/demos/flash-sales', () => {
 		await expect(page.getByTestId('product-card-watch').locator('progress')).toHaveAttribute('value', '0')
 		await expect(page.getByTestId('sales-row')).toHaveCount(3)
 
-		await confirmAndClick(page.getByTestId('reset'))
+		await page.getByTestId('reset').click()
+		await page.getByTestId('reset-cancel').click()
+		await expect(page.getByTestId('sales-row')).toHaveCount(3)
+		await confirmSaleReset(page)
 		await expect(stockBadge(page, 'watch')).toHaveText('3 / 3 left')
 		await expect(soldCount(page, 'watch')).toHaveText('sold: 0')
 		await expect(buy).toBeEnabled()
@@ -182,7 +200,7 @@ test.describe('/demos/flash-sales', () => {
 		await page.getByTestId('coupon-claim').click()
 		await expect(page.getByTestId('coupon-pool')).toHaveText('49')
 
-		await confirmAndClick(page.getByTestId('reset'))
+		await confirmSaleReset(page)
 		await expect(page.getByTestId('coupon-pool')).toHaveText('50')
 		await expect(page.getByTestId('coupon-claim')).toHaveText('Claim coupon')
 		await page.getByTestId('coupon-claim').click()
@@ -337,7 +355,7 @@ test.describe('/demos/flash-sales', () => {
 			await expect(b.getByTestId('coupon-claim')).toHaveText('Re-check coupon')
 			await expect(a.getByTestId('coupon-pool')).toHaveText('49')
 
-			await confirmAndClick(a.getByTestId('reset'))
+			await confirmSaleReset(a)
 
 			// The pool returning to full was never the hard part; the badge
 			// and the button are. Both must clear in the browser that did NOT
@@ -407,7 +425,7 @@ test.describe('/demos/flash-sales', () => {
 				await expect(page.getByTestId('sales-row')).toHaveCount(2)
 			}
 
-			await confirmAndClick(b.getByTestId('reset'))
+			await confirmSaleReset(b)
 			for (const page of [a, b]) {
 				await expect(stockBadge(page, 'phone')).toHaveText('5 / 5 left')
 				await expect(page.getByTestId('sales-row')).toHaveCount(0)

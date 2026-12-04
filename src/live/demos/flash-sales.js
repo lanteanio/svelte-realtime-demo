@@ -5,17 +5,16 @@
  *
  * The pitch. Three products with limited stock. Multiple users click
  * Buy. The server uses `live.lock({ key, maxWaitMs })` to single-flight
- * the decrement per item; concurrent buys on the same product run
+ * the purchase per item; concurrent buys on the same product run
  * serially in FIFO order; concurrent buys on different products run in
  * parallel. When the queue depth on one product piles up, queued
  * waiters reject with `LiveError('LOCK_TIMEOUT', ...)` after the bound
  * elapses, modelling the "queue too long, try again" UX of a real
  * flash sale. The lock is per-replica (framework default in-process),
  * which gives the serialization-with-delay behaviour the demo's
- * pitch needs. Inventory CORRECTNESS across replicas rides on atomic
- * Redis DECR independently of the lock: two replicas decrementing the
- * same product never overshoot zero. Sales feed and coupon state both
- * live in Redis so the cluster sees a single shared view.
+ * pitch needs. One atomic Redis purchase checks stock, updates inventory,
+ * and records the sale across all replicas. The sales feed and coupon state
+ * also live in Redis so the cluster sees a single shared view.
  *
  * The one-coupon-per-user rule rides `live.idempotent` over a
  * cluster-shared Redis store, so a retry landing on another replica
@@ -23,14 +22,6 @@
  * SADD that gates it and the DECR that pays for it are a single step,
  * so no crash can leave a holder recorded against a pool that never
  * moved.
- *
- * Three headline primitives in one page: `live.lock` for atomic
- * read-modify-write under contention (in-process per replica, which a
- * multi-instance deployment swaps for `createDistributedLock` without
- * changing the caller-facing API), `live.idempotent` for per-user
- * dedup, and atomic Redis `DECR` for the actual inventory rule (the
- * lock gives the demo its serialization behavior; the atomic DECR
- * gives the system its correctness).
  *
  * Storage is cluster-shared via Redis. Recent sales feed capped at
  * SALES_CAP, FIFO-evicted via LTRIM.
@@ -97,8 +88,21 @@ return { 1, pool }
 const SALES_KEY = 'demos:flash:sales'
 const POOL_KEY = 'demos:flash:coupons:pool'
 const SEEDED_KEY = 'demos:flash:seeded'
+const PRODUCT_REVISION_KEY = 'demos:flash:product-revision'
 const stockKey = (id) => `demos:flash:stock:${id}`
 const soldKey = (id) => `demos:flash:sold:${id}`
+
+const BUY_SCRIPT = `
+local stock = tonumber(redis.call('GET', KEYS[1])) or 0
+if stock <= 0 then return {} end
+stock = redis.call('DECR', KEYS[1])
+local sold = redis.call('INCR', KEYS[2])
+local revision = redis.call('INCR', KEYS[3])
+redis.call('LPUSH', KEYS[4], ARGV[1])
+local evicted = redis.call('LRANGE', KEYS[4], ARGV[2], -1)
+redis.call('LTRIM', KEYS[4], 0, tonumber(ARGV[2]) - 1)
+return { stock, sold, revision, evicted }
+`
 
 /**
  * One-shot cluster-wide seed. SETNX wins on exactly one worker; the
@@ -116,6 +120,7 @@ async function seedIfNeeded() {
 			pipeline.set(stockKey(p.id), p.stockInitial)
 			pipeline.set(soldKey(p.id), 0)
 		}
+		pipeline.incr(PRODUCT_REVISION_KEY)
 		pipeline.set(POOL_KEY, COUPON_POOL_INITIAL)
 		pipeline.del(SALES_KEY)
 		pipeline.del(HOLDERS_KEY)
@@ -128,17 +133,18 @@ async function seedIfNeeded() {
 seedIfNeeded()
 
 async function readStockSold(id) {
-	const [stockRaw, soldRaw] = await redis.redis.mget(stockKey(id), soldKey(id))
+	const [stockRaw, soldRaw, revision] = await redis.redis.mget(stockKey(id), soldKey(id), PRODUCT_REVISION_KEY)
 	const stock = stockRaw === null ? 0 : Number(stockRaw)
 	const sold = soldRaw === null ? 0 : Number(soldRaw)
 	return {
 		stock: Number.isFinite(stock) ? stock : 0,
-		sold: Number.isFinite(sold) ? sold : 0
+		sold: Number.isFinite(sold) ? sold : 0,
+		revision: Number(revision)
 	}
 }
 
 async function publicProduct(p) {
-	const { stock, sold } = await readStockSold(p.id)
+	const { stock, sold, revision } = await readStockSold(p.id)
 	return {
 		id: p.id,
 		name: p.name,
@@ -147,6 +153,7 @@ async function publicProduct(p) {
 		stock,
 		stockInitial: p.stockInitial,
 		sold,
+		revision,
 		soldOut: stock <= 0
 	}
 }
@@ -181,8 +188,8 @@ export const myFlashState = live(async (ctx) => {
 /**
  * The headline RPC. `live.lock({ key, maxWaitMs })` wraps the body in
  * a per-replica per-product mutex (in-process lock - the framework's
- * default). Inventory correctness for the cluster comes from atomic
- * Redis DECR; the lock here exists to give the demo its serialization
+ * default). The Redis script commits purchases across the cluster;
+ * the lock here exists to give the demo its queueing
  * behaviour. Per-replica queue depth means a 2-replica deploy can
  * accumulate ~2x the queued waiters before LOCK_TIMEOUT trips, which
  * is acceptable for a demo - the pitch (queue-too-long rejects) still
@@ -191,11 +198,6 @@ export const myFlashState = live(async (ctx) => {
  * The `maxWaitMs: 1500` bound rejects queued waiters with
  * `LiveError('LOCK_TIMEOUT', ...)` once the queue exceeds ~18 deep.
  * Surfaces in the UI as a "queue too long, try again" toast.
- *
- * Inventory correctness rides on atomic Redis DECR: even if the lock
- * is somehow bypassed (debug shortcut, multi-replica), two concurrent
- * decrements cannot both succeed past zero. The compensating INCR on
- * negative result restores the count before throwing SOLD_OUT.
  */
 export const buyProduct = live.lock(
 	{
@@ -217,13 +219,6 @@ export const buyProduct = live.lock(
 		// LOCK_TIMEOUT, which is the pitch.
 		await new Promise((resolve) => setTimeout(resolve, PER_BUY_DELAY_MS))
 
-		const newStock = await redis.redis.decr(stockKey(productId))
-		if (newStock < 0) {
-			await redis.redis.incr(stockKey(productId))
-			throw new LiveError('SOLD_OUT', 'no stock remaining')
-		}
-		const newSold = await redis.redis.incr(soldKey(productId))
-
 		const sale = {
 			id: crypto.randomUUID(),
 			productId: config.id,
@@ -234,16 +229,11 @@ export const buyProduct = live.lock(
 			buyerColor: ctx.user?.color ?? '#888888',
 			ts: Date.now()
 		}
-		// LPUSH puts newest first; LTRIM bounds the list at SALES_CAP.
-		// LTRIM returns the kept range, so anything past index SALES_CAP-1
-		// is dropped. We read the trimmed tail before LTRIM so we can
-		// publish 'deleted' for each evicted entry.
-		const pipeline = redis.redis.multi()
-		pipeline.lpush(SALES_KEY, JSON.stringify(sale))
-		pipeline.lrange(SALES_KEY, SALES_CAP, -1)
-		pipeline.ltrim(SALES_KEY, 0, SALES_CAP - 1)
-		const results = await pipeline.exec()
-		const evicted = (results?.[1]?.[1] ?? []) /** @type {string[]} */
+		const [newStock, newSold, revision, evicted] = await redis.redis.eval(
+			BUY_SCRIPT, 4, stockKey(productId), soldKey(productId), PRODUCT_REVISION_KEY, SALES_KEY,
+			JSON.stringify(sale), String(SALES_CAP)
+		)
+		if (newStock === undefined) throw new LiveError('SOLD_OUT', 'no stock remaining')
 		for (const raw of evicted) {
 			try {
 				const dropped = JSON.parse(raw)
@@ -259,6 +249,7 @@ export const buyProduct = live.lock(
 			stock: newStock,
 			stockInitial: config.stockInitial,
 			sold: newSold,
+			revision,
 			soldOut: newStock <= 0
 		}
 		publishToEveryScope(ctx, TOPICS.demoFlashSales, 'created', sale)
@@ -331,13 +322,9 @@ export const claimCoupon = live.idempotent(
  * set and pool, and only its now-redundant cache entry is dropped.
  */
 export const resetSale = live(async (ctx) => {
-	// Capture sales before delete so we can publish 'deleted' per id. A
-	// buyProduct landing between the LRANGE and the DEL is harmless: its
-	// sale is removed by the DEL anyway; we just miss the 'deleted'
-	// event for that one entry, which the next subscribe re-syncs.
-	const salesRaws = await redis.redis.lrange(SALES_KEY, 0, -1)
-
 	const pipeline = redis.redis.multi()
+	pipeline.lrange(SALES_KEY, 0, -1)
+	pipeline.incr(PRODUCT_REVISION_KEY)
 	for (const p of PRODUCTS_INITIAL) {
 		pipeline.set(stockKey(p.id), p.stockInitial)
 		pipeline.set(soldKey(p.id), 0)
@@ -345,7 +332,9 @@ export const resetSale = live(async (ctx) => {
 	pipeline.set(POOL_KEY, COUPON_POOL_INITIAL)
 	pipeline.del(HOLDERS_KEY)
 	pipeline.del(SALES_KEY)
-	await pipeline.exec()
+	const [salesResult, revisionResult] = await pipeline.exec()
+	const salesRaws = salesResult[1]
+	const revision = revisionResult[1]
 	await idempotencyStore.clear()
 
 	for (const raw of salesRaws) {
@@ -370,6 +359,7 @@ export const resetSale = live(async (ctx) => {
 			stock: p.stockInitial,
 			stockInitial: p.stockInitial,
 			sold: 0,
+			revision,
 			soldOut: p.stockInitial <= 0
 		})
 	}

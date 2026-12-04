@@ -2,9 +2,9 @@
 	/demos/flash-sales: atomic inventory decrement under contention.
 
 	Three products with limited stock. Click Buy and watch the counter
-	tick down in real time across every connected tab. The server runs
-	`live.lock({ key, maxWaitMs })` per product so concurrent buys
-	serialize FIFO and the count never goes negative. Spam the stress
+	tick down in real time across every connected tab. A Redis script commits
+	each purchase. `live.lock({ key, maxWaitMs })` queues buys per product
+	on each worker. Spam the stress
 	button to surface `LOCK_TIMEOUT`: queued waiters past the bound
 	get rejected instead of waiting forever.
 
@@ -15,7 +15,7 @@
 -->
 <script>
 	import { onMount, onDestroy } from 'svelte'
-	import { confirmDestructive } from '$lib/confirm-destructive'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import {
 		myFlashState,
 		buyProduct,
@@ -26,8 +26,8 @@
 		couponPool
 	} from '$live/demos/flash-sales'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current)
 
 	let state = $state({
 		productLockMaxWaitMs: 1500,
@@ -48,8 +48,17 @@
 	let salesList = $state([])
 
 	$effect(() => {
+		const known = new Map()
 		const off = productList.subscribe((v) => {
-			productsList = (v ?? []).slice()
+			if (!v) return
+			// Different workers may publish in a different order than Redis
+			// committed their writes. Keep the latest version for each product.
+			productsList = v.map((product) => {
+				const prior = known.get(product.id)
+				if ((prior?.revision ?? 0) > (product.revision ?? 0)) return prior
+				known.set(product.id, product)
+				return product
+			})
 		})
 		return () => off()
 	})
@@ -101,7 +110,9 @@
 		if (s < 5) return 'just now'
 		if (s < 60) return `${s}s ago`
 		const m = Math.floor(s / 60)
-		return `${m}m ago`
+		if (m < 60) return `${m}m ago`
+		const h = Math.floor(m / 60)
+		return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`
 	}
 
 	// --- Buy single ---
@@ -202,16 +213,21 @@
 
 	// --- Reset ---
 	let resetting = $state(false)
+	let confirmReset = $state(false)
+	let resetError = $state('')
 	async function handleReset() {
 		if (resetting) return
-		if (!confirmDestructive('Reset the shared sale, stock, and coupon pool?')) return
 		resetting = true
+		resetError = ''
 		try {
 			await resetSale()
+			confirmReset = false
 			lastOutcome = null
 			stressResult = null
 			couponResult = null
 			state = { ...state, alreadyClaimed: false, couponPoolRemaining: state.couponPoolInitial }
+		} catch (error) {
+			resetError = error?.message ?? 'Could not reset the sale'
 		} finally {
 			resetting = false
 		}
@@ -261,7 +277,7 @@
 			<code>LOCK_TIMEOUT</code>: queued waiters past the bound get
 			rejected instead of holding the request indefinitely.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs opacity-50 mt-1">
 				Shopping as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
@@ -391,10 +407,18 @@
 					{stressBusy ? 'Running...' : `Spam ${stressCount} buys`}
 				</button>
 				<!-- Page-scoped reset, so its label owns its real blast radius. -->
-				<button class="btn btn-sm btn-outline btn-error ml-auto" onclick={handleReset} disabled={resetting} data-testid="reset">
+				<button class="btn btn-sm btn-outline btn-error ml-auto" onclick={() => { confirmReset = true; resetError = '' }} disabled={confirmReset} data-testid="reset">
 					Reset demo (stock + coupons)
 				</button>
 			</div>
+			{#if confirmReset}
+				<div class="flex flex-wrap items-center gap-2">
+					<p class="text-sm">Reset the shared sale, stock, and coupon pool?</p>
+					<button class="btn btn-sm btn-error" onclick={handleReset} disabled={resetting} data-testid="reset-confirm">Reset sale</button>
+					<button class="btn btn-sm btn-ghost" onclick={() => { confirmReset = false }} disabled={resetting} data-testid="reset-cancel">Cancel</button>
+				</div>
+				{#if resetError}<p class="text-sm text-error" role="alert">{resetError}</p>{/if}
+			{/if}
 			{#if stressResult}
 				<div class="flex flex-wrap gap-2 text-xs" data-testid="stress-result">
 					<span class="badge badge-success" data-testid="stress-ok">{stressResult.ok} ok</span>
@@ -418,7 +442,7 @@
 				<ul class="space-y-1 text-xs font-mono" data-testid="sales-list">
 					{#each salesList as s (s.id)}
 						<li class="flex items-center gap-2" data-testid="sales-row">
-							<span class="opacity-50 w-14">{timeAgo(s.ts)}</span>
+							<span class="opacity-50 w-14" data-testid="sales-age">{timeAgo(s.ts)}</span>
 							<span class="inline-block w-2 h-2 rounded-full" style:background={s.buyerColor}></span>
 							<span class="opacity-70 flex-1 truncate">{s.buyerName} bought {s.productName}</span>
 							<span class="font-medium">${s.salePrice}</span>
@@ -432,10 +456,8 @@
 	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
 		<p>
 			Server: <code>buyProduct = live.lock(&#123; key: (ctx, id) =&gt; 'flash:product:' + id, maxWaitMs: {state.productLockMaxWaitMs} &#125;, fn)</code>.
-			Default in-process lock; for multi-instance deployments swap in
-			<code>createDistributedLock(redis)</code> from
-			<code>svelte-adapter-uws-extensions/redis/lock</code> without
-			changing the caller-facing API.
+			The lock queues buys on each worker. An atomic Redis script checks
+			stock and records the sale across all workers.
 		</p>
 		<p>
 			Coupon: <code>claimCoupon = live.idempotent(&#123; keyFrom: (ctx) =&gt; 'flash:coupon:' + ctx.user.id, ttl: 3600 &#125;, fn)</code>.

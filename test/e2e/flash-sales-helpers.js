@@ -2,6 +2,11 @@ import { waitForData, waitForWS, watchWire } from './helpers.js'
 
 export const PRODUCT_STREAM = 'demos/flash-sales/productList'
 
+export async function confirmSaleReset(page) {
+	await page.getByTestId('reset').click()
+	await page.getByTestId('reset-confirm').click()
+}
+
 export async function openSale(page) {
 	// Armed before the navigation so the record covers the socket from its first
 	// frame. The product cards only exist once the productList stream answers,
