@@ -6,7 +6,7 @@ import { readControl, writeControl } from '../../src/lib/server/versioned-contro
 test.skip(process.env.LOCAL_E2E !== '1', 'requires the local harness Redis')
 let redis
 let client
-const keys = ['speed', 'bias']
+const keys = ['speed', 'bias', 'edited-bias']
 test.beforeAll(() => {
 	const url = process.env.REDIS_URL
 	if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)) throw new Error('requires loopback REDIS_URL')
@@ -19,16 +19,21 @@ test.afterAll(async () => {
 })
 
 test('the public editor label expires and belongs only to its own revision', async () => {
-	await writeControl(client, 'bias', 'hot', 'Blue Fox')
-	const edited = await readControl(client, 'bias')
+	const key = 'edited-bias'
+	await writeControl(client, key, 'hot', 'Blue Fox')
+	const edited = await readControl(client, key)
 	expect(edited).toMatchObject({ value: 'hot', changedBy: 'Blue Fox' })
-	expect(await client.ttl('bias:editor')).toBeGreaterThan(0)
+	expect(await client.ttl(key + ':editor')).toBeGreaterThan(0)
 	// An older worker leaves the editor key untouched when it changes the setting.
-	await client.multi().incr('bias:revision').set('bias', 'uniform').exec()
-	expect(await readControl(client, 'bias')).not.toHaveProperty('changedBy')
-	await writeControl(client, 'bias', 'hot', 'Green Owl')
-	await client.expire('bias:editor', 0)
-	expect(await readControl(client, 'bias')).not.toHaveProperty('changedBy')
+	await client.multi().incr(key + ':revision').set(key, 'uniform').exec()
+	expect(await readControl(client, key)).not.toHaveProperty('changedBy')
+	await writeControl(client, key, 'hot', 'Green Owl')
+	await client.expire(key + ':editor', 0)
+	expect(await readControl(client, key)).not.toHaveProperty('changedBy')
+	await writeControl(client, key, 'hot', 'Green Owl')
+	await writeControl(client, key, 'uniform')
+	expect(await readControl(client, key)).not.toHaveProperty('changedBy')
+	expect(await client.exists(key + ':editor')).toBe(0)
 })
 
 test('atomic writes and reads pair values with exact independent revisions', async () => {

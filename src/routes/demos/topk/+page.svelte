@@ -109,7 +109,7 @@
 
 	<div class="card bg-base-200">
 		<div class="card-body py-3 space-y-3">
-			<p class="text-xs opacity-70">Speed and bias changes apply to everyone watching this demo.</p>
+			<p class="text-xs opacity-70">Speed and bias changes apply to everyone watching this demo. The scheduled demo reset restores both defaults.</p>
 			<div class="flex flex-wrap gap-3 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[12rem]">
 					<span class="opacity-70 text-xs">Firehose ({speedVal} events/sec)</span>

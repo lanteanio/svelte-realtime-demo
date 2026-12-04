@@ -216,7 +216,7 @@
 				</label>
 			</div>
 			<p class="text-xs opacity-70" data-testid="news-change-credit">
-				This rate applies to everyone watching the newsroom.
+				This rate applies to everyone watching the newsroom. The scheduled demo reset restores the default rate.
 				{#if speedEditor}Rate changed by {speedEditor}.{/if}
 			</p>
 		</div>

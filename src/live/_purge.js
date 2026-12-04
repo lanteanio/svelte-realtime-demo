@@ -15,7 +15,7 @@
  *
  *  - General purge (text content): every DEMO_PURGE_INTERVAL_MIN minutes
  *    (default 30). Covers chat, notifications, auctions, effect, jobs,
- *    denials, todos, pagination, news, offline, tenants, flags,
+ *    denials, todos, pagination, news and Top-K controls, offline, tenants, flags,
  *    outbound-webhooks, phases.
  *
  *  - Upload purge (binary content): every DEMO_UPLOAD_PURGE_INTERVAL_MIN
@@ -40,7 +40,7 @@
  * is intentional: a deployed demo gallery should have its background
  * machinery running from boot regardless of which page someone visits first.
  *
- * Skipped demos: checkout, counter-resume, pressure, chaos, topk,
+ * Skipped demos: checkout, counter-resume, pressure, chaos,
  * schema-evolution, from-seq, cluster-cron - none of them accept
  * user content into persistent state, only read-only counters or pre-seeded
  * data. Also skipped by design: alarms, forget, and privacy keep their state
@@ -75,7 +75,8 @@ import { purge as purgeJobs } from '$live/demos/jobs'
 import { purge as purgeDenials } from '$live/demos/denials'
 import { purge as purgeTodos } from '$live/demos/todos-rollback'
 import { purge as purgePagination } from '$live/demos/pagination'
-import { purge as purgeNews } from '$live/demos/news'
+import { purge as purgeNews, resetControls as resetNewsControls } from '$live/demos/news'
+import { resetControls as resetTopkControls } from '$live/demos/topk'
 import { purge as purgeUpload } from '$live/demos/upload'
 import { purge as purgeOffline } from '$live/demos/offline'
 import { purge as purgeTenants } from '$live/demos/tenants'
@@ -109,6 +110,8 @@ const TARGETS = [
 	['todos',         purgeTodos],
 	['pagination',    purgePagination],
 	['news',          purgeNews],
+	['news controls', resetNewsControls],
+	['topk controls', resetTopkControls],
 	['offline',       purgeOffline],
 	['tenants',       purgeTenants],
 	['flags',         purgeFlags],

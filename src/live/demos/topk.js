@@ -45,6 +45,7 @@ import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { readControl, writeControl } from '$lib/server/versioned-control'
 import { topkFirehose } from '$lib/server/firehoses'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 /** Pool of 12 visually distinct items competing for the leaderboards. */
 const ITEMS = [
@@ -129,14 +130,17 @@ function pickItem(bias) {
  * doesn't trip the publish-rate metric (default threshold 5000/sec
  * applies per-topic; 50/sec is well below).
  */
-export const setSpeed = live(async (ctx, n) => {
-	const num = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
-	const changedBy = ctx.user?.name ?? ''
-	const revision = await writeControl(redis.redis, SPEED_KEY, num, changedBy)
+async function updateSpeed(ctx, speed, changedBy) {
+	const revision = await writeControl(redis.redis, SPEED_KEY, speed, changedBy)
 	// Publish only after the atomic write, so a reacting snapshot read sees
 	// this write or a later one, never the value from before this commit.
-	ctx.publish(TOPICS.demoTopkSpeed, 'set', { speed: num, revision, changedBy })
-	return { ok: true, speed: num, revision }
+	publishToEveryScope(ctx, TOPICS.demoTopkSpeed, 'set', { speed, revision, changedBy })
+	return { ok: true, speed, revision }
+}
+
+export const setSpeed = live((ctx, n) => {
+	const speed = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
+	return updateSpeed(ctx, speed, ctx.user?.name ?? '')
 })
 
 /**
@@ -144,16 +148,22 @@ export const setSpeed = live(async (ctx, n) => {
  * 4xx-shaped error on the client instead of silently leaving the bias
  * at its previous value.
  */
-export const setBias = live(async (ctx, b) => {
+async function updateBias(ctx, bias, changedBy) {
+	const revision = await writeControl(redis.redis, BIAS_KEY, bias, changedBy)
+	publishToEveryScope(ctx, TOPICS.demoTopkBias, 'set', { bias, revision, changedBy })
+	return { ok: true, bias, revision }
+}
+
+export const setBias = live((ctx, b) => {
 	if (typeof b !== 'string' || !VALID_BIAS.has(b)) {
 		throw new LiveError('VALIDATION', 'invalid bias')
 	}
-	const changedBy = ctx.user?.name ?? ''
-	const revision = await writeControl(redis.redis, BIAS_KEY, b, changedBy)
-	// The write must commit before notifying subscribers that re-read Redis.
-	ctx.publish(TOPICS.demoTopkBias, 'set', { bias: b, revision, changedBy })
-	return { ok: true, bias: b, revision }
+	return updateBias(ctx, b, ctx.user?.name ?? '')
 })
+
+export function resetControls(ctx) {
+	return Promise.all([updateSpeed(ctx, DEFAULT_SPEED, ''), updateBias(ctx, DEFAULT_BIAS, '')])
+}
 
 /**
  * Keep one stream per control: a combined payload could carry stale speed

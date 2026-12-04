@@ -44,7 +44,8 @@ async function newsModule({ appended = [], trimmed = [], purged = { dropped: 1, 
 		combineCounts,
 		publish: (...args) => calls.published.push(args),
 		TOPICS: { demoNewsStories: 'stories', demoNewsView: 'views', demoNewsControl: 'control', demoNewsTopkBase: 'topk' },
-		redis, readControl: async () => ({ value: null, revision: 0 }), writeControl: async () => 1,
+		redis, readControl: async () => ({ value: null, revision: 0 }), writeControl: async () => '1',
+		publishToEveryScope: (_ctx, ...args) => calls.published.push(args),
 		NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, newsStore: () => store, signedRecently, recordCleanup() {}, recordGroups() {},
 		newsFirehose: { hooks: { onSubscribe() {}, onUnsubscribe() {} }, observed: () => firehose.watched }
 	}
@@ -65,6 +66,12 @@ function signed(payload) {
 	const body = JSON.stringify(payload)
 	return { body, headers: { 'x-news-signature': createHmac('sha256', 'demo-news-secret').update(body).digest('hex') } }
 }
+
+test('scheduled control reset publishes the default rate with its new revision', async () => {
+	const { module, calls } = await newsModule()
+	await module.resetControls({})
+	assert.deepEqual(calls.published, [['control', 'set', { speed: 5, revision: '1', changedBy: '' }]])
+})
 
 const story = (overrides = {}) => ({
 	id: crypto.randomUUID(), headline: 'Launch window holds', summary: 'Telemetry nominal.', publishedAt: new Date().toISOString(), ...overrides

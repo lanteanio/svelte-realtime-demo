@@ -61,6 +61,7 @@ import { readControl, writeControl } from '$lib/server/versioned-control'
 import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, signedRecently } from '$lib/server/news-stories'
 import { newsStore, recordCleanup, recordGroups } from '$lib/server/news-metrics'
 import { newsFirehose } from '$lib/server/firehoses'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 const STORY_CAP = NEWS_LIMITS.stories
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -252,15 +253,22 @@ export const newsControls = live.stream(
  * Set the firehose rate (0-50 events/sec). Capped well below the
  * default publish-rate threshold (5000/sec per topic).
  */
-export const setSpeed = live(async (ctx, n) => {
-	const num = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
-	const changedBy = ctx.user?.name ?? ''
-	const revision = await writeControl(redis.redis, SPEED_KEY, num, changedBy)
+async function updateSpeed(ctx, speed, changedBy) {
+	const revision = await writeControl(redis.redis, SPEED_KEY, speed, changedBy)
 	// Publish after the atomic write: a reacting snapshot read must observe
 	// this write or a later one, never the value from before this commit.
-	ctx.publish(TOPICS.demoNewsControl, 'set', { speed: num, revision, changedBy })
-	return { ok: true, speed: num, revision }
+	publishToEveryScope(ctx, TOPICS.demoNewsControl, 'set', { speed, revision, changedBy })
+	return { ok: true, speed, revision }
+}
+
+export const setSpeed = live((ctx, n) => {
+	const speed = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
+	return updateSpeed(ctx, speed, ctx.user?.name ?? '')
 })
+
+export function resetControls(ctx) {
+	return updateSpeed(ctx, DEFAULT_SPEED, '')
+}
 
 /**
  * Sign a publish payload server-side so the page can POST a webhook-
