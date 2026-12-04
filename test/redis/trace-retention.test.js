@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
-import { createTraceLog, TRACE_LIMITS } from '../../src/lib/server/forget-traces.js'
+import { createTraceLog, TRACE_LIMITS, TRACE_SOURCE_FULL } from '../../src/lib/server/forget-traces.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 const a = createRedisClient({ url: process.env.REDIS_TEST_URL }).redis
@@ -149,7 +149,7 @@ test('one source at its visitor-slot share cannot starve a second source, and er
 	const burst = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? first : second).append(`src-a-${i}`, null, ['x'], 'source-a')))
 	const admittedA = burst.filter(r => r.status === 1)
 	assert.equal(admittedA.length, 3)
-	assert.equal(burst.filter(r => r.status === 0).length, 5)
+	assert.equal(burst.filter(r => r.status === TRACE_SOURCE_FULL).length, 5)
 
 	// A second source can still append its first trace row even though source A is at its limit.
 	assert.equal((await second.append('src-b-0', null, ['y'], 'source-b')).status, 1)
@@ -161,7 +161,7 @@ test('one source at its visitor-slot share cannot starve a second source, and er
 	// Erasing one of source A's logs immediately frees one slot for source A.
 	assert.equal(await second.erase(activeA[0]), 2)
 	assert.equal((await first.append('src-a-replacement', null, ['z'], 'source-a')).status, 1)
-	assert.equal((await second.append('src-a-overflow', null, ['z'], 'source-a')).status, 0)
+	assert.equal((await second.append('src-a-overflow', null, ['z'], 'source-a')).status, TRACE_SOURCE_FULL)
 
 	// While still capped at 3/3, expiry frees source A's slots on its next write.
 	await delay(1300)
@@ -182,7 +182,7 @@ test('sizes stays 3-part for rolling compatibility and reconcileAfterDrain heals
 	assert.equal((await first.append('a-1', null, ['one'], 'source-a')).status, 1)
 	assert.equal((await second.append('a-2', null, ['two'], 'source-a')).status, 1)
 	assert.equal((await first.append('b-1', null, ['three'], 'source-b')).status, 1)
-	assert.equal((await first.append('a-3', null, ['blocked'], 'source-a')).status, 0)
+	assert.equal((await first.append('a-3', null, ['blocked'], 'source-a')).status, TRACE_SOURCE_FULL)
 
 	// Every entry in sizes remains strictly 3-part (rows:bytes:sha1) so earlier workers never fail parsing.
 	const allSizes = await a.hgetall(prefix + 'trace-index:sizes')
@@ -209,7 +209,7 @@ test('sizes stays 3-part for rolling compatibility and reconcileAfterDrain heals
 	assert.equal(await a.hget(prefix + 'trace-index:sources', 's:source-a'), '1')
 	assert.equal(await a.hlen(prefix + 'trace-index:owners'), 2)
 	assert.equal((await first.append('a-3', null, ['unblocked'], 'source-a')).status, 1)
-	assert.equal((await second.append('a-4', null, ['capped'], 'source-a')).status, 0)
+	assert.equal((await second.append('a-4', null, ['capped'], 'source-a')).status, TRACE_SOURCE_FULL)
 })
 
 test('expired logs from other sources ahead of a capped source are drained before refusing', async () => {
@@ -222,7 +222,7 @@ test('expired logs from other sources ahead of a capped source are drained befor
 	await delay(50)
 	assert.equal((await first.append('a-1', null, ['a'], 'source-a')).status, 1)
 	assert.equal((await second.append('a-2', null, ['a'], 'source-a')).status, 1)
-	assert.equal((await first.append('a-3', null, ['a'], 'source-a')).status, 0)
+	assert.equal((await first.append('a-3', null, ['a'], 'source-a')).status, TRACE_SOURCE_FULL)
 	await delay(750)
 	assert.equal((await second.append('a-after-batch-drain', null, ['a'], 'source-a')).status, 1)
 })

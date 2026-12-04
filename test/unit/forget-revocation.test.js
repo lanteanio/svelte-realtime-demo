@@ -6,6 +6,7 @@ import { LiveError } from 'svelte-realtime/server'
 import { forgetCouponHolder, HOLDERS_KEY } from '../../src/lib/server/flash-coupons.js'
 import { forgetSeller } from '../../src/lib/server/auction-lots.js'
 import { eraseIdentity } from '../../src/lib/server/forget-cascade.js'
+import { TRACE_SOURCE_FULL } from '../../src/lib/server/forget-traces.js'
 import { attachSourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 import { attachSession, sessionOf } from '../../src/lib/server/session-revocation.js'
 import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
@@ -130,7 +131,7 @@ test('a reconnected tab cannot complete an earlier erasure against its new visit
 	assert.deepEqual(calls, [])
 })
 
-test('leaveTraces forwards the socket peer source digest to traceStore.append', async () => {
+function leaveTracesWith(status) {
 	const source = readFileSync(new URL('../../src/live/demos/forget.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const declaration = nodes.map((node) => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
@@ -138,8 +139,9 @@ test('leaveTraces forwards the socket peer source digest to traceStore.append', 
 	assert.ok(declaration, 'forget.js declares leaveTraces')
 	const body = source.slice(declaration.start, declaration.end)
 	const appended = []
+	let refusals = 0
 	const leaveTraces = new Function(
-		'live', 'LiveError', 'sessionOf', 'identitySessionKey', 'sessionRevocation', 'traceStore', 'sourceDigestOf', 'warmTraceStorage', 'recordTraceRefusal',
+		'live', 'LiveError', 'sessionOf', 'identitySessionKey', 'sessionRevocation', 'traceStore', 'sourceDigestOf', 'warmTraceStorage', 'recordTraceRefusal', 'TRACE_SOURCE_FULL',
 		`${body}; return leaveTraces`
 	)(
 		(fn) => fn,
@@ -147,18 +149,38 @@ test('leaveTraces forwards the socket peer source digest to traceStore.append', 
 		sessionOf,
 		(sid) => `identity-session:${sid}`,
 		{ refuses: () => false },
-		{ append: async (...args) => { appended.push(args); return { status: 1, total: 3 } } },
+		{ append: async (...args) => { appended.push(args); return { status, total: 3 } } },
 		sourceDigestOf,
 		() => {},
-		() => {}
+		() => { refusals++ },
+		TRACE_SOURCE_FULL
 	)
 	const digest = 'a'.repeat(64)
 	const visitor = attachSourceDigest(attachSession({ id: USER }, 'AAAAAAAAAAAAAAAAAAAAAA'), digest)
-	const result = await leaveTraces({ user: { id: USER }, ws: { getUserData: () => visitor } })
+	return {
+		call: () => leaveTraces({ user: { id: USER }, ws: { getUserData: () => visitor } }),
+		appended,
+		digest,
+		refusals: () => refusals
+	}
+}
+
+test('leaveTraces forwards the socket peer source digest to traceStore.append', async () => {
+	const { call, appended, digest } = leaveTracesWith(1)
+	const result = await call()
 	assert.equal(result.ok, true)
 	assert.equal(appended.length, 1)
 	assert.equal(appended[0][0], USER)
 	assert.equal(appended[0][1], 'identity-session:AAAAAAAAAAAAAAAAAAAAAA')
 	assert.equal(appended[0][2].length, 3)
 	assert.equal(appended[0][3], digest)
+})
+
+test('leaveTraces explains a source-share refusal separately from full storage', async () => {
+	const sourceShare = leaveTracesWith(TRACE_SOURCE_FULL)
+	await assert.rejects(sourceShare.call(), { code: 'SOURCE_FULL', message: /network address has used its share/ })
+	assert.equal(sourceShare.refusals(), 1)
+	const storage = leaveTracesWith(0)
+	await assert.rejects(storage.call(), { code: 'FULL', message: /trace storage is full/ })
+	assert.equal(storage.refusals(), 1)
 })

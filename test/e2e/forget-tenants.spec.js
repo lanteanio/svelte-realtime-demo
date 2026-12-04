@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
-import { createTraceLog } from '../../src/lib/server/forget-traces.js'
+import { createTraceLog, traceLogKey } from '../../src/lib/server/forget-traces.js'
 import { callRpc } from './ws-rpc.js'
 import { connect, visitor } from './visitor-sockets.js'
 
@@ -61,6 +61,32 @@ async function stateOf(redis, id) {
 		rounds
 	}
 }
+
+test('cookie-backed and cookie-less sockets charge the same peer source in the trace ledger', async ({ playwright, baseURL }) => {
+	const redis = harnessRedis()
+	const store = createTraceLog(redis)
+	const sockets = []
+	const ids = []
+	try {
+		const cookie = await visitor(playwright, baseURL)
+		const digests = []
+		for (const credential of [cookie, '']) {
+			const socket = await connect(baseURL, credential, sockets)
+			const { id } = await callRpc(socket.ws, 'demos/forget/erasureSubject', [])
+			ids.push(id)
+			expect(await callRpc(socket.ws, 'demos/forget/leaveTraces', [])).toMatchObject({ added: 3, total: 3 })
+			digests.push(await redis.hget('demos:forget:trace-index:owners', traceLogKey(id)))
+		}
+		expect(ids[0]).toBe(await identityOf(redis, cookie))
+		expect(ids[1]).not.toBe(ids[0])
+		expect(digests[0]).toMatch(/^[a-f0-9]{64}$/)
+		expect(digests[1]).toBe(digests[0])
+	} finally {
+		for (const ws of sockets) ws.terminate()
+		try { await Promise.all(ids.map(id => store.erase(id))) }
+		finally { await redis.quit() }
+	}
+})
 
 test.describe('forget me erases every tenant scope', () => {
 	for (const from of SCOPES) {

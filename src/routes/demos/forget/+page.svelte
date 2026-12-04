@@ -176,7 +176,7 @@
 			<p class="text-xs opacity-60">
 				Writes three entries to an app-owned Redis log keyed by your user id (one
 				log per identity, whatever tenant your session carries). The log can hold up to 96 rows or 8 KiB
-				for one hour from its first entry. If trace storage is full, try again after space opens up.
+				for one hour from its first entry. Visitors who share a network address also share an allowance for new logs.
 				It also caches a
 				cluster-shared idempotent RPC result keyed by you. Your presence entry and
 				push registration already exist just from having this tab open.

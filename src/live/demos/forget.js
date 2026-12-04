@@ -49,7 +49,7 @@ import { redis } from '$lib/server/redis'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { forgetBoardCapacityOwner } from '$lib/server/db'
 import { eraseIdentity } from '$lib/server/forget-cascade'
-import { traceLogKey } from '$lib/server/forget-traces'
+import { TRACE_SOURCE_FULL, traceLogKey } from '$lib/server/forget-traces'
 import { eraseVisitorTraces as eraseTraceLog, recordTraceRefusal, traceStore, warmTraceStorage } from '$lib/server/forget-trace-metrics'
 import { sessionOf } from '$lib/server/session-revocation'
 import { identitySessionKey, sessionRevocation } from '$lib/server/identity-session'
@@ -129,7 +129,11 @@ export const leaveTraces = live(async (ctx) => {
 	}
 	if (status === 0) {
 		recordTraceRefusal()
-		throw new LiveError('FULL', 'Trace storage is full. Existing traces expire within an hour.')
+		throw new LiveError('FULL', 'Your trace log or shared trace storage is full. Existing traces expire within an hour.')
+	}
+	if (status === TRACE_SOURCE_FULL) {
+		recordTraceRefusal()
+		throw new LiveError('SOURCE_FULL', 'Your network address has used its share of trace logs. Existing traces expire within an hour.')
 	}
 	return { ok: true, added: entries.length, total }
 })

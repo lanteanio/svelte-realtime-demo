@@ -4,6 +4,7 @@
  * All admissions, expirations and erasures update those indexes in Redis.
  */
 export const TRACE_TTL_SECONDS = 3600
+export const TRACE_SOURCE_FULL = -3
 export const TRACE_LIMITS = Object.freeze({
 	rows: 96, bytes: 8192, users: 256, perSourceUsers: 16, fleetBytes: 1024 * 1024, lifetimeMs: TRACE_TTL_SECONDS * 1000
 })
@@ -200,15 +201,18 @@ local rows, bytes = usage(key)
 local added = #ARGV - 10
 local delta = 0
 for i = 11, #ARGV do delta = delta + #ARGV[i] end
-while (rows == 0 and redis.call('ZCARD', expires) >= userCap) or
-	(rows == 0 and src ~= '' and tonumber(redis.call('HGET', sources, 's:' .. src) or '0') >= sourceCap) or
-	tonumber(redis.call('HGET', totals, 'bytes') or '0') + delta > fleetCap do
+local function fleetFull()
+	return (rows == 0 and redis.call('ZCARD', expires) >= userCap) or
+		tonumber(redis.call('HGET', totals, 'bytes') or '0') + delta > fleetCap
+end
+local function sourceFull()
+	return rows == 0 and src ~= '' and tonumber(redis.call('HGET', sources, 's:' .. src) or '0') >= sourceCap
+end
+while fleetFull() or sourceFull() do
 	if expireSome() == 0 then break end
 end
-if rows + added > rowCap or bytes + delta > byteCap or
-	(rows == 0 and redis.call('ZCARD', expires) >= userCap) or
-	(rows == 0 and src ~= '' and tonumber(redis.call('HGET', sources, 's:' .. src) or '0') >= sourceCap) or
-	tonumber(redis.call('HGET', totals, 'bytes') or '0') + delta > fleetCap then return {0,rows} end
+if rows + added > rowCap or bytes + delta > byteCap or fleetFull() then return {0,rows} end
+if sourceFull() then return {${TRACE_SOURCE_FULL},rows} end
 if rows == 0 then
 	deadline = now + lifetime
 	redis.call('ZADD', expires, deadline, key)
