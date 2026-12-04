@@ -243,6 +243,29 @@ test.describe('/demos/from-seq', () => {
 		}
 	})
 
+	test('a delayed subscription shows loading before counting received events', async ({ page }) => {
+		let release = () => {}
+		const requested = Promise.withResolvers()
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			const server = socket.connectToServer()
+			socket.onMessage((payload) => {
+				if (String(payload).includes('"demos/from-seq/eventStream"')) {
+					release = () => server.send(payload)
+					requested.resolve()
+				} else server.send(payload)
+			})
+		})
+		await page.goto('/demos/from-seq')
+		await requested.promise
+		await expect(page.getByTestId('status')).toContainText('subscribing')
+		await expect(page.getByText('Loading the event stream…')).toBeVisible()
+		await expect(page.getByTestId('tier-live')).toHaveCount(0)
+		await expect(page.getByTestId('events-empty')).toHaveCount(0)
+		release()
+		await expect(page.getByTestId('tier-live')).toHaveText(/live: \d+/)
+		await expect(page.getByTestId('status')).toContainText('subscribed')
+	})
+
 	test('renders the complete subscribed state with conserved tier counters and valid event rows', async ({ page }) => {
 		await open(page)
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Reconnect: replay buffer or delta.fromSeq gap fill')
