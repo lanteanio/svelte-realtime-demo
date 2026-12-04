@@ -91,7 +91,7 @@
 		{ slug: 'cluster-cron',      title: 'Cluster cron: one leader, one tick',             desc: 'Redis-backed leader election visualised. <code>createLeader</code> + <code>configureCron({ leader })</code> gate a 1Hz <code>live.cron</code> so it fires once cluster-wide instead of once per worker.' },
 		{ slug: 'upload',            title: 'Upload: streaming uploads with content-addressed dedup', desc: 'Streaming file uploads via <code>live.upload</code>. SHA-256 chunk hashes go through <code>redis/idempotency</code> so re-uploads skip storage; <code>live.notify({ userId })</code> fires a fire-and-forget push to the same user\'s other tabs when a file lands.' },
 		{ slug: 'auctions',          title: 'Auctions: deadline-bounded bid race',            desc: 'List a lot, server fans out <code>live.push</code> to every other tab in parallel, <code>Promise.allSettled</code> collects every reply by the deadline. Each accepted bid <code>ctx.publish</code>es \'updated\' on the active stream so the waterfall fills in real time.' },
-		{ slug: 'schema-evolution',  title: 'Schema evolution: subscribe-time migrate hooks', desc: 'One stream at <code>version: 2</code> with <code>migrate: { 1: v1ToV2 }</code>. Two panels: a normal subscribe and one via <code>subscribeAt(stream, { schemaVersion: 1 })</code> from <code>svelte-realtime/testing/client</code> - the wire envelope claims v1, the server runs <code>migrate[1]</code> end-to-end, the migrated badge flips back to <code>loader</code> on each live publish.' },
+		{ slug: 'schema-evolution',  title: 'Schema evolution: subscribe-time migrate hooks', desc: 'One stream at <code>version: 2</code> with <code>migrate: { 1: v1ToV2 }</code>. The normal subscription starts with loader rows. The v1 subscription uses <code>subscribeAt(stream, { schemaVersion: 1 })</code> and starts with migrated rows. Both panels mark updated rows as <code>live</code>.' },
 		{ slug: 'flash-sales',       title: 'Flash sales: atomic inventory under contention', desc: 'Three products, limited stock, multi-tab race. <code>live.lock({ key, maxWaitMs }, ...)</code> serializes per-item buys FIFO so stock never goes negative; bursts past the bound surface as <code>LOCK_TIMEOUT</code>. Coupon claim rides <code>live.idempotent</code> keyed on userId for one-per-user enforcement.' },
 		{ slug: 'pagination',        title: 'Pagination: cursor-based load-more',             desc: 'A log feed with 200 entries served in pages of 25. Loader returns <code>{ data, hasMore, cursor }</code>; client store exposes <code>loadMore()</code>. Live <code>\'created\'</code> publishes merge into the visible list regardless of which pages have been loaded.' },
 		{ slug: 'effect',            title: 'live.effect: one publish, three streams',     desc: 'An <code>orders</code> stream\'s publishes trigger a <code>live.effect([\'orders\'], handler)</code> that fans out to an audit feed and a notifications feed. Three streams in one page; the effect handler is fire-and-forget.' },
@@ -226,7 +226,7 @@
 
 	<section class="mt-12">
 		<h2 class="section-title mb-1">Demos</h2>
-		<p class="text-xs opacity-50 mb-3">Focused single-feature reproducers. Each tile is tagged with its minimum <code>svelte-realtime</code> version requirement.</p>
+		<p class="text-xs opacity-50 mb-3">Each tile shows the compatible <code>svelte-realtime</code> version range for that demo.</p>
 		<div class="flex items-center gap-2 mb-3">
 			<input
 				type="search"

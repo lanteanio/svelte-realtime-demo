@@ -164,6 +164,7 @@ test.describe('home + gallery', () => {
 
 	test('gallery inventory, version badges, descriptions, filter results, and empty state are exact', async ({ page }) => {
 		await openHome(page)
+		await expect(page.getByText('Each tile shows the compatible svelte-realtime version range for that demo.')).toBeVisible()
 		// Counted by tile rather than by list child: the unfiltered catalog
 		// interleaves section headings with the tiles.
 		await expect(page.getByTestId('demos-list').locator('a[data-testid^="demos-tile-"]')).toHaveCount(DEMO_SLUGS.length)
