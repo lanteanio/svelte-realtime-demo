@@ -85,6 +85,12 @@ function onForget({ userIdHash, tenantId, rowsAffected }) {
 	console.log('[demos:forget] erasure', { userIdHash, tenantId, rowsAffected })
 }
 
+function requireSubject(ctx, expectedIdentity) {
+	if (expectedIdentity !== undefined && expectedIdentity !== ctx.user.id) {
+		throw new LiveError('IDENTITY_CHANGED', 'This connection belongs to a different visitor. The earlier erasure cannot be confirmed here.')
+	}
+}
+
 /**
  * Idempotency trace: a cached RPC result keyed by the calling user
  * (server-derived key - no client envelope needed). The cached entry
@@ -93,7 +99,10 @@ function onForget({ userIdHash, tenantId, rowsAffected }) {
  */
 export const saveDraft = live.idempotent(
 	{
-		keyFrom: (ctx) => `demos:forget:draft:${ctx.user.id}`,
+		keyFrom: (ctx, expectedIdentity) => {
+			requireSubject(ctx, expectedIdentity)
+			return `demos:forget:draft:${ctx.user.id}`
+		},
 		ttl: 300,
 		store: forgetDraftIdempotency
 	},
@@ -108,7 +117,8 @@ export const saveDraft = live.idempotent(
  * idempotency entry the page triggers alongside, this is the "data
  * about you" that Forget me erases.
  */
-export const leaveTraces = live(async (ctx) => {
+export const leaveTraces = live(async (ctx, expectedIdentity) => {
+	requireSubject(ctx, expectedIdentity)
 	const now = Date.now()
 	const entries = ['visited the gallery', 'opened a board', 'submitted a form'].map((action, i) => ({
 		id: crypto.randomUUID(),
@@ -145,7 +155,8 @@ export const leaveTraces = live(async (ctx) => {
  * from app code - the authoritative audit is the surfaces map returned
  * by live.forget itself.
  */
-export const auditTraces = live(async (ctx) => {
+export const auditTraces = live(async (ctx, expectedIdentity) => {
+	requireSubject(ctx, expectedIdentity)
 	const appLog = await redis.redis.llen(traceLogKey(ctx.user.id))
 	return { appLog }
 })
@@ -170,9 +181,7 @@ export const erasureSubject = live((ctx) => ({ id: ctx.user.id, name: ctx.user.n
  */
 export const forgetMe = live(async (ctx, expectedIdentity) => {
 	// A tab can outlive its original socket. The caller can only erase ctx.user.
-	if (expectedIdentity !== undefined && expectedIdentity !== ctx.user.id) {
-		throw new LiveError('IDENTITY_CHANGED', 'This connection belongs to a different visitor. The earlier erasure cannot be confirmed here.')
-	}
+	requireSubject(ctx, expectedIdentity)
 	const socket = ctx.ws
 	let erased = false
 	try {

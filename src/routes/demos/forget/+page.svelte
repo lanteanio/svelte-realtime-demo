@@ -12,7 +12,6 @@
 	import { onMount } from 'svelte'
 	import { leaveTraces, saveDraft, auditTraces, erasureSubject, forgetMe } from '$live/demos/forget'
 	import { revoked } from 'svelte-adapter-uws/client'
-	import { confirmDestructive } from '$lib/confirm-destructive'
 
 	// Pin once per visit. A reconnect or a layout refresh cannot change the
 	// subject that this page displays and submits for a retry.
@@ -80,11 +79,11 @@
 	]
 
 	async function handleLeaveTraces() {
-		if (busyLeave) return
+		if (busyLeave || !me) return
 		busyLeave = true
 		lastError = ''
 		try {
-			const [log, draft] = await Promise.all([leaveTraces(), saveDraft()])
+			const [log, draft] = await Promise.all([leaveTraces(me.id), saveDraft(me.id)])
 			traces = {
 				added: log?.added ?? 0,
 				total: log?.total ?? 0,
@@ -99,11 +98,11 @@
 	}
 
 	async function handleAudit() {
-		if (busyAudit) return
+		if (busyAudit || !me) return
 		busyAudit = true
 		lastError = ''
 		try {
-			audit = await auditTraces()
+			audit = await auditTraces(me.id)
 		} catch (err) {
 			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
 			errorStep = 'audit'
@@ -114,7 +113,7 @@
 
 	async function handleForget() {
 		if (busyForget || !me || identityChanged) return
-		if (!confirmDestructive("End this identity's session and erase its traces, listed account records, and framework state in every scope? See What stays, and for how long for retained data.")) return
+		if (!window.confirm("End this identity's session and erase its traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")) return
 		busyForget = true
 		lastError = ''
 		try {
