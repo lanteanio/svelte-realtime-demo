@@ -19,6 +19,7 @@
 	import { onMount, onDestroy } from 'svelte'
 	import { presence } from 'svelte-adapter-uws/plugins/presence/client'
 	import { onPush } from 'svelte-realtime/client'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import {
 		sendNotification,
 		cancelScheduled,
@@ -26,12 +27,12 @@
 		recentActivity
 	} from '$live/demos/notifications'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current)
 
 	// --- Recipient list from global presence ---
 	const globalPresence = presence('global', { maxAge: 90000 })
-	const recipients = $derived(($globalPresence ?? []).filter((u) => u.id !== me?.id))
+	const recipients = $derived(visitor.confirmed ? ($globalPresence ?? []).filter((u) => u.id !== me?.id) : [])
 
 	let selectedRecipientId = $state('')
 	let text = $state('')
@@ -228,7 +229,7 @@
 			back as your <code>live.push</code> reply. Or schedule it 3 seconds
 			out and watch the 6-field <code>live.cron</code> tick drain it.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs opacity-50 mt-1">
 				Sending as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

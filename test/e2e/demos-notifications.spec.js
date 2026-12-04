@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 // Exhaustive human-like coverage for /demos/notifications - live.push
 // request/reply, a global scheduled queue drained by a 6-field live.cron,
@@ -103,6 +104,36 @@ test.describe('/demos/notifications', () => {
 				opacity,
 				`${id} renders at ${opacity} opacity, which is the faint state this fix removed`
 			).toBeGreaterThanOrEqual(0.6)
+		}
+	})
+
+	test('temporary visitors see each other by name and cannot select themselves', async ({ browser }) => {
+		const senderContext = await browser.newContext()
+		const recipientContext = await browser.newContext()
+		try {
+			const sender = await senderContext.newPage()
+			const recipient = await recipientContext.newPage()
+			for (const page of [sender, recipient]) {
+				await skipVisitorCookie(page)
+				await open(page)
+				await expect(page.getByTestId('temporary-identity')).toBeVisible()
+			}
+			const senderId = await getMyId(sender)
+			const recipientId = await getMyId(recipient)
+			const senderName = await sender.locator('header strong').textContent()
+			const recipientName = await recipient.locator('header strong').textContent()
+			await expect(sender.getByTestId(`recipient-option-${recipientId}`)).toHaveText(recipientName)
+			await expect(recipient.getByTestId(`recipient-option-${senderId}`)).toHaveText(senderName)
+			await expect(sender.getByTestId(`recipient-option-${senderId}`)).toHaveCount(0)
+			await expect(recipient.getByTestId(`recipient-option-${recipientId}`)).toHaveCount(0)
+			await selectRecipient(sender, recipientId)
+			await sender.getByTestId('text-input').fill('From the temporary visitor')
+			await sender.getByTestId('send-button').click()
+			const card = recipient.getByTestId('inbox-card').filter({ hasText: 'From the temporary visitor' })
+			await expect(card.getByTestId('inbox-card-from')).toHaveText(senderName)
+			await card.getByTestId('inbox-ack-ok').click()
+		} finally {
+			await Promise.allSettled([senderContext.close(), recipientContext.close()])
 		}
 	})
 
