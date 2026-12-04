@@ -164,6 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gallery tiles describe their caret badges as compatible version ranges.
 - Chat rooms show the message limit, idle expiry, and periodic cleanup in the message panel.
 - Denied chat rooms show a high-contrast explanation and hide the live-room instructions.
+- On phones, visitor names wrap and the default note color is available from a compact menu.
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 

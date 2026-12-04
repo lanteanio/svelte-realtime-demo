@@ -76,6 +76,7 @@ test('phone chat preserves readable names, long messages, and composer actions',
 		const text = 'https://example.test/' + 'a'.repeat(470)
 		const field = page.getByRole('textbox', { name: 'Message' })
 		await field.fill(text)
+		expect((await field.boundingBox()).width).toBeGreaterThanOrEqual(240)
 		for (const id of ['message-input', 'send-button', 'retry-five-button']) {
 			const box = await page.getByTestId(id).boundingBox()
 			expect(box.x).toBeGreaterThanOrEqual(0)
@@ -91,4 +92,21 @@ test('phone chat preserves readable names, long messages, and composer actions',
 			return [...range.getClientRects()].every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
 		})).toBe(true)
 	} finally { await peer.close() }
+})
+
+test('phone visitors can read their full name and change their default note color', async ({ page }) => {
+	await page.setViewportSize({ width: 375, height: 812 })
+	await page.goto('/demos/chat/general')
+	await waitForWS(page)
+	const name = page.getByTestId('navbar-identity').locator('span')
+	await expect(name).toHaveText(/\S+\s+\S+/)
+	expect(await name.evaluate(el => {
+		const range = document.createRange()
+		range.selectNodeContents(el)
+		return [...range.getClientRects()].every(rect => rect.left >= 0 && rect.right <= window.innerWidth)
+	})).toBe(true)
+	await page.getByLabel('Default note color', { exact: true }).click()
+	const blue = page.getByRole('button', { name: 'Set default note color: blue' })
+	await blue.click()
+	await expect(blue).toHaveAttribute('aria-pressed', 'true')
 })

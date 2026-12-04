@@ -6,12 +6,11 @@
 	- Global online count (hidden on mobile)
 	- WebSocket connection status
 	- Your identity name
-	- Default note color picker (hidden on mobile)
+	- Default note color picker (compact menu on mobile)
 	- GitHub link
 	- Dark/light theme toggle
 
-	On mobile (< 640px) the navbar drops the color picker and global
-	count to prevent overflow. The identity name is shortened.
+	On narrow screens the identity name wraps and the online count waits for desktop.
 -->
 <script>
 	import '../app.css'
@@ -128,7 +127,7 @@
 			<a href="/" class="flex items-center gap-1.5 sm:gap-2 font-bold text-base sm:text-lg min-w-0">
 				<img src="/svelte_orange_logo_only.png" alt="Svelte" width="32" height="32" />
 				<span class="hidden sm:inline truncate">Svelte Realtime Demo</span>
-				<span class="sm:hidden">Demo</span>
+				<span class="hidden min-[360px]:inline sm:hidden">Demo</span>
 			</a>
 		</div>
 
@@ -156,9 +155,9 @@
 
 			<!-- Identity -->
 			{#if identity}
-				<div class="flex items-center gap-1 text-sm">
-					<User size={14} style="color: {identity.color}" />
-					<span class="font-medium truncate max-w-20 sm:max-w-none">{identity.name}</span>
+				<div class="flex items-center gap-1 text-sm" data-testid="navbar-identity">
+					<User size={14} class="shrink-0" style="color: {identity.color}" />
+					<span class="font-medium max-w-24 break-words leading-tight sm:max-w-none">{identity.name}</span>
 				</div>
 
 				<!-- Note color picker (wide desktop only) -->
@@ -175,6 +174,26 @@
 						></button>
 					{/each}
 				</div>
+				<details class="dropdown dropdown-end lg:hidden">
+					<summary class="btn btn-ghost btn-sm btn-square list-none" aria-label="Default note color">
+						<span class="size-5 rounded-full border border-base-content/30" style:background={noteColor}></span>
+					</summary>
+					<ul class="dropdown-content z-50 grid grid-cols-3 gap-1 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+						{#each NOTE_COLORS as color}
+							<li>
+								<button
+									type="button"
+									class="btn btn-ghost btn-square"
+									aria-label="Set default note color: {color.name}"
+									aria-pressed={noteColor === color.value}
+									onclick={() => setNoteColor(color.value)}
+								>
+									<span class="size-6 rounded-full border border-base-content/30" style:background={color.value}></span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</details>
 			{/if}
 
 			<!-- GitHub -->
