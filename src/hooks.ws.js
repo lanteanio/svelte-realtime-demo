@@ -196,8 +196,9 @@ live.configurePush({
  * (passing a module path bundles a second registry copy), adapter-level
  * refusals before the hook runs (foreign Origin 403, per-address upgrade
  * rate 429, connection/concurrency capacity 503) do NOT reach /metrics;
- * adapter refusal logs require WS_DEBUG=1 and refusal spans require tracing.
- * /metrics reports only the application upgrade hook's own refusals.
+ * WS_DEBUG=1 logs adapter refusals and connection activity. Refusal spans
+ * require tracing. The application records upgrade refusals and the separate
+ * source-limit closures issued during open.
  */
 const upgradeRefusals = metrics.counter(
 	'ws_upgrade_refused_total',
@@ -205,6 +206,7 @@ const upgradeRefusals = metrics.counter(
 	['reason']
 )
 const sourceCapacity = createSourceCapacity(import.meta.env.DEMO_WS_SOURCE_CONNECTIONS)
+const sourceCapacityRefusal = Symbol('source capacity refusal')
 const sourceOpenRefusals = metrics.counter(
 	'ws_source_open_refused_total',
 	'WebSockets closed at open because the source connection limit was reached'
@@ -249,8 +251,9 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 		return false
 	}
 	if (!sourceCapacity.available(sourceAddressBucket(remoteAddress, env))) {
-		upgradeRefusals.inc({ reason: 'source_connection_capacity' })
-		return false
+		// Browsers cannot read an upgrade HTTP error. Finish the handshake
+		// only to send the close reason, without reading identity storage.
+		return { [sourceCapacityRefusal]: true }
 	}
 
 	const raw = cookies.identity
@@ -461,9 +464,10 @@ export async function shutdown() {
 export function open(ws, ctx) {
 	// An async identity lookup can finish after another socket has opened.
 	// Acquire here before the socket joins any application memberships.
-	if (!sourceCapacity.open(ws, sourceAddressBucket(ws.getUserData().remoteAddress, env))) {
+	const data = ws.getUserData()
+	if (data[sourceCapacityRefusal] || !sourceCapacity.open(ws, sourceAddressBucket(data.remoteAddress, env))) {
 		sourceOpenRefusals.inc()
-		ws.end(1013, 'Network address connection limit')
+		ws.end(1013, 'network_connection_limit')
 		return
 	}
 	// A socket whose identity was revoked while it was being upgraded is
@@ -605,6 +609,8 @@ export function unsubscribe(ws, topic, ctx) {
  * connection (acceptable - a thrown close is an exceptional path).
  */
 export const close = connectionMetricsHook(metrics, (ws, ctx) => {
+	// Open acquires its permit before adding memberships or tracking the
+	// session. A socket refused before that point has nothing to tear down.
 	if (!sourceCapacity.close(ws)) return
 	sessionRevocation.untrack(ws)
 	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx), ws)

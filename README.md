@@ -168,20 +168,21 @@ descriptors. The four workers support up to 8,000 sockets in total.
 
 The app allows a source up to 80 live sockets per worker, a 4% share. Visitors
 behind a shared IPv4 address or within the same IPv6 /64 share that allowance,
-with or without an identity cookie. Closing a socket frees its permit. If the
-source share is full, the app refuses the upgrade with HTTP `401` and counts it
-in `ws_upgrade_refused_total{reason="source_connection_capacity"}`. An upgrade
-that competes for the last slot can complete the handshake and then close with
-WebSocket code `1013` before joining any app subscriptions. Those closes are
-counted in `ws_source_open_refused_total`.
+with or without an identity cookie. Closing a socket frees its permit. At
+capacity the app completes the handshake only to send a `1013` close reason
+the browser can display. These sockets join no app subscriptions and count
+in `ws_source_open_refused_total`. The browser retries automatically.
 
 Adapter refusals use HTTP `403` for foreign origins, `429` for upgrade rate and
 `503` for capacity. The adapter's metrics registry is separate, so these
-refusals do not appear in `/metrics`. Set `WS_DEBUG=1` to log them, or enable
+refusals do not appear in `/metrics`. `WS_DEBUG=1` logs these refusals along with
+opens, closes, and subscribes. Enable
 tracing to record refusal spans. The local E2E load build under `build-runs/`
 allows higher socket ceilings and disables upgrade rate limiting. The admission
 tier (`npm run test:e2e:admission`) builds with the shipped limits and verifies
-them against two local workers.
+them against two local workers. An ingress run from one address against four
+deployed workers can hold up to 320 concurrent sockets before accounting for
+other visitors from that network.
 
 On the notifications demo, `demo_notification_queue_entries` counts indexed
 pending slots and `demo_notification_queue_bytes` sums their serialized
@@ -1143,7 +1144,7 @@ The public deployment binds to IPv4 and publishes no AAAA record. The current /6
 
 The RPC limiter checks the visitor's 100-action budget before spending from the network's shared 800-action budget per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Per-frame cursor moves, note drags, and document transport are exempt. Existing replicas enforce the network allowance after they upgrade.
 
-HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded sources share one anonymous bucket. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime. During a rolling deploy, older replicas can still renew sessions under their previous expiry rules until replaced.
+HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded visitors share one source bucket and a worker can admit only 80 live sockets total. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime. During a rolling deploy, older replicas can still renew sessions under their previous expiry rules until replaced.
 
 ## Environment variables
 

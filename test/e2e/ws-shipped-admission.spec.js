@@ -31,10 +31,10 @@ const WORKER_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://127.0.0.1
  * closed immediately after opening.
  *
  * @param {string} baseUrl
- * @param {{ origin?: string, localAddress?: string, hold?: boolean, cookie?: string }} [options]
- * @returns {Promise<{ status: number, body: string, socket: WebSocket | null }>}
+ * @param {{ origin?: string, localAddress?: string, hold?: boolean, cookie?: string, waitForClose?: boolean }} [options]
+ * @returns {Promise<{ status: number, body: string, socket: WebSocket | null, closeCode?: number, closeReason?: string }>}
  */
-function attemptUpgrade(baseUrl, { origin, localAddress, hold = false, cookie } = {}) {
+function attemptUpgrade(baseUrl, { origin, localAddress, hold = false, cookie, waitForClose = false } = {}) {
 	const wsUrl = toWebSocketURL(baseUrl)
 	const resolvedOrigin = origin === undefined ? toHandshakeOrigin(wsUrl) : origin
 	return new Promise((resolve, reject) => {
@@ -61,7 +61,11 @@ function attemptUpgrade(baseUrl, { origin, localAddress, hold = false, cookie } 
 		}, 15_000)
 		timer.unref?.()
 
+		if (waitForClose) socket.once('close', (closeCode, reason) => {
+			settle({ status: 101, body: '', socket: null, closeCode, closeReason: String(reason) })
+		})
 		socket.on('open', () => {
+			if (waitForClose) return
 			if (hold) {
 				settle({ status: 101, body: '', socket })
 			} else {
@@ -144,8 +148,8 @@ test.describe('shipped WebSocket admission policy', () => {
 		).toBe(101)
 	})
 
-	test('shares the source limit between cookie-backed and cookie-less sockets', async ({ playwright, request }) => {
-		const localAddress = '127.0.0.5'
+	test('shares the source limit, explains refusal and reconnects when a slot opens', async ({ playwright, request, page }) => {
+		const localAddress = '127.0.0.1'
 		const cookie = await visitor(playwright, WORKER_A)
 		const held = []
 		try {
@@ -164,19 +168,24 @@ test.describe('shipped WebSocket admission policy', () => {
 		expect(sameIdentity.id).toBe(identified.id)
 		expect(anonymous.id).toBeTruthy()
 		expect(anonymous.id).not.toBe(identified.id)
-			expect((await attemptUpgrade(WORKER_A, { localAddress, cookie })).status).toBe(401)
-			expect((await attemptUpgrade(WORKER_A, { localAddress })).status).toBe(401)
+			const refused = { status: 101, closeCode: 1013, closeReason: 'network_connection_limit' }
+			expect(await attemptUpgrade(WORKER_A, { localAddress, cookie, waitForClose: true })).toMatchObject(refused)
+			expect(await attemptUpgrade(WORKER_A, { localAddress, waitForClose: true })).toMatchObject(refused)
 			expect((await attemptUpgrade(WORKER_A, { localAddress: '127.0.0.6' })).status).toBe(101)
 			expect((await attemptUpgrade(WORKER_B, { localAddress })).status).toBe(101)
 
 			const token = process.env.METRICS_SCRAPE_TOKEN
 			const metrics = await request.get(`${WORKER_A}/metrics`, { headers: token ? { 'x-scrape-token': token } : {} })
 			expect(metrics.status()).toBe(200)
-			expect(await metrics.text()).toMatch(/^ws_upgrade_refused_total\{[^}]*reason="source_connection_capacity"[^}]*\}\s+2$/m)
+			expect(await metrics.text()).toMatch(/^ws_source_open_refused_total\s+2$/m)
 
+			await page.goto(WORKER_A)
+			const banner = page.getByTestId('network-connection-refused')
+			await expect(banner).toContainText('Your network has reached its live connection limit')
 			await closeAll([held.pop()])
-			await expect.poll(async () => (await attemptUpgrade(WORKER_A, { localAddress, cookie })).status,
-				{ timeout: 5000, intervals: [100, 250] }).toBe(101)
+			await expect(page.getByRole('button', { name: 'Connection status: open' })).toBeVisible({ timeout: 8000 })
+			await expect(banner).toHaveCount(0)
+			await page.close()
 		} finally {
 			await closeAll(held)
 		}

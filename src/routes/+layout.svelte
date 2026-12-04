@@ -130,9 +130,11 @@
 		'text-error'
 	)
 	const statusOpacity = $derived($status === 'suspended' ? 'opacity-50' : '')
+	const networkAtCapacity = $derived($failure?.code === 1013 && $failure?.reason === 'network_connection_limit')
 	const statusTooltip = $derived(
 		// DRAIN (new in 0.6): the server is doing a graceful rolling update
 		// and dispersed this connection's reconnect over a jittered window.
+		networkAtCapacity ? 'network connection limit reached, retrying' :
 		$failure?.class === 'DRAIN' ? 'server updating, reconnecting shortly' :
 		$status === 'failed' && $failure?.reason ? `${$status}: ${$failure.reason}` :
 		$status === 'suspended' ? 'paused (tab in background)' :
@@ -247,6 +249,12 @@
 			</label>
 		</div>
 	</div>
+
+	{#if networkAtCapacity}
+		<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" role="status" data-testid="network-connection-refused">
+			<span class="text-sm">Your network has reached its live connection limit. This tab will retry automatically. Closing another demo tab can free a slot.</span>
+		</div>
+	{/if}
 
 	{#if $status === 'suspended'}
 		<p class="fixed top-14 end-2 z-40 max-w-[calc(100vw-1rem)] rounded-box border border-base-300 bg-base-200 px-3 py-2 text-sm text-base-content shadow pointer-events-none" role="status" data-testid="background-update-status">
