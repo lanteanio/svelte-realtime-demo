@@ -148,7 +148,7 @@ test.describe('/demos/schema-evolution', () => {
 		await expect(page.getByTestId('intro')).toHaveAttribute('data-clamped', 'true')
 		await page.getByTestId('intro-toggle').click()
 		await expect(page.getByTestId('intro')).toHaveAttribute('data-clamped', 'false')
-		await expect(page.getByTestId('intro')).toContainText('merging into the migrated base')
+		await expect(page.getByTestId('intro')).toContainText('merges it by key into each panel')
 	})
 
 	test('renders both exact projections, all controls, server version, and migration source', async ({ page }) => {
