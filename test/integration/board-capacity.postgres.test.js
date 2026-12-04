@@ -158,10 +158,20 @@ test('real storage compacts the oldest protected notes in bounded batches and de
 	const saved = await app.createNote({ boardId:b.board_id, content:'restore',x:2,y:2,color:'#fef08a',creatorName:'Test',ownerId:alice })
 	const receipt = await app.deleteNoteWithUndo(b.board_id,saved.note_id,bob)
 	const other = await app.createNote({ boardId:ordinary.board_id,content:'other', x:1,y:1,color:'#fef08a',creatorName:'Test',ownerId:bob })
-	await pool.query("INSERT INTO note(board_id,creator_name,created_at,capacity_owner) SELECT $1,'Test',now()-interval '2 days',$2 FROM generate_series(1,34)", [b.board_id,bob])
+	await pool.query("INSERT INTO note(board_id,creator_name,created_at,capacity_owner) SELECT $1,'Test',now()-interval '2 days',$2 FROM generate_series(1,312)", [b.board_id,bob])
 	await pool.query("UPDATE note SET created_at=now()-interval '2 days' WHERE note_id=$1",[other.note_id])
-	assert.equal((await app.compactProtectedNotes('stress-me-out')).length,32)
-	assert.equal((await app.compactProtectedNotes('stress-me-out')).length,2)
+	const compacted = new Set()
+	for (const size of [...Array(9).fill(32), 24]) {
+		const events = await app.compactProtectedNotes('stress-me-out')
+		assert.equal(events.length, size)
+		for (const event of events) {
+			assert.equal(event.event, 'deleted')
+			assert.equal(event.board_id, b.board_id)
+			compacted.add(event.note_id)
+		}
+	}
+	assert.equal(compacted.size, 312)
+	assert.deepEqual(await app.compactProtectedNotes('stress-me-out'), [])
 	assert.ok(await app.getNote(other.note_id))
 	const prior = await count('fleet')
 	assert.equal(await app.forgetBoardCapacityOwner(alice),3)
