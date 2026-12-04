@@ -79,8 +79,10 @@ Run `npm run test:integration` with Docker available to start a disposable Postg
 A task insert with a permit checks its expiry and charges the allowance in
 the same statement that inserts a receipt. Existing workers can keep writing
 during migration and their live receipts count toward the fleet allowance.
-Drain earlier workers before relying on 10-minute receipt retention. Their
-scheduled cleanup can remove a live receipt, including after a rollback.
+Earlier workers do not enforce the job network allowance. Drain them before
+relying on the new allowance or 10-minute receipt retention. A rollback to a
+worker with the old cleanup can delete a live receipt. A retry with that key
+can then enqueue a second job.
 
 `010_board_source_capacity.sql` adds nullable network stamps to boards and notes.
 Apply it before replacing workers. Previously stored rows and inserts from older

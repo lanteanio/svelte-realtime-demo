@@ -366,6 +366,34 @@ test('direct erasure works on a schema-ahead rollback database and enforces lega
 	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE user_id = 'bob'")).rows[0].n), 0)
 })
 
+test('direct job erasure removes the same scoped rows and receipts as the runner', async () => {
+	const { client, pool } = await schemaWith()
+	const tasks = createTaskRunner(client, {
+		table: 'demos_jobs_tasks', autoMigrate: false, forgetIdentity: input => input.owner,
+		recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0
+	})
+	try {
+		for (const userId of ['direct-owner', 'runner-owner']) {
+			for (const tenantId of [null, 'acme', 'globex']) {
+				await tasks.enqueueOnce('simulate-work', {
+					tenantId, idempotencyKey: `${userId}-${tenantId}`,
+					input: { durationMs: 400, mode: 'succeed', owner: { tenantId, userId } }
+				})
+			}
+		}
+		const direct = await purgeTaskIdentityDirect(client, 'acme', 'direct-owner')
+		const runner = await tasks.purgeUser('acme', 'runner-owner')
+		assert.equal(direct, 2)
+		assert.equal(runner, direct)
+		for (const table of ['demos_jobs_tasks', 'demos_jobs_tasks_receipts']) {
+			const { rows } = await pool.query(`SELECT user_id, tenant_id FROM ${table} ORDER BY user_id, tenant_id`)
+			assert.deepEqual(rows.map(row => [row.user_id, row.tenant_id]), [
+				['direct-owner', 'globex'], ['direct-owner', null], ['runner-owner', 'globex'], ['runner-owner', null]
+			])
+		}
+	} finally { tasks.destroy() }
+})
+
 test('scheduled cleanup removes expired receipts and preserves live submissions', async () => {
 	const { pool, client } = await schemaWith()
 	const now = Date.now()
@@ -409,6 +437,44 @@ function jobSubmission(index, { source = 'first-address', anonymous = false, ten
 	}
 }
 
+test('one full job source leaves a connection for a different source and a board write', async (t) => {
+	const { pool, client } = await schemaWith()
+	await pool.query(
+		`INSERT INTO demos_jobs_receipt_admissions (scope, source_digest, visitor_digest, expires_at)
+		 SELECT 'capacity-fixture-' || i, 'first-address', 'visitor-' || i, now() + interval '10 minutes'
+		   FROM generate_series(1, 128) AS i`
+	)
+	const lock = await pool.connect()
+	await lock.query('BEGIN')
+	await lock.query("SELECT pg_advisory_xact_lock('demos_jobs_receipt_admissions'::regclass::oid::bigint)")
+	const requests = Array.from({ length: 12 }, (_, i) => admitJobReceipt(client, jobSubmission(i)))
+	const results = Promise.allSettled(requests)
+	const peerStarted = performance.now()
+	const peer = admitJobReceipt(client, jobSubmission(100, { source: 'other-address' }))
+	let peerElapsed
+	const peerOutcome = Promise.allSettled([peer]).then(outcome => { peerElapsed = performance.now() - peerStarted; return outcome })
+	const queueBeforeBoard = pool.waitingCount
+	const boardStarted = performance.now()
+	const board = pool.query('INSERT INTO board (title, slug) VALUES ($1, $2) RETURNING board_id', ['Peer board', crypto.randomUUID()])
+	let boardElapsed
+	const boardOutcome = Promise.allSettled([board]).then(outcome => { boardElapsed = performance.now() - boardStarted; return outcome })
+	let boardWhileLocked
+	try {
+		boardWhileLocked = await Promise.race([boardOutcome.then(() => true), delay(400, false)])
+	} finally {
+		await lock.query('ROLLBACK')
+		lock.release()
+	}
+	const [admissions, [other], [written]] = await Promise.all([results, peerOutcome, boardOutcome])
+	t.diagnostic(`pool queue before board write=${queueBeforeBoard}, board completed under the lock=${boardWhileLocked}, board write=${Math.round(boardElapsed)} ms, peer admission=${Math.round(peerElapsed)} ms`)
+	assert.equal(queueBeforeBoard, 0)
+	assert.equal(boardWhileLocked, true)
+	assert.equal(written.status, 'fulfilled')
+	assert.equal(other.status, 'fulfilled')
+	assert.equal(other.value.status, 'admitted')
+	assert.deepEqual(admissions.map(result => result.value?.status).sort(), [...Array(10).fill('busy'), 'source', 'source'].sort())
+})
+
 test('concurrent PostgreSQL admissions respect the source share and another source can enqueue and recover', async () => {
 	const { pool, client } = await schemaWith()
 	const tasks = createTaskRunner(client, {
@@ -445,7 +511,12 @@ test('concurrent PostgreSQL admissions respect the source share and another sour
 		assert.deepEqual(await admitJobReceipt(client, {
 			...other, input: { ...other.input, mode: 'fail-once' }
 		}), { status: 'conflict' })
+		assert.deepEqual(await admitJobReceipt(client, {
+			...other, input: { mode: other.input.mode, durationMs: other.input.durationMs, owner: other.input.owner }
+		}), { status: 'conflict' })
 		const scope = JSON.stringify([other.tenantId, other.name, other.idempotencyKey])
+		const { rows: [allowance] } = await pool.query('SELECT expires_at FROM demos_jobs_receipt_admissions WHERE scope = $1', [scope])
+		assert.ok(Math.abs(allowance.expires_at.getTime() - dedupExpiresAt) < 1_000)
 		await pool.query("UPDATE demos_jobs_receipt_admissions SET expires_at = now() - interval '1 second' WHERE scope = $1", [scope])
 		await purgeExpiredJobAdmissions(client)
 		assert.equal((await pool.query('SELECT 1 FROM demos_jobs_receipt_admissions WHERE scope = $1', [scope])).rowCount, 1)

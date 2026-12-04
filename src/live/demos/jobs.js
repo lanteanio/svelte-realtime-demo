@@ -221,6 +221,7 @@ export const enqueueJob = live(async (ctx, args) => {
 	if (admission.status === 'conflict') {
 		throw new LiveError('CONFLICT', 'This submission key already belongs to different job settings.')
 	}
+	if (admission.status === 'busy') throw new LiveError('UNAVAILABLE', 'Your network has several job submissions in progress. Retry with the same submission key shortly.')
 	if (admission.status === 'visitor') throw new LiveError('FULL', 'Your job submission allowance is full. Try again in a few minutes.')
 	if (admission.status === 'source') throw new LiveError('FULL', 'The job submission allowance for your network is full. Try again in a few minutes.')
 	if (admission.status === 'fleet') throw new LiveError('FULL', 'Job submission capacity is full. Try again in a few minutes.')

@@ -1253,6 +1253,13 @@ submission or scheduled cleanup deletes expired allowance records. Cleanup
 runs every 30 minutes by default. When cleanup is disabled, an expired record
 stays until the next submission.
 
+A worker reserves at most a quarter of its configured database pool per
+source for concurrent job admission, with a minimum of one connection.
+Requests beyond that limit can retry with the same submission key. Older
+workers do not enforce the network allowance. After rolling back to old
+cleanup code, a live receipt can disappear and a same-key retry can enqueue
+the job again.
+
 ---
 
 ## How identity works

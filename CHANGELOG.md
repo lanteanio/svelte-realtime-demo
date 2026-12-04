@@ -176,6 +176,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The live connection limit tells refused visitors which capacity was reached and lets the browser retry.
 - Upload accepts multiple files through the labeled picker or drop area and explains how identical content shares a file record.
 - The home sections share a width and intro text size, and the default note colors have a visible label.
+- Readiness requires migrations `009_job_receipt_admission.sql` and `010_board_source_capacity.sql`. Job admission limits concurrent checks per source before taking a database connection. Rolling back to the old receipt cleanup can allow a retry to create a second job after its original receipt is removed.
 - Chat passive renewal follows the opening network. During the initial inventory invalid historic room names are unlinked, and appending may be refused while unattributed history could exceed 64 KiB per visitor or over 200 custom rooms remain. The after-drain rebuild reports a temporary storage-check refusal while it runs.
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.

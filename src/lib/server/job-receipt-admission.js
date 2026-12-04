@@ -7,6 +7,8 @@ export const RECEIPT_PERMIT_REJECTION = 'demos_jobs_receipt_permit'
 // The task insert verifies this permit on PostgreSQL's clock and then charges
 // the full receipt lifetime in that same transaction.
 const PERMIT_MS = 30_000
+/** @type {WeakMap<import('pg').Pool, Map<string, number>>} */
+const inFlightByPool = new WeakMap()
 
 /**
  * Reserve capacity before asking the task runner to enqueue. Reservations
@@ -17,7 +19,7 @@ const PERMIT_MS = 30_000
  * @param {import('svelte-adapter-uws-extensions/postgres').PgClient} client
  * @param {{ name: string, tenantId: string | null, idempotencyKey: string,
  *   userId: string, source: string, sessionId: string | null, input: object }} request
- * @returns {Promise<{ status: 'visitor' | 'source' | 'fleet' | 'conflict' }
+ * @returns {Promise<{ status: 'visitor' | 'source' | 'fleet' | 'conflict' | 'busy' }
  *   | { status: 'admitted', requestId: string }
  *   | { status: 'recorded', taskId: string, dedupExpiresAt: number }>}
  */
@@ -28,10 +30,23 @@ export async function admitJobReceipt(client, {
 	const visitor = sessionId
 		? createHash('sha256').update(JSON.stringify(['session', tenantId, sessionId])).digest('hex')
 		: source
-	return withReceiptLedger(client, async conn => {
-		await deleteExpired(conn)
-		return decide(conn, { scope, visitor, source, tenantId, userId, anonymous: !sessionId, input })
-	})
+	const pool = client.pool
+	let inFlight = inFlightByPool.get(pool)
+	if (!inFlight) inFlightByPool.set(pool, inFlight = new Map())
+	const sourceLimit = Math.max(1, Math.floor((pool.options.max ?? 10) / 4))
+	const active = inFlight.get(source) ?? 0
+	if (active >= sourceLimit) return { status: 'busy' }
+	inFlight.set(source, active + 1)
+	try {
+		return await withReceiptLedger(client, async conn => {
+			await deleteExpired(conn)
+			return decide(conn, { scope, visitor, source, tenantId, userId, anonymous: !sessionId, input })
+		})
+	} finally {
+		const remaining = (inFlight.get(source) ?? 1) - 1
+		if (remaining > 0) inFlight.set(source, remaining)
+		else inFlight.delete(source)
+	}
 }
 
 /**
@@ -91,7 +106,7 @@ async function decide(conn, { scope, visitor, source, tenantId, userId, anonymou
 		       FROM ${ADMISSIONS} a FULL JOIN live_receipts r ON a.scope = r.scope
 		 )
 		 SELECT occupancy.*, target.svti_tasks_id, target.dedup_expires_at,
-		        target.input::jsonb = $7::jsonb AND target.identity_version = 1
+		        target.input = $7::text AND target.identity_version = 1
 		          AND target.tenant_id IS NOT DISTINCT FROM $5 AND target.user_id = $6 AS matches
 		   FROM occupancy LEFT JOIN live_receipts target ON target.scope = $1`,
 		[scope, source, visitor, anonymous, tenantId, userId, JSON.stringify(input)]
