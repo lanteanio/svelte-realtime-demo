@@ -16,7 +16,7 @@
  * once) delivers `{ event, data }` to the sink. The sink verifies the
  * signature and LPUSHes a receipt into Redis, which the page polls. An
  * order placed with mode 'fail' makes the sink answer 500, so the
- * delivery exhausts its 3 retries and lands in the cluster-shared
+ * delivery exhausts its 3 attempts and lands in the cluster-shared
  * Redis DLQ - where the page can inspect it and replay it.
  *
  * The self-target SSRF recipe (documented in the svelte-realtime README):
@@ -47,6 +47,7 @@
 import { live, getDeadLetter, publish, replayDeadLetter } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
+import { OUTBOUND_RETRY } from '$lib/outbound-retry'
 
 const RECEIPTS_KEY = 'demos:outbound:receipts'
 const RECEIPTS_MAX = 30
@@ -96,10 +97,7 @@ export const orderEvents = live.webhooks.outbound([TOPICS.demoOutboundOrders], {
 			return false
 		}
 	},
-	// Fast demo-scale backoff (defaults are 3 attempts, 100ms..5s): a
-	// failing order exhausts ~300+600+1200ms and dead-letters within a
-	// few seconds, so the page can show the DLQ filling live.
-	retry: { attempts: 3, initialDelayMs: 300, maxDelayMs: 2000 },
+	retry: OUTBOUND_RETRY,
 	timeoutMs: 5000,
 	// Stable across retries AND leader-transition double-fires; the sink
 	// records it on every receipt so duplicates are visibly dedupable.

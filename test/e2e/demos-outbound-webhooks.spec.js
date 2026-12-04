@@ -26,7 +26,8 @@ test.describe('/demos/outbound-webhooks', () => {
 		const count = await dlqCount(page)
 		if (count === 0) await expect(page.getByTestId('ow-replay-all')).toBeDisabled()
 		else await expect(page.getByTestId('ow-replay-all')).toBeEnabled()
-		await expect(page.getByText('300 / 600 / 1200ms', { exact: false })).toBeVisible()
+		await expect(page.getByText(/up to 3 attempts including the first POST/)).toContainText('150–300 ms')
+		await expect(page.getByText(/up to 3 attempts including the first POST/)).toContainText('300–600 ms')
 		await expect(page.getByRole('link', { name: 'outbound-webhooks.js' })).toHaveAttribute(
 			'href',
 			/src\/live\/demos\/outbound-webhooks\.js$/
@@ -90,17 +91,21 @@ test.describe('/demos/outbound-webhooks', () => {
 		}
 	})
 
-	test('a failing order retries three times, dead-letters, and per-record replay re-runs the same payload', async ({ page }) => {
+	test('a failing order makes three attempts, dead-letters, and per-record replay re-runs the same payload', async ({ page }) => {
 		test.setTimeout(45_000)
 		await openOutbound(page)
 		const shortId = await placeOrder(page, 'fail')
 		// The retry window narrates itself instead of happening invisibly
 		// between polls, and the strip retires when the dead letter lands.
-		await expect(page.getByTestId('ow-retrying')).toContainText('retries are running')
+		await expect(page.getByTestId('ow-retrying')).toContainText('waiting for the delivery outcome')
 		await expect(page.getByTestId('ow-retrying')).toContainText(shortId)
 		await waitForDlq(page, shortId)
 		await expect(page.getByTestId('ow-retrying')).toHaveCount(0)
 		const firstReceipts = await waitForReceipts(page, shortId, 3)
+		expect(firstReceipts).toHaveLength(3)
+		await expect(dlqRow(page, shortId)).toContainText('attempts: 3')
+		await expect(dlqRow(page, shortId).getByTitle('Sender clock')).toBeVisible()
+		await expect(receiptRows(page, shortId).first().getByTitle('Receiver clock')).toBeVisible()
 		for (const receipt of firstReceipts) {
 			expect(receipt.text).toMatch(/\b500\b/)
 			expect(receipt.sigValid).toBe(true)

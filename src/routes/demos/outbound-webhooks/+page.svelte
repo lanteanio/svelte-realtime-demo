@@ -12,6 +12,7 @@
 	plus getDeadLetter() / replayDeadLetter() for the failure half.
 -->
 <script>
+	import { OUTBOUND_RETRY } from '$lib/outbound-retry'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { placeOrder, recentReceipts, deadLetters, replayOrders } from '$live/demos/outbound-webhooks'
 
@@ -180,17 +181,17 @@
 			{#if pendingFail}
 				<p class="text-xs text-warning" aria-live="polite" data-testid="ow-retrying">
 					delivering <span class="font-mono">{shortId(pendingFail.id)}</span> -
-					the sink answers 500, retries are running (300 / 600 / 1200ms,
-					jittered)... {Math.max(0, Math.round((nowMs - pendingFail.placedAt) / 1000))}s -
-					it dead-letters below when the budget exhausts.
+					waiting for the delivery outcome ({Math.max(0, Math.round((nowMs - pendingFail.placedAt) / 1000))}s).
 				</p>
 			{/if}
 			<p class="text-xs opacity-60">
 				Both buttons just <code>ctx.publish</code> a
 				<code>placed</code> event - the webhook declaration does the
-				rest. A failing order asks the sink to answer 500, so the
-				delivery retries (300 / 600 / 1200ms, jittered) and then
-				dead-letters.
+				rest. A failing order asks the sink to answer 500. The sender makes up to
+				{OUTBOUND_RETRY.attempts} attempts including the first POST. The two retry waits are
+				{OUTBOUND_RETRY.initialDelayMs / 2}–{OUTBOUND_RETRY.initialDelayMs} ms and
+				{OUTBOUND_RETRY.initialDelayMs}–{OUTBOUND_RETRY.initialDelayMs * 2} ms, with jitter.
+				A spent retry budget or open circuit can end delivery early.
 			</p>
 		</div>
 	</section>
@@ -204,7 +205,7 @@
 			<ul class="text-xs font-mono space-y-1" data-testid="ow-receipts">
 				{#each receipts as r, i (r.at + ':' + i)}
 					<li class="flex flex-wrap items-center gap-2" data-testid="ow-receipt-row">
-						<span class="opacity-60 w-20">{fmtTs(r.at)}</span>
+						<span class="opacity-60 w-20" title="Receiver clock">{fmtTs(r.at)}</span>
 						<span class="badge badge-ghost badge-xs">{r.event ?? '?'}</span>
 						<span class="opacity-80" data-testid="ow-receipt-order">{shortId(r.orderId)}</span>
 						<span class="badge badge-xs {r.status === 200 ? 'badge-success' : 'badge-error'}">{r.status}</span>
@@ -252,7 +253,7 @@
 			<ul class="text-xs font-mono space-y-1" data-testid="ow-dlq">
 				{#each dlqRows as r (r.id)}
 					<li class="flex flex-wrap items-center gap-2" data-testid="ow-dlq-row">
-						<span class="opacity-60 w-20">{fmtTs(r.failedAt)}</span>
+						<span class="opacity-60 w-20" title="Sender clock">{fmtTs(r.failedAt)}</span>
 						<span class="badge badge-ghost badge-xs">{r.event}</span>
 						<span class="opacity-80">{shortId(r.orderId)}</span>
 						<span class="badge badge-warning badge-xs">{r.mode}</span>
@@ -276,6 +277,9 @@
 					replayed {lastReplay.replayed} of {lastReplay.total}
 				</p>
 			{/if}
+			<p class="text-xs opacity-50">
+				The sender records a dead letter after its final attempt ends. The queue uses the sender's clock and receipts use the receiver's clock, so their times can differ across workers.
+			</p>
 			<p class="text-xs opacity-50">
 				This card is the failure half's API pair: the page reads the
 				queue with <code>getDeadLetter()</code> and replays with
