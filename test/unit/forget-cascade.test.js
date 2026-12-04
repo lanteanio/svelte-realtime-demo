@@ -115,7 +115,7 @@ test('a family that reports no count is not taken as erased', async () => {
 	assert.deepEqual(reported, ['appDemoLog'])
 })
 
-test('default family error logging redacts userId and survives non-stringifiable errors', async (t) => {
+test('default error logging redacts identities and handles unusual error messages', async (t) => {
 	const logged = []
 	t.mock.method(console, 'error', (...args) => logged.push(args))
 	const userId = '11111111-2222-3333-4444-555555555555'
@@ -125,18 +125,23 @@ test('default family error logging redacts userId and survives non-stringifiable
 		['privacyRound', async () => { throw Object.create(null) }],
 		['auctionSeller', async () => 2]
 	]
-	const { forget } = parts()
+	const { forget } = parts({ failScopes: new Map([
+		['acme', new Error(`scope failed for ${userId}`)],
+		['globex', Object.assign(new Error(), { message: 503 })]
+	]) })
 	const error = await rejection(eraseIdentity(userId, { families, scopes: SCOPES, forget }))
 	assert.equal(error?.code, 'FORGET_INCOMPLETE')
 	assert.deepEqual(error.details.left.app, ['appDemoLog', 'privacyRound'])
 	assert.deepEqual(error.details.erased.app, { auctionSeller: 2 })
-	assert.equal(error.details.erased.scopes.length, 3)
-	assert.equal(logged.length, 2)
+	assert.equal(error.details.erased.scopes.length, 1)
+	assert.equal(logged.length, 4)
 	assert.equal(logged[0][1].family, 'appDemoLog')
 	assert.equal(logged[0][1].message, 'key demos:forget:log:[redacted] timed out')
 	assert.doesNotMatch(JSON.stringify(logged), new RegExp(userId))
 	assert.equal(logged[1][1].family, 'privacyRound')
 	assert.equal(logged[1][1].message, 'non-stringifiable error')
+	assert.deepEqual(logged[2][1], { scope: 'acme', message: 'scope failed for [redacted]' })
+	assert.deepEqual(logged[3][1], { scope: 'globex', message: '503' })
 })
 
 test('a throwing onError callback does not abort the erasure cascade', async () => {

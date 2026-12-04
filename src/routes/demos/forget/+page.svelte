@@ -62,6 +62,7 @@
 		['Chat messages', 'name and id', 'the last 100 per room; messages expire 2 hours after the last post, including in an occupied room'],
 		['Board notes', 'display name', 'until the board is deleted after an hour without activity; the stress-test board is never deleted'],
 		['Board activity feed', 'display name', 'up to 200 entries per board in the replay buffer for 1 hour after the last event; open tabs keep the last 30'],
+		['Board storage, chat storage and RPC allowances for connections without a session cookie', 'a keyed digest of the network address (shared by an IPv6 /64)', 'board and chat allowances are released with their stored records; the RPC counter follows its normal 10-second window'],
 		['Board and note creation idempotency cache on other replicas', 'id and cached board or note result', 'up to 60 seconds per replica (in-memory on replicas other than the one that ran the erasure)'],
 		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],
 		['Notifications you scheduled or received', 'name and id', 'until delivered, at most 2 minutes; the activity feed keeps names in its last 50 entries'],
@@ -109,7 +110,7 @@
 
 	async function handleForget() {
 		if (busyForget || !me || identityChanged) return
-		if (!confirmDestructive("End this identity's session and erase its traces, listed account records, and framework state in every scope? Shared-list entries listed below stay until they expire.")) return
+		if (!confirmDestructive("End this identity's session and erase its traces, listed account records, and framework state in every scope? See What stays, and for how long for retained data.")) return
 		busyForget = true
 		lastError = ''
 		try {
@@ -242,10 +243,10 @@
 			<ul class="text-xs opacity-70 list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
 				<li>your trace log from step 1</li>
 				<li>your entry in the privacy demo's round of contributors</li>
-				<li>your flash-sale coupon holder record, active auction seller index and board storage ownership stamps</li>
+				<li>your flash-sale coupon holder record and active auction seller index</li>
 				<li>your submitted jobs and durable submission receipts from /demos/jobs</li>
-				<li>the link between your identity and retained chat storage reservations</li>
-				<li>your RPC rate-limit counter and cached results of chat posts, checkouts, guestbook entries and coupon claims</li>
+				<li>for connections with a session cookie, your board storage ownership stamps, your link to retained chat storage reservations, and your RPC rate-limit counter</li>
+				<li>your cached results of chat posts, checkouts, guestbook entries and coupon claims</li>
 				<li>
 					what the framework stores about you: push registrations, presence and
 					cursor entries, cached idempotent results such as the draft, webhook dead

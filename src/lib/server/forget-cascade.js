@@ -78,6 +78,9 @@ export async function eraseIdentity(userId, { families, scopes, forget, onError 
 		} catch (error) {
 			const code = /** @type {any} */ (error)?.code
 			scopesLeft.push({ tenantId, code: typeof code === 'string' && ERROR_CODE.test(code) ? code : 'FORGET_INCOMPLETE' })
+			try {
+				console.error('[forget-cascade] framework erasure failed', { scope: scopeLabel(tenantId), message: failureMessage(error, userId) })
+			} catch { /* logging must not abort erasure */ }
 		}
 	}
 
@@ -108,12 +111,16 @@ export async function eraseIdentity(userId, { families, scopes, forget, onError 
 
 /** @param {string} family @param {unknown} error @param {string} userId */
 function reportFamilyError(family, error, userId) {
+	console.error('[forget-cascade] app family erasure failed', { family, message: failureMessage(error, userId) })
+}
+
+/** @param {unknown} error @param {string} userId */
+function failureMessage(error, userId) {
 	let raw
 	try {
-		raw = error instanceof Error ? error.message : String(error)
+		raw = String(error instanceof Error ? error.message : error)
 	} catch {
 		raw = 'non-stringifiable error'
 	}
-	const message = userId ? raw.replaceAll(userId, '[redacted]') : raw
-	console.error('[forget-cascade] app family erasure failed', { family, message })
+	return userId ? raw.replaceAll(userId, '[redacted]') : raw
 }
