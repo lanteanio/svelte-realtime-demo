@@ -31,6 +31,7 @@ import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { AUCTION_LIMITS, createAuctionLots } from '$lib/server/auction-lots'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 const PUSH_EVENT = 'demos:auction:bid-request'
 
@@ -117,10 +118,10 @@ async function archive(lot, status, winner, soldPrice, ctx) {
 	for (const evictedRaw of evicted) {
 		try {
 			const dropped = JSON.parse(evictedRaw)
-			ctx.publish(TOPICS.demoAuctionsRecent, 'deleted', { id: dropped.id })
+			publishToEveryScope(ctx, TOPICS.demoAuctionsRecent, 'deleted', { id: dropped.id })
 		} catch { /* corrupt entry already gone */ }
 	}
-	ctx.publish(TOPICS.demoAuctionsRecent, 'created', record)
+	publishToEveryScope(ctx, TOPICS.demoAuctionsRecent, 'created', record)
 }
 
 function sanitizeName(s) {
@@ -156,9 +157,8 @@ export const myAuctionsState = live(async () => ({
  * removed from active and archived to the recent stream, which is how
  * every participant - the seller included - learns the outcome.
  *
- * `ctx.publish` is platform-scoped, not request-scoped, so publishing
- * after the listing RPC has returned is the same operation the crons
- * perform; nothing here depends on the RPC still being open.
+ * Publication can continue after the listing RPC returns. Each change
+ * reaches the public gallery and both tenant scopes.
  */
 async function runAuction(ctx, lot, recipientIds) {
 	const { id, startingPrice, reservePrice } = lot
@@ -183,7 +183,9 @@ async function runAuction(ctx, lot, recipientIds) {
 			// Persist the new bid into the cluster-shared lot record so a
 			// spectator joining mid-auction on any replica sees the bid via
 			// the loader, not only via subsequently-arriving live events.
-			if (await lots().update(publicLot(lot))) ctx.publish(TOPICS.demoAuctionsActive, 'updated', publicLot(lot))
+			if (await lots().update(publicLot(lot))) {
+				publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'updated', publicLot(lot))
+			}
 		} catch {
 			// NOT_FOUND, timeout, handler-error: silent. Treated as pass.
 		}
@@ -192,7 +194,7 @@ async function runAuction(ctx, lot, recipientIds) {
 	// Honor the listed duration as a minimum even when all replies land
 	// early. Without this, a single-bidder reply collapses the lot in
 	// milliseconds and reads visually as "click Bid = item sold." The
-	// per-bid `ctx.publish` already fired inside the map, so spectators
+	// per-bid publication already fired inside the map, so spectators
 	// keep watching the live waterfall + countdown while we wait here.
 	const remaining = finishAt - performance.now()
 	if (remaining > 0) {
@@ -200,7 +202,7 @@ async function runAuction(ctx, lot, recipientIds) {
 	}
 
 	if (!await lots().settle(lot)) return
-	ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
+	publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'deleted', { id })
 
 	if (lot.bids.length === 0) {
 		await archive(lot, 'no-sale', null, null, ctx)
@@ -219,7 +221,7 @@ async function runAuction(ctx, lot, recipientIds) {
 }
 
 function announceExpired(ctx, id) {
-	try { ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id }) }
+	try { publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'deleted', { id }) }
 	catch (error) { console.error('[auctions] cleanup publication failed', error?.name) }
 }
 
@@ -325,10 +327,10 @@ export const createAuction = live(async (ctx, args) => {
 		throw new LiveError('VALIDATION', `max ${MAX_ACTIVE_PER_SELLER} active lots per seller`)
 	}
 	try {
-		ctx.publish(TOPICS.demoAuctionsActive, 'created', publicLot(lot))
+		publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'created', publicLot(lot))
 		if (recipientIds.length === 0) {
 			await lots().settle(lot)
-			ctx.publish(TOPICS.demoAuctionsActive, 'deleted', { id })
+			publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'deleted', { id })
 			await archive(lot, 'no-bidders', null, null, ctx)
 			return { ok: true, status: 'no-bidders', id, soldPrice: null, winnerId: null, winnerName: null }
 		}
@@ -360,7 +362,7 @@ export async function purge(ctx) {
 	for (const raw of raws) {
 		try {
 			const lot = JSON.parse(raw)
-			ctx.publish(TOPICS.demoAuctionsRecent, 'deleted', { id: lot.id })
+			publishToEveryScope(ctx, TOPICS.demoAuctionsRecent, 'deleted', { id: lot.id })
 		} catch { /* corrupt entry already gone */ }
 	}
 	const activeCount = await redis.redis.hlen(ACTIVE_KEY)

@@ -8,12 +8,9 @@
  *  - banner: a promo banner with { enabled, text }.
  *  - dark-launch: a gradual rollout with { enabled, rolloutPct }.
  *
- * `.set(value)` publishes through the framework-owned platform, so a
- * flip reaches every connected client instantly and relays across the
- * cluster over the wired bus. Flags are cluster-consistent by
- * default: a single-entry shared replay buffer means a client that
- * connects fresh to ANY replica - including one that never set the
- * flag locally - is served the cluster-latest value on connect.
+ * `.set(value)` updates the public flag. Each change also reaches both
+ * tenant scopes. A shared replay buffer keeps the latest value available
+ * when a new visitor connects to any replica.
  *
  * The setFlag RPC validates the flag name against an allowlist and
  * the value against a per-flag schema before calling `.set`. Everyone
@@ -24,6 +21,7 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { DEMO_TENANTS } from '$lib/server/tenants'
 
 const BANNER_DEFAULT = { enabled: false, text: 'Welcome to the winter sale' }
 const DARK_LAUNCH_DEFAULT = { enabled: false, rolloutPct: 0 }
@@ -39,6 +37,7 @@ export const darkLaunch = live.flag(TOPICS.demoFlagsDarkLaunch, DARK_LAUNCH_DEFA
 const FLAGS = {
 	banner: {
 		flag: banner,
+		topic: TOPICS.demoFlagsBanner,
 		validate(value) {
 			if (!value || typeof value !== 'object') {
 				throw new LiveError('VALIDATION', 'banner value must be an object')
@@ -53,6 +52,7 @@ const FLAGS = {
 	},
 	'dark-launch': {
 		flag: darkLaunch,
+		topic: TOPICS.demoFlagsDarkLaunch,
 		validate(value) {
 			if (!value || typeof value !== 'object') {
 				throw new LiveError('VALIDATION', 'dark-launch value must be an object')
@@ -69,6 +69,11 @@ const FLAGS = {
 	}
 }
 
+function publishFlag({ flag, topic }, value) {
+	flag.set(value)
+	for (const id of DEMO_TENANTS) live.tenant(id).publish(topic, 'set', value, { seq: false })
+}
+
 /**
  * Flip a flag. Name is checked against the allowlist, the value
  * against that flag's schema, then `.set(value)` pushes the new value
@@ -79,7 +84,7 @@ export const setFlag = live(async (ctx, name, value) => {
 	if (typeof name !== 'string' || !Object.hasOwn(FLAGS, name)) throw new LiveError('VALIDATION', 'Unknown flag')
 	const entry = FLAGS[name]
 	const clean = entry.validate(value)
-	entry.flag.set(clean)
+	publishFlag(entry, clean)
 	return { name, value: clean }
 })
 
@@ -89,16 +94,15 @@ export const setFlag = live(async (ctx, name, value) => {
  * other server code can restore the demo's baseline.
  */
 export async function resetFlags() {
-	banner.set(BANNER_DEFAULT)
-	darkLaunch.set(DARK_LAUNCH_DEFAULT)
+	publishFlag(FLAGS.banner, BANNER_DEFAULT)
+	publishFlag(FLAGS['dark-launch'], DARK_LAUNCH_DEFAULT)
 	return { flags: Object.keys(FLAGS).length }
 }
 
 /**
  * Purge hook: same signature as the other demos' purge exports. Flags
  * hold no user-typed content beyond the banner text, so purging is
- * just a reset to defaults; the ctx is unused because `.set` publishes
- * through the framework-owned platform.
+ * just a reset to defaults in every gallery scope.
  */
 export async function purge() {
 	return resetFlags()

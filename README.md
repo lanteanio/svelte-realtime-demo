@@ -78,7 +78,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `arena` | Area-of-interest culling with LOD bands |
 | `shooter` | Lag-compensated hit testing |
 | `lobbies` | Room browser, ownership, share codes |
-| `tenants` | Strict per-connection tenant isolation |
+| `tenants` | Tenant-scoped scratchpad |
 | `flags` | Feature flags: flip once, everywhere |
 | `alarms` | Durable one-shot timers that survive restarts |
 | `forget` | Right to erasure in every tenant scope, with a per-surface audit. Trace bursts share a 256-visitor, 1 MiB budget with a 16-visitor share per source. Each visitor can retain up to 96 rows and 8 KiB until one hour after the first write. |
@@ -86,6 +86,10 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `ops` | The introspection dashboard |
 | `outbound-webhooks` | Sign, retry, dead-letter, replay |
 | `phases` | Attach lifecycle + atomic publish batch |
+
+Visitors with a tenant selected share the public boards, todos, phases feed,
+feature flags, auctions, flash sales, effect feeds, job status, notification activity and
+webhook delivery history. The scratchpad and alarms keep their own state per tenant.
 
 The deployment script verifies that every old trace writer has drained, then reconciles retained logs in Redis. The gauge `demo_forget_trace_cutover_complete` becomes 1 when fleet totals are available. For a manual rollout, run `node scripts/reconcile-forget-traces.mjs --begin-rollout` before replacing workers and `node scripts/reconcile-forget-traces.mjs --after-drain` once all writers use the new image, with the application's `REDIS_URL`. Re-run the latter after a Redis index is lost.
 

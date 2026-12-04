@@ -7,6 +7,7 @@ const fixture = new URL('../fixtures/handler-boundaries.js', import.meta.url).hr
 const aliases = {
 	'svelte-realtime/server': fixture,
 	'$lib/server/redis': fixture,
+	'$lib/server/tenants': new URL('../../src/lib/server/tenants.js', import.meta.url).href,
 	'$lib/server/topics': new URL('../../src/lib/server/topics.js', import.meta.url).href
 }
 const hooks = registerHooks({ resolve(specifier, context, next) {
@@ -18,7 +19,7 @@ try {
 	featureFlags = await import('../../src/live/demos/flags.js')
 } finally { hooks.deregister() }
 
-const ctx = /** @type {any} */ ({ user: { name: 'Visitor', color: '#112233' }, publish() {} })
+const ctx = /** @type {any} */ ({ user: { name: 'Visitor', color: '#112233' }, publish() {}, tenant: () => ({ publish() {} }) })
 
 test('orders persist finite totals for catalog products only', async () => {
 	writes.length = 0

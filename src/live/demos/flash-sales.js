@@ -41,6 +41,7 @@ import { flashIdempotency as idempotencyStore } from '$lib/server/demo-idempoten
 import { HOLDERS_KEY } from '$lib/server/flash-coupons'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 const PRODUCT_LOCK_MAX_WAIT_MS = 1500
 const PER_BUY_DELAY_MS = 80
@@ -246,7 +247,7 @@ export const buyProduct = live.lock(
 		for (const raw of evicted) {
 			try {
 				const dropped = JSON.parse(raw)
-				ctx.publish(TOPICS.demoFlashSales, 'deleted', { id: dropped.id })
+				publishToEveryScope(ctx, TOPICS.demoFlashSales, 'deleted', { id: dropped.id })
 			} catch { /* corrupt entry already evicted */ }
 		}
 
@@ -260,8 +261,8 @@ export const buyProduct = live.lock(
 			sold: newSold,
 			soldOut: newStock <= 0
 		}
-		ctx.publish(TOPICS.demoFlashSales, 'created', sale)
-		ctx.publish(TOPICS.demoFlashProducts, 'updated', productPayload)
+		publishToEveryScope(ctx, TOPICS.demoFlashSales, 'created', sale)
+		publishToEveryScope(ctx, TOPICS.demoFlashProducts, 'updated', productPayload)
 
 		return { ok: true, sale, product: productPayload }
 	}
@@ -310,7 +311,7 @@ export const claimCoupon = live.idempotent(
 		// claim's GET, which races this decrement and returns the pre-claim
 		// number. Publishing lets the replica that actually performed the
 		// decrement be the one that reports it.
-		ctx.publish(TOPICS.demoFlashCoupons, 'set', { poolRemaining: newPool })
+		publishToEveryScope(ctx, TOPICS.demoFlashCoupons, 'set', { poolRemaining: newPool })
 		return { ok: true, code: COUPON_CODE, poolRemaining: newPool }
 	}
 )
@@ -350,7 +351,7 @@ export const resetSale = live(async (ctx) => {
 	for (const raw of salesRaws) {
 		try {
 			const s = JSON.parse(raw)
-			ctx.publish(TOPICS.demoFlashSales, 'deleted', { id: s.id })
+			publishToEveryScope(ctx, TOPICS.demoFlashSales, 'deleted', { id: s.id })
 		} catch { /* corrupt entry already gone */ }
 	}
 	// `reset: true` is the one bit the pool number cannot carry: a claim and a
@@ -359,9 +360,9 @@ export const resetSale = live(async (ctx) => {
 	// claim was wiped" without it. The marker rides the event only - the
 	// stream's loader never returns it - so a fresh subscriber cannot mistake
 	// the resting value for a reset that concerns it.
-	ctx.publish(TOPICS.demoFlashCoupons, 'set', { poolRemaining: COUPON_POOL_INITIAL, reset: true })
+	publishToEveryScope(ctx, TOPICS.demoFlashCoupons, 'set', { poolRemaining: COUPON_POOL_INITIAL, reset: true })
 	for (const p of PRODUCTS_INITIAL) {
-		ctx.publish(TOPICS.demoFlashProducts, 'updated', {
+		publishToEveryScope(ctx, TOPICS.demoFlashProducts, 'updated', {
 			id: p.id,
 			name: p.name,
 			originalPrice: p.originalPrice,

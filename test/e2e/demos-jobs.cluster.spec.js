@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { visitor } from './visitor-sockets.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -38,12 +39,20 @@ async function enqueue(page, duration = 0.4) {
 }
 
 test.describe('cluster: /demos/jobs', () => {
-	test('enqueue and completion on replica A propagate to B; a clear on B propagates to A', async ({ browser }) => {
+	test('Acme and Globex share job creation, completion, and clear updates across replicas', async ({ browser, playwright }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			const [acme, globex] = await Promise.all([
+				visitor(playwright, INSTANCE_A, { tenant: 'acme' }),
+				visitor(playwright, INSTANCE_B, { tenant: 'globex' })
+			])
+			await Promise.all([
+				ctxA.addCookies([{ name: 'identity', value: acme.slice('identity='.length), url: INSTANCE_A }]),
+				ctxB.addCookies([{ name: 'identity', value: globex.slice('identity='.length), url: INSTANCE_B }])
+			])
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
 			await clearJobs(a)
 			await expect(b.getByTestId('jobs-list-empty')).toBeVisible()

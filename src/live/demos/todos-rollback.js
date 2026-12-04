@@ -24,11 +24,12 @@
  * was just removed.
  */
 
-import { live, LiveError } from 'svelte-realtime/server'
+import { live, LiveError, publish } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { metrics } from '$lib/server/metrics'
 import { redis } from '$lib/server/redis'
 import { createTodosStore } from '$lib/server/todos-store'
+import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { FORCED_FAIL_DELAY_MS } from './todos-rollback.shared.js'
 
 const full = metrics.counter('demo_todos_capacity_refusals_total', 'New todos refused at capacity.')
@@ -79,7 +80,7 @@ export const addTodo = live(async (ctx, { id, text, forceFail }) => {
 		throw new LiveError('FULL', 'Todos list full')
 	}
 	if (result === 'EXISTS') throw new LiveError('CONFLICT', 'Todo id already exists')
-	ctx.publish(TOPICS.demoTodos, 'created', todo)
+	publishToEveryScope(ctx, TOPICS.demoTodos, 'created', todo)
 	return todo
 })
 
@@ -88,7 +89,7 @@ export const toggleTodo = live(async (ctx, { id, forceFail }) => {
 	const todo = typeof id === 'string' ? await todos().toggle(id) : null
 	if (todo === false) throw new LiveError('CONFLICT', 'Todo changed. Try again.')
 	if (!todo) throw new LiveError('NOT_FOUND', 'Todo not found')
-	ctx.publish(TOPICS.demoTodos, 'updated', todo)
+	publishToEveryScope(ctx, TOPICS.demoTodos, 'updated', todo)
 	return todo
 })
 
@@ -97,7 +98,7 @@ export const removeTodo = live(async (ctx, { id, forceFail }) => {
 	const todo = typeof id === 'string' ? await todos().remove(id) : null
 	if (todo === false) throw new LiveError('CONFLICT', 'Todo changed. Try again.')
 	if (!todo) throw new LiveError('NOT_FOUND', 'Todo not found')
-	ctx.publish(TOPICS.demoTodos, 'deleted', todo)
+	publishToEveryScope(ctx, TOPICS.demoTodos, 'deleted', todo)
 	return todo
 })
 
@@ -105,11 +106,21 @@ export const removeTodo = live(async (ctx, { id, forceFail }) => {
 async function clearBatch(ctx) {
 	const { removed, remaining } = await todos().purge()
 	let failures = 0
-	for (const todo of removed) {
-		try { await ctx.publish(TOPICS.demoTodos, 'deleted', todo) }
-		catch { failures++ }
+	if (removed.length) {
+		// Attempt every scope even if one publisher fails. The result counts
+		// each affected row once, including asynchronous publication failures.
+		const sendHere = ctx.publish.bind(ctx)
+		const publishers = [ctx.tenantId == null ? sendHere : publish]
+		for (const id of DEMO_TENANTS) {
+			const tenant = ctx.tenant(id)
+			publishers.push(id === ctx.tenantId ? sendHere : tenant.publish.bind(tenant))
+		}
+		for (const todo of removed) {
+			const outcomes = await Promise.allSettled(publishers.map(async send => send(TOPICS.demoTodos, 'deleted', todo)))
+			if (outcomes.some(outcome => outcome.status === 'rejected')) failures++
+		}
+		purged.inc({}, removed.length)
 	}
-	if (removed.length) purged.inc({}, removed.length)
 	if (failures) missed.inc({}, failures)
 	return { cleared: removed.length, remaining, failedAnnouncements: failures }
 }

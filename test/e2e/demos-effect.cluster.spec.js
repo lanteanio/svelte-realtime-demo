@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -32,12 +33,13 @@ async function place(page, product, qty) {
 }
 
 test.describe('cluster: /demos/effect', () => {
-	test('orders fan out both directions while the leader gate emits each side effect exactly once', async ({ browser }) => {
+	test('orders fan out across tenants while the leader emits each side effect exactly once', async ({ browser }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
 			await clear(a)
 			await expectCounts(b, 0)

@@ -53,6 +53,7 @@ import { purgeExpiredTaskReceipts } from '$lib/server/task-schema'
 import { admitJobReceipt, purgeExpiredJobAdmissions, RECEIPT_MS, RECEIPT_PERMIT_REJECTION } from '$lib/server/job-receipt-admission'
 import { sourceDigestOf } from '$lib/server/rpc-budget-key'
 import { sessionOf } from '$lib/server/session-revocation'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 const VALID_MODES = new Set(['succeed', 'fail-once', 'fail-always'])
 const TASK_NAME = 'simulate-work'
@@ -241,8 +242,8 @@ export const enqueueJob = live(async (ctx, args) => {
 	// The receipt is already committed. A failed view refresh must not
 	// discard it; the ordinary jobs ticker will refresh both streams.
 	try {
-		await ctx.publish(TOPICS.demoJobsList, 'set', await readJobs())
-		await ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
+		publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', await readJobs())
+		publishToEveryScope(ctx, TOPICS.demoJobsStats, 'set', await readStats())
 	} catch { /* the periodic publisher retries */ }
 	return { ok: true, ...receipt }
 })
@@ -272,7 +273,7 @@ export const forceTakeover = live(async (ctx, taskId) => {
 	}
 	const takenOver = await tasks.takeover(taskId)
 	if (takenOver) {
-		ctx.publish(TOPICS.demoJobsList, 'set', await readJobs())
+		publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', await readJobs())
 	}
 	return { ok: true, takenOver }
 })
@@ -286,8 +287,8 @@ export const forceTakeover = live(async (ctx, taskId) => {
 export const clearJobs = live(async (ctx) => {
 	requireAvailable()
 	await pgClient.query(`DELETE FROM ${TASKS_TABLE} WHERE name = $1`, [TASK_NAME])
-	ctx.publish(TOPICS.demoJobsList, 'set', [])
-	ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
+	publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', [])
+	publishToEveryScope(ctx, TOPICS.demoJobsStats, 'set', await readStats())
 	return { ok: true }
 })
 
@@ -302,8 +303,8 @@ export async function purge(ctx) {
 	const res = await pgClient.query(`DELETE FROM ${TASKS_TABLE} WHERE name = $1`, [TASK_NAME])
 	const deletedReceipts = await purgeExpiredTaskReceipts(pgClient)
 	await purgeExpiredJobAdmissions(pgClient)
-	ctx.publish(TOPICS.demoJobsList, 'set', [])
-	ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
+	publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', [])
+	publishToEveryScope(ctx, TOPICS.demoJobsStats, 'set', await readStats())
 	return { deleted: res?.rowCount ?? 0, deletedReceipts }
 }
 
@@ -342,6 +343,6 @@ export const jobsStats = live.stream(
  */
 export const refreshTick = live.cron('* * * * * *', TOPICS.demoJobsList, async (ctx) => {
 	if (!postgresAvailable()) return
-	ctx.publish(TOPICS.demoJobsList, 'set', await readJobs())
-	ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
+	publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', await readJobs())
+	publishToEveryScope(ctx, TOPICS.demoJobsStats, 'set', await readStats())
 })

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const RUN = `cluster-${Date.now()}`
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -29,12 +30,13 @@ async function list(seller, item, { reserve = 15, duration = 3 } = {}) {
 }
 
 test.describe('cluster: /demos/auctions', () => {
-	test('a bid pushed from replica A to B updates both waterfalls and closes sold everywhere', async ({ browser }) => {
+	test('a bid pushed across replica and tenant boundaries updates both waterfalls and settles', async ({ browser }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
 			await waitForBidder(a)
 			const item = `lot-${RUN}-sold`
@@ -52,6 +54,7 @@ test.describe('cluster: /demos/auctions', () => {
 				const recent = page.getByTestId('recent-item').filter({ hasText: item })
 				await expect(recent.getByTestId('recent-status')).toHaveText('sold', { timeout: 15_000 })
 				await expect(recent.getByTestId('recent-price')).toHaveText('$42')
+				await expect(page.getByTestId('active-card').filter({ hasText: item })).toHaveCount(0)
 			}
 			await expect(card.getByTestId('inbox-card-outcome')).toContainText('You won')
 		} finally {

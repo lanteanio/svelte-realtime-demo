@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { NOTIFICATION_QUEUE_LIMITS } from '../../src/lib/server/notification-queue.js'
+import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers() {
 	const calls = { activity: [], published: [], failures: [], refusals: [], lookups: [], pushes: [], queued: [] }
@@ -37,6 +38,7 @@ async function handlers() {
 		registry: { instanceId: 'worker-one', lookup: async id => { calls.lookups.push(id); return { instanceId: 'worker-one' } } },
 		metrics: { counter: name => ({ inc: value => (name.includes('refusals') ? calls.refusals : calls.failures).push(value) }) },
 		createNotificationQueue: () => queue,
+		publishToEveryScope,
 		redis: { redis: {
 			// Direct hash commands only exist so that a handler bypassing the
 			// queue still runs, and fails on its outcome rather than here.
@@ -83,7 +85,11 @@ async function handlers() {
 		delayActivity: gate => { activityGate = gate },
 		failActivityWrites: (n, error = activityError) => { failedActivityWrites = n; activityError = error },
 		dismiss: () => { pushResult = { ack: 'dismiss' } },
-		ctx: { user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, publish: (...args) => calls.published.push(args) },
+		ctx: {
+			user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' },
+			publish: (...args) => calls.published.push(args),
+			tenant: () => ({ publish() {} })
+		},
 		args: { recipientId: 'b2222222-2222-4222-8222-222222222222', recipientName: 'Recipient', text: 'Hello', scheduleSec: 0 }
 	}
 }

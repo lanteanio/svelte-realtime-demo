@@ -51,6 +51,7 @@ import { TOPICS } from '$lib/server/topics'
 import { leader, redis, registry } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
 import { createNotificationQueue } from '$lib/server/notification-queue'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 const PUSH_TIMEOUT_MS = 8000
 const ACTIVITY_CAP = 50
@@ -141,10 +142,10 @@ async function appendActivity(entry, ctx) {
 	for (const evictedRaw of evicted) {
 		try {
 			const dropped = JSON.parse(evictedRaw)
-			ctx.publish(TOPICS.demoNotificationsActivity, 'deleted', { id: dropped.id })
+			publishToEveryScope(ctx, TOPICS.demoNotificationsActivity, 'deleted', { id: dropped.id })
 		} catch { /* corrupt entry already evicted */ }
 	}
-	ctx.publish(TOPICS.demoNotificationsActivity, 'created', entry)
+	publishToEveryScope(ctx, TOPICS.demoNotificationsActivity, 'created', entry)
 }
 
 /**
@@ -261,7 +262,7 @@ export async function purge(ctx) {
 	for (const raw of activityRaws) {
 		try {
 			const entry = JSON.parse(raw)
-			ctx.publish(TOPICS.demoNotificationsActivity, 'deleted', { id: entry.id })
+			publishToEveryScope(ctx, TOPICS.demoNotificationsActivity, 'deleted', { id: entry.id })
 		} catch { /* corrupt entry already gone */ }
 	}
 	return { scheduled: scheduled.length, activity: activityRaws.length }

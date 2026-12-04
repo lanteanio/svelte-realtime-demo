@@ -335,7 +335,7 @@ declare module "$live/demos/phases" {
   import type { CurrentReadable } from 'svelte-realtime/client';
 
   export const postTwo: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "VALIDATION";
+  export type ErrorCode = "UNAVAILABLE" | "VALIDATION";
   export const feed: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const empty: CurrentReadable<undefined>;
 }

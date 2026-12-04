@@ -44,7 +44,7 @@
  * dedupable.
  */
 
-import { live, getDeadLetter, replayDeadLetter } from 'svelte-realtime/server'
+import { live, getDeadLetter, publish, replayDeadLetter } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
 
@@ -119,7 +119,8 @@ export const placeOrder = live(async (ctx, mode) => {
 		mode: mode === 'fail' ? 'fail' : 'ok',
 		at: Date.now()
 	}
-	ctx.publish(TOPICS.demoOutboundOrders, 'placed', order)
+	// Only the bare topic is a webhook source. Every scope uses the same sink.
+	publish(TOPICS.demoOutboundOrders, 'placed', order)
 	return order
 })
 

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 
 // Cross-replica coverage for /demos/flags: two tabs forced onto DIFFERENT
 // SO_REUSEPORT replicas (instance A vs instance B) against shared Redis +
@@ -62,15 +63,20 @@ test.describe('cluster: /demos/flags cross-replica', () => {
 		}
 	})
 
-	test('a flag set on replica A re-renders a live subscriber on replica B, both directions', async ({ browser }) => {
+	test('a flag re-renders live subscribers in different tenant scopes, both directions', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
+			const topicsA = captureAttachedTopics(a)
+			const topicsB = captureAttachedTopics(b)
 			await openAt(a, INSTANCE_A)
 			await openAt(b, INSTANCE_B)
+			expect(topicsA).toContain('@t/acme/demos:flags:banner')
+			expect(topicsB).toContain('@t/globex/demos:flags:banner')
 			const original = await a.getByTestId('fl-banner-text').inputValue()
 
 			const tag = `xreplica-${RUN}`
@@ -96,11 +102,12 @@ test.describe('cluster: /demos/flags cross-replica', () => {
 		}
 	})
 
-	test('a fresh connect to replica B is served the cluster-latest value set on A', async ({ browser }) => {
+	test('a fresh tenant connection on replica B receives the cluster-latest value set on A', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const a = await ctxA.newPage()
 		try {
+			await setSessionTenant(a, 'acme')
 			await openAt(a, INSTANCE_A)
 			const original = await a.getByTestId('fl-banner-text').inputValue()
 
@@ -115,6 +122,7 @@ test.describe('cluster: /demos/flags cross-replica', () => {
 			const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 			try {
 				const b = await ctxB.newPage()
+				await setSessionTenant(b, 'globex')
 				await openAt(b, INSTANCE_B)
 				await expect(b.getByTestId('fl-promo-banner')).toContainText(tag, { timeout: 10_000 })
 				await expect(b.getByTestId('fl-banner-toggle')).toBeChecked()

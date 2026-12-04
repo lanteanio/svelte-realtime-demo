@@ -31,6 +31,7 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis, leader } from '$lib/server/redis'
+import { publishToEveryScope } from '$lib/server/tenants'
 
 const FEED_CAP = 30
 
@@ -61,10 +62,10 @@ async function appendCapped(key, topic, entry, ctx) {
 	for (const evictedRaw of evicted) {
 		try {
 			const dropped = JSON.parse(evictedRaw)
-			ctx.publish(topic, 'deleted', { id: dropped.id })
+			publishToEveryScope(ctx, topic, 'deleted', { id: dropped.id })
 		} catch { /* corrupt entry already evicted */ }
 	}
-	ctx.publish(topic, 'created', entry)
+	publishToEveryScope(ctx, topic, 'created', entry)
 }
 
 async function readList(key) {
@@ -125,7 +126,7 @@ export async function purge(ctx) {
 		for (const raw of raws) {
 			try {
 				const e = JSON.parse(raw)
-				ctx.publish(topic, 'deleted', { id: e.id })
+				publishToEveryScope(ctx, topic, 'deleted', { id: e.id })
 			} catch { /* corrupt entry already gone */ }
 		}
 	}
@@ -184,14 +185,9 @@ export const orderEffects = live.effect(
 			ts: Date.now()
 		}
 
-		// platform here is the framework's wrapped platform; appendCapped
-		// uses ctx.publish via the platform's publish path. From svelte-
-		// realtime 0.5.6 the bus configured via configureCron({ bus }) in
-		// hooks.ws.js is the single declaration of cluster intent, and the
-		// framework auto-wraps the reactive seam's publish through it, so
-		// the audit / notification frames here relay to every replica
-		// without any per-handler bus.wrap call.
-		const ctx = { publish: (t, ev, d) => platform.publish(t, ev, d) }
+		// The watcher runs from the bare orders topic. Its output streams
+		// reach the public copy and both tenant scopes.
+		const ctx = { publish: (topic, event, data) => platform.publish(topic, event, data), tenant: live.tenant }
 		await appendCapped(AUDIT_KEY, TOPICS.demoEffectAudit, auditEntry, ctx)
 		await appendCapped(NOTIF_KEY, TOPICS.demoEffectNotifications, notification, ctx)
 	}

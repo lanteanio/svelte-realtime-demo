@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { DEMO_TENANTS, publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 // Evaluate the real module with its imports replaced. The store's scripts
 // run against real Redis in test/redis/todos-store.test.js; here they
@@ -32,6 +33,8 @@ async function todosModule({ addOutcome = 'OK', toggled = null, removed = null, 
 		TOPICS: { demoTodos: 'todos' },
 		redis,
 		createTodosStore: () => store,
+		DEMO_TENANTS,
+		publishToEveryScope,
 		FORCED_FAIL_DELAY_MS: 0
 	}
 	let source = readFileSync(new URL('../../src/live/demos/todos-rollback.js', import.meta.url), 'utf8')
@@ -44,7 +47,7 @@ async function todosModule({ addOutcome = 'OK', toggled = null, removed = null, 
 	try {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	const ctx = { publish: (...args) => calls.published.push(args) }
+	const ctx = { publish: (topic, event, data) => calls.published.push([topic, event, data]), tenant: () => ({ publish() {} }) }
 	return { module, calls, ctx }
 }
 
@@ -102,11 +105,14 @@ test('adding a duplicate ID leaves the existing item alone and publishes nothing
 test('purge continues publishing after a delivery failure and exposes the result', async () => {
 	const { module, calls } = await todosModule({ purged: [{ id: 'a' }, { id: 'b' }], remaining: 2 })
 	const attempts = []
-	const ctx = { async publish(_topic, _event, item) {
-		attempts.push(item.id)
-		if (item.id === 'a') throw Error('injected delivery failure')
-	} }
+	const ctx = {
+		async publish(_topic, _event, item) {
+			attempts.push(['public', item.id])
+			if (item.id === 'a') throw Error('injected delivery failure')
+		},
+		tenant: id => ({ publish: (_topic, _event, item) => attempts.push([id, item.id]) })
+	}
 	assert.deepEqual(await module.clearAll(ctx), { cleared: 2, remaining: 2, failedAnnouncements: 1 })
-	assert.deepEqual(attempts, ['a', 'b'])
+	assert.deepEqual(attempts, [['public', 'a'], ['acme', 'a'], ['globex', 'a'], ['public', 'b'], ['acme', 'b'], ['globex', 'b']])
 	assert.deepEqual(calls.metrics, [['demo_todos_purged_rows_total', 2], ['demo_todos_deletion_publish_failures_total', 1]])
 })

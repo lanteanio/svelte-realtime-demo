@@ -28,17 +28,23 @@
  * `postTwo` is therefore structured so the claim "a throw drops every
  * buffered publish" is exactly true end to end: all validation (the
  * deliberate midway failure) runs first, across a real await boundary,
- * and the Redis writes happen only after the last possible throw - so
- * a failed call leaves neither a partial publish trail NOR a partial
- * list.
+ * and the Redis writes run only after validation. If Redis rejects the
+ * append, the collector discards its pending events.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
+import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 
 const FEED_KEY = 'demos:phases:feed'
 const FEED_MAX = 10
+const APPEND_PAIR = `
+	redis.call('LPUSH', KEYS[1], ARGV[2], ARGV[3])
+	local evicted = redis.call('LRANGE', KEYS[1], ARGV[1], -1)
+	redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[1]) - 1)
+	return evicted
+`
 
 function makeEntry(label, half) {
 	return { id: crypto.randomUUID(), label, half, at: Date.now() }
@@ -83,34 +89,47 @@ export const feed = live.stream(
 export const postTwo = live(async (ctx, failMidway) => {
 	const first = makeEntry('first half', 1)
 	const second = makeEntry('second half', 2)
-	return ctx.batch(async () => {
-		ctx.publish(TOPICS.demoPhasesFeed, 'created', first)
+	const events = []
+	const pair = await ctx.batch(async () => {
+		function announce(event, data) {
+			ctx.publish(TOPICS.demoPhasesFeed, event, data)
+			events.push({ topic: TOPICS.demoPhasesFeed, event, data })
+		}
+		announce('created', first)
 		// A real await boundary between the two publishes. Bare
 		// ctx.publish would have flushed `first` to the wire here.
 		await new Promise((resolve) => setTimeout(resolve, 25))
 		if (failMidway) {
 			throw new LiveError('VALIDATION', 'midway failure - nothing above was published')
 		}
-		ctx.publish(TOPICS.demoPhasesFeed, 'created', second)
-		// Storage last, after the final throw site. LPUSH newest-first
-		// (multi-value LPUSH leaves the LAST argument at the head, so
-		// passing first-then-second puts `second` on top); LRANGE
-		// captures what LTRIM is about to evict so subscribers get a
-		// 'deleted' for each (buffered into this same batch).
-		const pipeline = redis.redis.multi()
-		pipeline.lpush(FEED_KEY, JSON.stringify(first), JSON.stringify(second))
-		pipeline.lrange(FEED_KEY, FEED_MAX, -1)
-		pipeline.ltrim(FEED_KEY, 0, FEED_MAX - 1)
-		const results = await pipeline.exec()
-		const evicted = /** @type {string[]} */ (results?.[1]?.[1] ?? [])
+		announce('created', second)
+		// The list stores newest-first. The atomic append returns any rows
+		// evicted by the cap so their deletions join this same batch.
+		let evicted
+		try {
+			evicted = /** @type {string[]} */ (await redis.redis.eval(
+				APPEND_PAIR, 1, FEED_KEY, FEED_MAX, JSON.stringify(first), JSON.stringify(second)
+			))
+		} catch {
+			throw new LiveError('UNAVAILABLE', 'The phase feed could not store the pair.')
+		}
 		for (const raw of evicted) {
 			try {
 				const dropped = JSON.parse(raw)
-				ctx.publish(TOPICS.demoPhasesFeed, 'deleted', { id: dropped.id })
+				announce('deleted', { id: dropped.id })
 			} catch { /* corrupt entry already evicted */ }
 		}
 		return { first, second }
 	})
+	// Explicit cross-scope publishers do not participate in ctx.batch.
+	// Mirror only after it commits, and keep the pair in one batch per scope.
+	if (ctx.tenantId != null) ctx.platform.publishBatched(events)
+	for (const id of DEMO_TENANTS) {
+		if (id === ctx.tenantId) continue
+		const tenant = ctx.tenant(id)
+		for (const { topic, event, data } of events) tenant.publish(topic, event, data)
+	}
+	return pair
 })
 
 /**
@@ -124,7 +143,7 @@ export async function purge(ctx) {
 	for (const raw of raws) {
 		try {
 			const entry = JSON.parse(raw)
-			ctx.publish(TOPICS.demoPhasesFeed, 'deleted', { id: entry.id })
+			publishToEveryScope(ctx, TOPICS.demoPhasesFeed, 'deleted', { id: entry.id })
 			dropped++
 		} catch { /* corrupt entry already gone */ }
 	}

@@ -31,6 +31,7 @@ async function load({
 		RECEIPT_MS: 10 * 60 * 1000,
 		RECEIPT_PERMIT_REJECTION: 'demos_jobs_receipt_permit',
 		sourceDigestOf: visitor => visitor.source,
+		publishToEveryScope: (ctx, ...args) => ctx.publish(...args),
 		sessionOf: visitor => visitor.session ?? null,
 		admitJobReceipt: async (_client, request) => {
 			calls.admissionArgs.push(request)

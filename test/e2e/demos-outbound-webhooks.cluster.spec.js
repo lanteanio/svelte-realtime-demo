@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
+import { setSessionTenant } from './tenants-helpers.js'
 import {
 	dlqCount,
 	openOutbound,
@@ -23,6 +24,7 @@ async function openPair(browser) {
 	const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 	const a = await ctxA.newPage()
 	const b = await ctxB.newPage()
+	await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 	await Promise.all([
 		openOutbound(a, `${INSTANCE_A}/demos/outbound-webhooks`),
 		openOutbound(b, `${INSTANCE_B}/demos/outbound-webhooks`)
@@ -31,7 +33,7 @@ async function openPair(browser) {
 }
 
 test.describe('cluster: /demos/outbound-webhooks', () => {
-	test('orders from either replica produce shared signed receipts and one shared DLQ record', async ({ browser }) => {
+	test('orders from either tenant produce shared signed receipts and a single DLQ record', async ({ browser }) => {
 		test.setTimeout(45_000)
 		const pair = await openPair(browser)
 		try {

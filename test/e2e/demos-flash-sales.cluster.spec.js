@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -31,13 +32,14 @@ async function tally(page, id) {
 }
 
 test.describe('cluster: /demos/flash-sales', () => {
-	test('simultaneous replica stress sells exactly five shared units with no oversell', async ({ browser }) => {
+	test('visitors in two tenant scopes share stock, sales and coupon updates', async ({ browser }) => {
 		test.setTimeout(45_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
 			await reset(a)
 			await expect(b.getByTestId('product-stock-phone')).toHaveText('5 / 5 left')
@@ -74,6 +76,12 @@ test.describe('cluster: /demos/flash-sales', () => {
 				await expect(page.getByTestId('product-sold-phone')).toHaveText('sold: 5')
 				await expect(page.getByTestId('sales-row')).toHaveCount(5)
 			}
+			await a.getByTestId('coupon-claim').click()
+			await expect(b.getByTestId('coupon-pool')).toHaveText('49')
+			await reset(b)
+			await expect(a.getByTestId('sales-row')).toHaveCount(0)
+			await expect(a.getByTestId('product-stock-phone')).toHaveText('5 / 5 left')
+			await expect(a.getByTestId('coupon-pool')).toHaveText('50')
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
 		}

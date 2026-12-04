@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 // Cross-replica coverage for /demos/notifications: two tabs forced onto
 // DIFFERENT SO_REUSEPORT replicas (instance A vs instance B) against shared
@@ -44,13 +45,14 @@ async function selectRecipient(a, bId) {
 test.describe('cluster: /demos/notifications cross-replica', () => {
 	test.skip(!process.env.INSTANCE_B, 'requires INSTANCE_B (two instances on shared Redis/Postgres)')
 
-	test('a push handled on replica A reaches B on replica B; Got it routes delivered back to A', async ({ browser }) => {
+	test('a targeted push crosses replicas while its gallery activity reaches both tenant scopes', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await openAt(a, INSTANCE_A)
 			await openAt(b, INSTANCE_B)
 			const bId = await getMyId(b)

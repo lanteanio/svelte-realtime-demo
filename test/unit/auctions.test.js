@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { AUCTION_LIMITS } from '../../src/lib/server/auction-lots.js'
+import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 // Evaluate the real module with its imports replaced. The lot store's
 // scripts run against real Redis in test/redis/auction-lots.test.js; here
@@ -35,6 +36,7 @@ async function auctionsModule({ listed = true, updated = true, reply = { pass: t
 		TOPICS: { demoAuctionsActive: 'active', demoAuctionsRecent: 'recent' },
 		redis,
 		createAuctionLots: () => lots,
+		publishToEveryScope,
 		AUCTION_LIMITS
 	}
 	let source = readFileSync(new URL('../../src/live/demos/auctions.js', import.meta.url), 'utf8')
@@ -47,7 +49,11 @@ async function auctionsModule({ listed = true, updated = true, reply = { pass: t
 	try {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	const ctx = { user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Seller', color: '#112233' }, publish: (...args) => calls.published.push(args) }
+	const ctx = {
+		user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Seller', color: '#112233' },
+		publish: (...args) => calls.published.push(args),
+		tenant: () => ({ publish() {} })
+	}
 	return { module, calls, ctx }
 }
 
