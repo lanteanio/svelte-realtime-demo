@@ -383,7 +383,7 @@ export function parseArguments(argv) {
 		const flag = equals < 0 ? arg : arg.slice(0, equals)
 		if (flag === '--scenario' || flag === '--report') {
 			const value = equals < 0 ? argv[++index] : arg.slice(equals + 1)
-			if (!value) throw new InputError(`${flag} needs a value`)
+			if (!value || (equals < 0 && value.startsWith('--'))) throw new InputError(`${flag} needs a value`)
 			if (flag === '--report') options.report = value
 			else options.scenarios.push(value)
 		} else if (arg === '--keep') {

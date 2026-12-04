@@ -1072,13 +1072,16 @@ test('invalid command-line arguments preserve existing reports', (t) => {
 	const script = join(root, 'scripts', 'qualify-candidates.mjs')
 	const defaultReport = join(dir, 'qualification-report.json')
 	const customReport = join(dir, 'custom-report.json')
+	const flagNamedReport = join(dir, '--keep')
 	const previous = JSON.stringify({ ok: true })
 	writeFileSync(defaultReport, previous)
 	writeFileSync(customReport, previous)
+	writeFileSync(flagNamedReport, previous)
 
 	for (const args of [
 		['candidates.json', '--unknown'],
-		['candidates.json', '--report', customReport, '--unknown']
+		['candidates.json', '--report', customReport, '--unknown'],
+		['candidates.json', '--report', '--keep']
 	]) {
 		const result = spawnSync(process.execPath, [script, ...args], {
 			cwd: dir,
@@ -1089,6 +1092,7 @@ test('invalid command-line arguments preserve existing reports', (t) => {
 		assert.match(result.stderr, /Usage:/)
 		assert.equal(readFileSync(defaultReport, 'utf8'), previous)
 		assert.equal(readFileSync(customReport, 'utf8'), previous)
+		assert.equal(readFileSync(flagNamedReport, 'utf8'), previous)
 	}
 })
 
@@ -1124,7 +1128,7 @@ test('a refused run removes a previous report at the target path', (t) => {
 	const validFile = join(dir, 'valid.json')
 	writeFileSync(validFile, JSON.stringify({ schemaVersion: 1, packages }))
 	writeFileSync(report, JSON.stringify({ ok: true }))
-	const badScenario = spawnSync(process.execPath, [script, validFile, '--scenario', 'no-such-scenario', '--report', report], {
+	const badScenario = spawnSync(process.execPath, [script, validFile, '--scenario', 'e2e-cluter', '--report', report], {
 		encoding: 'utf8',
 		timeout: 30_000
 	})
