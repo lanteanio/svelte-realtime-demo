@@ -118,7 +118,7 @@
 	<header>
 		<h1 class="page-title mt-2">Ops: the introspection dashboard</h1>
 		<p class="text-sm opacity-70 mt-1">
-			One <code>introspect()</code> call returns the server's entire
+			One <code>introspect()</code> call returns the answering worker's
 			live dispatch state - counts only, PII-free by design (no user
 			ids, no presence rosters, no handler paths, no topic names).
 			This page polls it every 3 seconds while the tab is visible.
@@ -164,27 +164,25 @@
 					<dd class="font-bold tabular-nums text-lg" data-testid="ops-inflight">{count(snap?.inFlight)}</dd>
 				</div>
 				<div>
-					<dt class="opacity-60">active topics</dt>
+					<dt class="opacity-60">active stream topics</dt>
 					<dd class="font-bold tabular-nums text-lg" data-testid="ops-topics-active">{count(snap?.topics?.active)}</dd>
 				</div>
 				<div>
-					<dt class="opacity-60">subscribers</dt>
+					<dt class="opacity-60">stream subscriptions</dt>
 					<dd class="font-bold tabular-nums text-lg" data-testid="ops-topics-subscribers">{count(snap?.topics?.subscribers)}</dd>
 				</div>
 			</dl>
 			{#if replica}
 				<p class="text-xs opacity-50" data-testid="ops-replica-note">
-					These are one worker's local counts. On a multi-replica
-					deploy each reconnect can land on a different replica, so the
-					numbers jump between refreshes - only the leader runs the
-					crons, and connections/RSS are per-process. The replica id
-					above tells you which worker answered.
+					These are one worker's local counts. A reconnect can land on a different replica.
+					Connections include this dashboard's socket. The stream counters count live stream memberships.
+					The presence badge uses its own subscription, and this dashboard reads through RPCs.
 				</p>
 			{/if}
 			{#if snap && !snap.transport}
 				<p class="text-xs opacity-50" data-testid="ops-transport-missing">
 					Transport snapshot unavailable (older adapter or before
-					<code>init</code>) - connection count reads 0.
+					<code>init</code>).
 				</p>
 			{/if}
 			{#if lastError}
@@ -218,6 +216,9 @@
 					<p class="text-xs opacity-50 pt-1" data-testid="ops-handlers-modifiers">
 						modifiers: deprecated {modifiers.deprecated} / rate-limited {modifiers.rateLimited}
 						/ idempotent {modifiers.idempotent} / volatile {modifiers.volatile}
+					</p>
+					<p class="text-xs opacity-60" data-testid="ops-handler-note">
+						Modifier counts cover the handlers this worker has loaded. Lazy handlers join the counts when their module loads.
 					</p>
 				{/if}
 			</div>

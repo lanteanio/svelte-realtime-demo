@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
+import { openAlarms } from './alarms-helpers.js'
 import {
 	dlqState,
 	expectDlqConsistent,
@@ -39,6 +40,7 @@ test.describe('cluster: /demos/ops', () => {
 			for (const page of [pair.a, pair.b]) {
 				expect(await integer(page, 'ops-connections')).toBeGreaterThanOrEqual(1)
 				await expect(page.getByTestId('ops-replica-note')).toContainText("one worker's local counts")
+				await expect(page.getByTestId('ops-handler-note')).toContainText('this worker has loaded')
 			}
 			expect(await integer(pair.a, 'ops-handlers-total')).toBe(await integer(pair.b, 'ops-handlers-total'))
 			// Per-kind counts are NOT equal across replicas by construction: a
@@ -57,6 +59,24 @@ test.describe('cluster: /demos/ops', () => {
 				expect(kindsB[kind], `${kind} beyond A's lazy slack`).toBeLessThanOrEqual(kindsA[kind] + (kindsA.lazy ?? 0))
 			}
 			expect(await expectDlqConsistent(pair.a)).toEqual(await expectDlqConsistent(pair.b))
+		} finally {
+			await Promise.allSettled([pair.ctxA.close(), pair.ctxB.close()])
+		}
+	})
+
+	test('a live stream changes the dispatch counters only on its own replica', async ({ browser }) => {
+		test.skip(!DISTINCT_TARGETS, 'the scope comparison requires distinct replicas')
+		const pair = await openPair(browser)
+		try {
+			const counter = 'ops-topics-subscribers'
+			const baselineA = await integer(pair.a, counter)
+			const baselineB = await integer(pair.b, counter)
+			const watch = await pair.ctxA.newPage()
+			await openAlarms(watch, `${INSTANCE_A}/demos/alarms`)
+			await expect.poll(() => integer(pair.a, counter)).toBeGreaterThan(baselineA)
+			await expect.poll(() => integer(pair.b, counter)).toBe(baselineB)
+			await watch.close()
+			await expect.poll(() => integer(pair.a, counter)).toBe(baselineA)
 		} finally {
 			await Promise.allSettled([pair.ctxA.close(), pair.ctxB.close()])
 		}
