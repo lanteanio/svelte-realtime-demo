@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { WebSocket } from 'ws'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { CHAT_ROOM_LIMITS } from '../../src/lib/server/chat-rooms.js'
-import { waitForWS } from './helpers.js'
+import { contrastOfComputed, waitForWS } from './helpers.js'
 import { connect } from './visitor-sockets.js'
 import { callRpc } from './ws-rpc.js'
 import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
@@ -101,7 +101,14 @@ test.describe('/demos/chat picker', () => {
 test.describe('/demos/chat/[roomId]', () => {
 	test('private room denies the subscribe and disables every send affordance', async ({ page }) => {
 		await page.goto('/demos/chat/private')
-		await expect(page.getByTestId('forbidden-banner')).toBeVisible({ timeout: 10_000 })
+		const banner = page.getByTestId('forbidden-banner')
+		await expect(banner).toBeVisible({ timeout: 10_000 })
+		const [text, background] = await banner.getByText('This room is members-only.', { exact: false }).evaluate(el => [
+			getComputedStyle(el).color,
+			getComputedStyle(el.closest('[role="alert"]')).backgroundColor
+		])
+		expect(contrastOfComputed(text, background)).toBeGreaterThanOrEqual(4.5)
+		await expect(page.getByText('Open this page in two tabs', { exact: false })).toHaveCount(0)
 		await expect(page.getByTestId('send-button')).toBeDisabled()
 		await expect(page.getByTestId('retry-five-button')).toBeDisabled()
 		await expect(page.getByTestId('message-input')).toBeDisabled()

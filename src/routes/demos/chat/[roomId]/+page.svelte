@@ -98,7 +98,7 @@
 	}
 </script>
 
-<div class="max-w-3xl mx-auto p-8 space-y-4">
+<div class="max-w-2xl mx-auto p-8 space-y-4">
 	<header class="flex items-center justify-between">
 		<div>
 			<a href="/demos/chat" class="link link-hover text-sm opacity-60">&larr; Rooms</a>
@@ -112,10 +112,10 @@
 	</header>
 
 	{#if denied}
-		<div class="alert alert-error" data-testid="forbidden-banner">
+		<div class="alert border border-error bg-base-200 text-base-content" role="alert" data-testid="forbidden-banner">
 			<div>
 				<div class="font-semibold">Forbidden</div>
-				<div class="text-xs opacity-80">
+				<div class="text-sm">
 					This room is members-only. The server denied the
 					subscribe with <code>FORBIDDEN</code>.
 				</div>
@@ -235,6 +235,7 @@
 		</button>
 	</form>
 
+	{#if !blocked}
 	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
 		<p>
 			Server: <code>chat = live.room()</code> with topic
@@ -257,4 +258,5 @@
 			</p>
 		{/if}
 	</aside>
+	{/if}
 </div>
