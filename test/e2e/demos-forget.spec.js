@@ -44,6 +44,7 @@ test.describe('/demos/forget', () => {
 			'Chat messages',
 			'Board notes',
 			'Board activity feed',
+			'Board storage network allowance',
 			'Board and note creation idempotency cache on other replicas',
 			'Auction lots and bids',
 			'Flash-sale purchases',

@@ -8,15 +8,17 @@ import { sessionOf } from '$lib/server/session-revocation'
 export function boardOwnerBinding(ctx) {
 	const visitor = ctx.ws.getUserData()
 	const sid = sessionOf(visitor)
-	const source = sid ? null : sourceDigestOf(visitor)
+	const source = sourceDigestOf(visitor)
 	function checkLocal() {
 		if (!ctx.user?.id || visitor.id !== ctx.user.id || (!sid && (visitor.anonymous !== true || !source)) || sessionRevocation.refuses(ctx.ws)) {
 			throw new LiveError('UNAUTHENTICATED', 'Your session has ended.')
 		}
 	}
 	checkLocal()
+	if (!source) throw new LiveError('UNAVAILABLE', 'Board storage allowance is unavailable. Try again.')
 	return {
 		ownerId: sid ? ctx.user.id : anonymousSourceUuid(source, 'board-capacity'),
+		sourceId: anonymousSourceUuid(source, 'board-capacity-source'),
 		async verifyActive() {
 			checkLocal()
 			if (!sid) return

@@ -76,4 +76,11 @@ Deletion undo uses `004_note_deletion_undo.sql`. The note deletion and its visit
 
 Run `npm run test:integration` with Docker available to start a disposable PostgreSQL container, apply the migrations and check deletion/restore behavior, concurrent board deletion, and durable task execution. The command binds a random loopback port and removes its container on success or failure. CI runs it for every push and pull request.
 
+`010_board_source_capacity.sql` adds nullable network stamps to boards and notes.
+Apply it before replacing workers. Previously stored rows and inserts from older
+workers omit the stamp and continue to count against the existing storage limits.
+Delete and restore preserve the stamp through the undo receipt. Forget me detaches
+the identity stamp while the network allowance stays charged until the stored row
+or undo receipt is removed.
+
 To use an existing disposable database instead, set `NOTE_UNDO_TEST_DATABASE_URL` and run `node --test test/integration/note-undo.postgres.test.js`. The test creates and removes its own random schema and selects it through the connection's `search_path`; it does not test the deployed database's `public` schema. It applies every accepted SQL migration in the same sorted order as the deployment runner. New migrations affect the tested schema only when they follow the unqualified-name convention above. Both paths share the filename and schema-token guards, and the unit suite checks the checked-in migrations against them.

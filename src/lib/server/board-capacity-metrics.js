@@ -7,7 +7,8 @@ const full = metrics.counter('demo_board_capacity_rejections_total', 'Board stor
 const messages = new Map([
 	['fleet', 'Board storage is full. Try again after old boards and notes expire.'],
 	['board', 'This board has reached its storage limit. Remove notes or shorten their text.'],
-	['visitor', 'You have reached your board storage limit. Remove notes or wait for old boards to expire.']
+	['visitor', 'You have reached your board storage limit. Remove notes or wait for old boards to expire.'],
+	['source', 'Your network has reached its board storage limit. Wait for old boards or notes to be removed.']
 ])
 
 export async function boardWrite(write, reject) {
@@ -26,7 +27,7 @@ export async function boardWrite(write, reject) {
 
 const shared = createMetrics()
 const labels = ['scope', 'resource']
-const retained = shared.gauge('demo_board_capacity_used', 'Fleet usage or maximum single board or visitor usage.', labels)
+const retained = shared.gauge('demo_board_capacity_used', 'Fleet usage or maximum single board, visitor or network usage.', labels)
 const limit = shared.gauge('demo_board_capacity_limit', 'Capacity limit for boards, notes or retained bytes.', labels)
 
 export const boardMetrics = createCachedScrape(async () => {

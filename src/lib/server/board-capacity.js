@@ -2,7 +2,8 @@
 export const BOARD_LIMITS = Object.freeze({
 	fleet: { boards: 256, notes: 8192, bytes: 8388608 },
 	board: { boards: 1, notes: 384, bytes: 524288 },
-	visitor: { boards: 8, notes: 512, bytes: 786432 }
+	visitor: { boards: 8, notes: 512, bytes: 786432 },
+	source: { boards: 32, notes: 1024, bytes: 1048576 }
 })
 export const DETACHED_BOARD_OWNER = '00000000-0000-0000-0000-000000000000'
 export const BOARD_WINDOW_EVENTS = Symbol('board note visibility changes')
@@ -25,6 +26,7 @@ export function createMemoryBoardCapacity(limits = BOARD_LIMITS) {
 			if (!row) return
 			const scopes = ['fleet', 'board:' + row.board_id]
 			if (row.capacity_owner !== DETACHED_BOARD_OWNER) scopes.push('visitor:' + (row.capacity_owner ?? 'legacy'))
+			if (row.capacity_source) scopes.push('source:' + row.capacity_source)
 			const bytes = retainedBytes(kind, row)
 			for (const scope of scopes) {
 				const delta = deltas.get(scope) ?? empty()
@@ -56,7 +58,7 @@ export function createMemoryBoardCapacity(limits = BOARD_LIMITS) {
 	return {
 		change,
 		samples() {
-			const maxima = { fleet: empty(), board: empty(), visitor: empty() }
+			const maxima = { fleet: empty(), board: empty(), visitor: empty(), source: empty() }
 			for (const [scope, counts] of usage) {
 				if (scope === 'visitor:legacy') continue
 				const family = scope.split(':', 1)[0]

@@ -122,10 +122,17 @@ Replicas using PostgreSQL share these retained-storage limits for board and note
 | Deployment | 256 | 8,192 | 8 MiB |
 | Board | 1 | 384 | 512 KiB |
 | Visitor | 8 | 512 | 768 KiB |
+| Network address | 32 | 1,024 | 1 MiB |
+
+Both cookie-backed and cookie-less connections use the network share. Visitors
+without a session cookie also share the visitor allowance for their address.
+Board and note records keep a network stamp derived from a keyed address digest
+until the records are removed, including after Forget me detaches the visitor's
+own stamp.
 
 Note storage includes archived notes and undoable deletions. The retained charge for a deleted note is released when its undo receipt is removed. The byte charge includes UTF-8 text and fixed row overhead. A write that would grow an exhausted budget returns `FULL`; a smaller edit can still release capacity. The protected `stress-me-out` board keeps its URL. The minute cleanup removes up to 32 of its notes older than 24 hours and publishes their removals. An oversized pre-upgrade board that goes stale releases up to 32 child rows per cleanup before the parent can expire. Each note snapshot or arrangement handles at most 384 visible notes. An arrangement publishes at most 384 note updates and one activity entry.
 
-The `/metrics` response exposes `demo_board_capacity_used` and `demo_board_capacity_limit` by `scope` and `resource`. The fleet sample is a total. Board and visitor samples report the largest current value for each resource, without identifying a board or visitor. `demo_board_capacity_rejections_total` counts refusals on the serving replica by scope.
+The `/metrics` response exposes `demo_board_capacity_used` and `demo_board_capacity_limit` by `scope` and `resource`. The fleet sample is a total. Board, visitor and network samples report the largest current value for each resource without including identifiers. `demo_board_capacity_rejections_total` counts refusals on the serving replica by scope.
 
 
 The `stress-me-out` board is exempt -- it's auto-created on startup and never expires. The E2E stress tests use it.

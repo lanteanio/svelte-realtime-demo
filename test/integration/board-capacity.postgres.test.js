@@ -39,6 +39,7 @@ before(async () => {
 	await pool.query("INSERT INTO note(board_id,creator_name,content,is_archived) VALUES ($1,'Test','A',false),($1,'Test','B',true)", [historic])
 	await pool.query(migration.sql)
 	historicalStats = await count('board:' + historic)
+	for (const item of migrations.filter(m => m.name > migration.name)) await pool.query(item.sql)
 	const url = new URL(connectionString)
 	url.searchParams.set('options','-c search_path=' + schema)
 	app = await loadBoardDatabase({ DATABASE_URL: url.href })
@@ -97,6 +98,38 @@ test('UTF-8 updates reserve deltas before commit and protect byte caps across ow
 	await assert.rejects(board(randomUUID()), {code:'P0B01',detail:'fleet'})
 	await pool.query("UPDATE note SET content='' WHERE note_id=$1",[noteId])
 	assert.equal((await count('fleet')).bytes, baseline-1)
+})
+
+test('one network shares board and note allowances across visitors and preserves its charge through undo', async () => {
+	const network = randomUUID()
+	const other = randomUUID()
+	const owner = randomUUID()
+	await pool.query("UPDATE board_capacity_limit SET boards=1, notes=1 WHERE kind='source'")
+	const parent = await app.createBoard({ title: 'From one network', slug: 'first', ownerId: owner, sourceId: network })
+	await assert.rejects(app.createBoard({
+		title: 'Same network', slug: 'other-visitor', ownerId: randomUUID(), sourceId: network
+	}), { code: 'P0B01', detail: 'source' })
+	const peer = await app.createBoard({ title: 'Other network', slug: 'peer', ownerId: randomUUID(), sourceId: other })
+	assert.equal(Object.hasOwn(parent, 'capacity_source'), false)
+
+	const create = ({ boardId, ownerId, sourceId }) => app.createNote({
+		boardId, ownerId, sourceId, content: 'note', creatorName: 'Test', x: 1, y: 1, color: '#fef08a'
+	})
+	const original = await create({ boardId: parent.board_id, ownerId: owner, sourceId: network })
+	assert.equal(Object.hasOwn(original, 'capacity_source'), false)
+	await assert.rejects(create({ boardId: peer.board_id, ownerId: randomUUID(), sourceId: network }), { code: 'P0B01', detail: 'source' })
+	await create({ boardId: parent.board_id, ownerId: randomUUID(), sourceId: other })
+
+	const before = await count('source:' + network)
+	const receipt = await undo.remove(parent.board_id, original.note_id, owner)
+	assert.deepEqual(await count('source:' + network), before)
+	await undo.restore(parent.board_id, receipt.token, owner)
+	assert.deepEqual(await count('source:' + network), before)
+	assert.equal(await app.forgetBoardCapacityOwner(owner), 2)
+	assert.deepEqual(await count('source:' + network), before)
+	assert.equal((await count('visitor:' + owner)).notes, 0)
+	await pool.query('DELETE FROM board WHERE board_id=$1', [parent.board_id])
+	assert.deepEqual(await count('source:' + network), { boards: 0, notes: 0, bytes: 0 })
 })
 
 test('old restore SQL preserves creator ownership and a full board can move a note through undo', async () => {

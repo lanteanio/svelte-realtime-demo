@@ -197,12 +197,12 @@ async function pgEnsureBoard({ title, slug }) {
 	`, [title, slug]).then(rows => rows[0])
 }
 
-function pgCreateBoard({ title, slug, ownerId = null, verifyActive = undefined }) {
+function pgCreateBoard({ title, slug, ownerId = null, sourceId = null, verifyActive = undefined }) {
 	return withBoardOwner(ownerId, verifyActive, client => sql(`
-		INSERT INTO board (title, slug, capacity_owner)
-		     VALUES ($1, $2, $3)
+		INSERT INTO board (title, slug, capacity_owner, capacity_source)
+		VALUES ($1, $2, $3, $4)
 		  RETURNING board_id, title, slug, background, last_activity
-	`, [title, slug, ownerId], client).then(rows => rows[0]))
+	`, [title, slug, ownerId, sourceId], client).then(rows => rows[0]))
 }
 
 /**
@@ -259,12 +259,12 @@ function pgListNotes(boardId, queryable = pool) {
 	`, [boardId, BOARD_LIMITS.board.notes], queryable)
 }
 
-function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null, verifyActive = undefined }) {
+function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null, sourceId = null, verifyActive = undefined }) {
 	return withBoardOwner(ownerId, verifyActive, client => sql(`
-		INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner)
-		     VALUES ($1, $2, $3, $4, $5, $6, 0, $7)
+		INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner, capacity_source)
+		VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8)
 		  RETURNING note_id, board_id, content, x, y, color, creator_name, z_index
-	`, [boardId, content, x, y, color, creatorName, ownerId], client).then(rows => rows[0]))
+	`, [boardId, content, x, y, color, creatorName, ownerId, sourceId], client).then(rows => rows[0]))
 }
 
 /** Update specific fields on a note. Same allowlist pattern as pgUpdateBoard. */
@@ -402,11 +402,12 @@ async function memEnsureBoard({ title, slug }) {
 	return memCreateBoard({ title, slug })
 }
 
-function memCreateBoard({ title, slug, ownerId = null }) {
+function memCreateBoard({ title, slug, ownerId = null, sourceId = null }) {
 	if (memGetBoardBySlug(slug)) throw Object.assign(new Error('Board slug already exists'), { code: '23505' })
 	const board = {
 		board_id: crypto.randomUUID(),
 		capacity_owner: ownerId,
+		capacity_source: sourceId,
 		title,
 		slug,
 		background: '#f5f5f4',
@@ -451,12 +452,13 @@ function memListNotes(boardId) {
 		}))
 }
 
-function memCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null }) {
+function memCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null, sourceId = null }) {
 	assertNoteCoords([{ x: x ?? 200, y: y ?? 200 }])
 	const note = {
 		note_id: crypto.randomUUID(),
 		board_id: boardId,
 		capacity_owner: ownerId,
+		capacity_source: sourceId,
 		content: content ?? '',
 		x: x ?? 200,
 		y: y ?? 200,
@@ -604,7 +606,7 @@ export async function compactProtectedNotes(slug, now = undefined, queryable = p
 	return old.filter(n => !n.is_archived).map(({ board_id, note_id }) => ({ event: 'deleted', board_id, note_id }))
 }
 
-/** The largest single board/visitor use for each fixed dimension; no identity labels. */
+/** The largest single board, visitor or network use for each fixed dimension. */
 export async function boardCapacitySamples() {
 	if (!pool) return memoryCapacity.samples()
 	const rows = await sql(`

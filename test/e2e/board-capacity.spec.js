@@ -113,6 +113,11 @@ test('cookie-less reconnect churn shares one anonymous source quota without coll
 		const separate = await callRpc(identified.ws, 'boards/createBoard', ['Identified behind same source'], { idempotencyKey: crypto.randomUUID() })
 		slugs.push(separate.slug)
 		expect(separate.slug).toBeTruthy()
+		const charges = (await db.query('SELECT DISTINCT capacity_source FROM board WHERE slug = ANY($1::text[])', [slugs])).rows
+		expect(charges).toHaveLength(1)
+		expect(charges[0].capacity_source).toMatch(/^[a-f\d-]{36}$/)
+		expect((await db.query('SELECT boards FROM board_capacity_usage WHERE scope=$1', ['source:' + charges[0].capacity_source])).rows)
+			.toEqual([{ boards: '9' }])
 	} finally {
 		for (const socket of sockets) socket.terminate()
 		try { if (slugs.length) await db.query('DELETE FROM board WHERE slug = ANY($1::text[])', [slugs]) }
