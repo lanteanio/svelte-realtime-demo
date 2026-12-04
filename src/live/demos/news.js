@@ -142,9 +142,9 @@ const bootTime = Date.now()
 Promise.resolve().then(() => newsStore().seed(SEEDED_KEY, buildSeedStories(bootTime))).catch(() => {})
 
 async function readSpeed() {
-	const { value, revision } = await readControl(redis.redis, SPEED_KEY)
+	const { value, revision, changedBy } = await readControl(redis.redis, SPEED_KEY)
 	const n = value === null ? DEFAULT_SPEED : Number(value)
-	return { speed: Number.isFinite(n) ? n : DEFAULT_SPEED, revision }
+	return { speed: Number.isFinite(n) ? n : DEFAULT_SPEED, revision, changedBy }
 }
 
 async function getSpeed() {
@@ -254,10 +254,11 @@ export const newsControls = live.stream(
  */
 export const setSpeed = live(async (ctx, n) => {
 	const num = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
-	const revision = await writeControl(redis.redis, SPEED_KEY, num)
+	const changedBy = ctx.user?.name ?? ''
+	const revision = await writeControl(redis.redis, SPEED_KEY, num, changedBy)
 	// Publish after the atomic write: a reacting snapshot read must observe
 	// this write or a later one, never the value from before this commit.
-	ctx.publish(TOPICS.demoNewsControl, 'set', { speed: num, revision })
+	ctx.publish(TOPICS.demoNewsControl, 'set', { speed: num, revision, changedBy })
 	return { ok: true, speed: num, revision }
 })
 

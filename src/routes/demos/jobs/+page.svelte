@@ -241,7 +241,7 @@
 			Postgres-backed task framework via <code>createTaskRunner</code>. Per-attempt fence in
 			Postgres + an optional Redis mirror via <code>createRedisFence</code>.
 			<code>live.cron</code> runs a 1Hz refresh tick that
-			polls the table and publishes both the row list and a stats snapshot.
+			polls the shared task table and publishes its rows and statistics to every visitor.
 		</p>
 	</header>
 

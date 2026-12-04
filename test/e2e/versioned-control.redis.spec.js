@@ -14,8 +14,21 @@ test.beforeAll(() => {
 	client = redis.redis
 })
 test.afterAll(async () => {
-	await client?.del(...keys.flatMap((key) => [key, key + ':revision']))
+	await client?.del(...keys.flatMap((key) => [key, key + ':revision', key + ':editor']))
 	await redis?.quit()
+})
+
+test('the public editor label expires and belongs only to its own revision', async () => {
+	await writeControl(client, 'bias', 'hot', 'Blue Fox')
+	const edited = await readControl(client, 'bias')
+	expect(edited).toMatchObject({ value: 'hot', changedBy: 'Blue Fox' })
+	expect(await client.ttl('bias:editor')).toBeGreaterThan(0)
+	// An older worker leaves the editor key untouched when it changes the setting.
+	await client.multi().incr('bias:revision').set('bias', 'uniform').exec()
+	expect(await readControl(client, 'bias')).not.toHaveProperty('changedBy')
+	await writeControl(client, 'bias', 'hot', 'Green Owl')
+	await client.expire('bias:editor', 0)
+	expect(await readControl(client, 'bias')).not.toHaveProperty('changedBy')
 })
 
 test('atomic writes and reads pair values with exact independent revisions', async () => {

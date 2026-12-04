@@ -95,7 +95,7 @@
 
 	<div class="card bg-base-200 shadow">
 		<div class="card-body items-center text-center py-10">
-			<div class="text-sm opacity-60">Total orders placed</div>
+			<div class="text-sm opacity-70">Total orders placed across the shared demo</div>
 			<div class="text-7xl font-bold tabular-nums" data-testid="checkout-count" data-hydrated={$count !== undefined}>{$count ?? 0}</div>
 		</div>
 	</div>

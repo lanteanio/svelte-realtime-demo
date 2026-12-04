@@ -22,6 +22,8 @@
 	let items = $state([])
 	let speedVal = $state(5)
 	let biasVal = $state('uniform')
+	let speedEditor = $state('')
+	let biasEditor = $state('')
 
 	let last10s = $state({ counts: {}, top: [] })
 	let last1min = $state({ counts: {}, top: [] })
@@ -36,8 +38,14 @@
 			trending.lifetime.subscribe((v) => { lifetime = v ?? { counts: {}, top: [] } }),
 			// Streams carry prompt updates; authoritative reads reconcile any
 			// notifications batched together before this page receives them.
-			subscribeControl(topkSpeed, readTopkSpeed, (v) => { if (typeof v?.speed === 'number') speedVal = v.speed }),
-			subscribeControl(topkBias, readTopkBias, (v) => { if (typeof v?.bias === 'string') biasVal = v.bias })
+			subscribeControl(topkSpeed, readTopkSpeed, (v) => {
+				if (typeof v?.speed === 'number') speedVal = v.speed
+				speedEditor = v?.changedBy ?? ''
+			}),
+			subscribeControl(topkBias, readTopkBias, (v) => {
+				if (typeof v?.bias === 'string') biasVal = v.bias
+				biasEditor = v?.changedBy ?? ''
+			})
 		]
 		return () => { for (const off of offs) off() }
 	})
@@ -101,6 +109,7 @@
 
 	<div class="card bg-base-200">
 		<div class="card-body py-3 space-y-3">
+			<p class="text-xs opacity-70">Speed and bias changes apply to everyone watching this demo.</p>
 			<div class="flex flex-wrap gap-3 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[12rem]">
 					<span class="opacity-70 text-xs">Firehose ({speedVal} events/sec)</span>
@@ -139,6 +148,12 @@
 					</span>
 				</div>
 			</div>
+			{#if speedEditor || biasEditor}
+				<p class="text-xs opacity-70" data-testid="topk-change-credit">
+					{#if speedEditor}<span>Rate changed by {speedEditor}.</span>{/if}
+					{#if biasEditor}<span>Bias changed by {biasEditor}.</span>{/if}
+				</p>
+			{/if}
 		</div>
 	</div>
 

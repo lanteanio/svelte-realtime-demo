@@ -357,6 +357,9 @@ test.describe('cluster: /demos/topk cross-replica', () => {
 			await biasShown(b, 'monopoly')
 			await setBias(a, 'hot')
 			await biasShown(b, 'hot')
+			const aliasA = (await a.getByTestId('visitor-name').textContent()).trim()
+			await expect(b.getByTestId('topk-change-credit')).toContainText(`Rate changed by ${aliasA}.`)
+			await expect(b.getByTestId('topk-change-credit')).toContainText(`Bias changed by ${aliasA}.`)
 
 			await setSpeed(b, 2)
 			await speedShown(a, 2)
@@ -366,6 +369,9 @@ test.describe('cluster: /demos/topk cross-replica', () => {
 			await biasShown(a, 'uniform')
 			await setBias(b, 'monopoly')
 			await biasShown(a, 'monopoly')
+			const aliasB = (await b.getByTestId('visitor-name').textContent()).trim()
+			await expect(a.getByTestId('topk-change-credit')).toContainText(`Rate changed by ${aliasB}.`)
+			await expect(a.getByTestId('topk-change-credit')).toContainText(`Bias changed by ${aliasB}.`)
 		} finally {
 			await ctxA.close()
 			await ctxB.close()

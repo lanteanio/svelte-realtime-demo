@@ -76,9 +76,9 @@ const SPEED_KEY = 'demos:topk:speed'
 const BIAS_KEY = 'demos:topk:bias'
 
 async function readSpeed() {
-	const { value, revision } = await readControl(redis.redis, SPEED_KEY)
+	const { value, revision, changedBy } = await readControl(redis.redis, SPEED_KEY)
 	const n = value === null ? DEFAULT_SPEED : Number(value)
-	return { speed: Number.isFinite(n) ? n : DEFAULT_SPEED, revision }
+	return { speed: Number.isFinite(n) ? n : DEFAULT_SPEED, revision, changedBy }
 }
 
 async function getSpeed() {
@@ -88,8 +88,8 @@ async function getSpeed() {
 }
 
 async function readBias() {
-	const { value, revision } = await readControl(redis.redis, BIAS_KEY)
-	return { bias: typeof value === 'string' && VALID_BIAS.has(value) ? value : DEFAULT_BIAS, revision }
+	const { value, revision, changedBy } = await readControl(redis.redis, BIAS_KEY)
+	return { bias: typeof value === 'string' && VALID_BIAS.has(value) ? value : DEFAULT_BIAS, revision, changedBy }
 }
 
 async function getBias() {
@@ -131,10 +131,11 @@ function pickItem(bias) {
  */
 export const setSpeed = live(async (ctx, n) => {
 	const num = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
-	const revision = await writeControl(redis.redis, SPEED_KEY, num)
+	const changedBy = ctx.user?.name ?? ''
+	const revision = await writeControl(redis.redis, SPEED_KEY, num, changedBy)
 	// Publish only after the atomic write, so a reacting snapshot read sees
 	// this write or a later one, never the value from before this commit.
-	ctx.publish(TOPICS.demoTopkSpeed, 'set', { speed: num, revision })
+	ctx.publish(TOPICS.demoTopkSpeed, 'set', { speed: num, revision, changedBy })
 	return { ok: true, speed: num, revision }
 })
 
@@ -147,9 +148,10 @@ export const setBias = live(async (ctx, b) => {
 	if (typeof b !== 'string' || !VALID_BIAS.has(b)) {
 		throw new LiveError('VALIDATION', 'invalid bias')
 	}
-	const revision = await writeControl(redis.redis, BIAS_KEY, b)
+	const changedBy = ctx.user?.name ?? ''
+	const revision = await writeControl(redis.redis, BIAS_KEY, b, changedBy)
 	// The write must commit before notifying subscribers that re-read Redis.
-	ctx.publish(TOPICS.demoTopkBias, 'set', { bias: b, revision })
+	ctx.publish(TOPICS.demoTopkBias, 'set', { bias: b, revision, changedBy })
 	return { ok: true, bias: b, revision }
 })
 

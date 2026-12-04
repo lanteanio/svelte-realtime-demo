@@ -173,11 +173,13 @@ test.describe('cluster: /demos/news cross-replica', () => {
 				await expect(label(b)).toHaveText('3 view events/sec', { timeout: 10_000 })
 				await setSpeed(a, 7)
 				await expect(label(b)).toHaveText('7 view events/sec', { timeout: 10_000 })
+				await expect(b.getByTestId('news-change-credit')).toContainText(`Rate changed by ${(await a.getByTestId('visitor-name').textContent()).trim()}.`)
 
 				await setSpeed(b, 2)
 				await expect(label(a)).toHaveText('2 view events/sec', { timeout: 10_000 })
 				await setSpeed(b, 0)
 				await expect(label(a)).toHaveText('paused', { timeout: 10_000 })
+				await expect(a.getByTestId('news-change-credit')).toContainText(`Rate changed by ${(await b.getByTestId('visitor-name').textContent()).trim()}.`)
 			} finally {
 				await setSpeed(a, 5)
 			}

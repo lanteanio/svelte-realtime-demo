@@ -84,7 +84,7 @@ export const setFlag = live(async (ctx, name, value) => {
 	if (typeof name !== 'string' || !Object.hasOwn(FLAGS, name)) throw new LiveError('VALIDATION', 'Unknown flag')
 	const entry = FLAGS[name]
 	const clean = entry.validate(value)
-	publishFlag(entry, clean)
+	publishFlag(entry, { ...clean, changedBy: ctx.user?.name ?? null })
 	return { name, value: clean }
 })
 

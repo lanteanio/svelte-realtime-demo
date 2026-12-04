@@ -243,6 +243,7 @@ test.describe('/demos/flags', () => {
 			await expect(b.getByTestId('fl-promo-banner')).toContainText(tag, { timeout: 10_000 })
 			// ...and its OPERATOR drafts resync from the pushed value too.
 			await expect(b.getByTestId('fl-banner-toggle')).toBeChecked()
+			await expect(b.getByTestId('flags-change-credit')).toContainText(`Banner changed by ${(await a.getByTestId('visitor-name').textContent()).trim()}.`)
 			await expect(b.getByTestId('fl-banner-text')).toHaveValue(tag)
 
 			// Reverse direction: B flips it off, A follows.

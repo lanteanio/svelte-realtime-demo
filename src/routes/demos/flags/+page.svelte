@@ -113,6 +113,7 @@
 	<section class="card bg-base-200" data-testid="fl-operator-card">
 		<div class="card-body py-3 space-y-3">
 			<h2 class="section-title card-title">You are the operator</h2>
+			<p class="text-xs opacity-70">Flag edits apply to all visitors. The scheduled demo reset restores the defaults.</p>
 
 			<div class="flex flex-wrap items-end gap-4">
 				<!-- Compact dress on fine pointers, 44px floor where taps land; the
@@ -208,6 +209,12 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="fl-user-card">
 		<div class="card-body py-3 space-y-3">
 			<h2 class="section-title card-title">You are the user</h2>
+			{#if $banner?.changedBy || $darkLaunch?.changedBy}
+				<p class="text-xs opacity-70" data-testid="flags-change-credit">
+					{#if $banner?.changedBy}<span>Banner changed by {$banner.changedBy}.</span>{/if}
+					{#if $darkLaunch?.changedBy}<span>Rollout changed by {$darkLaunch.changedBy}.</span>{/if}
+				</p>
+			{/if}
 
 			{#if $banner?.enabled}
 				<div class="alert alert-info py-2" data-testid="fl-promo-banner">

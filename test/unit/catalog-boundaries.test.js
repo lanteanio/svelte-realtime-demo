@@ -36,9 +36,11 @@ test('orders persist finite totals for catalog products only', async () => {
 test('flags reject inherited and malformed names with validation errors', async () => {
 	flags.length = 0
 	await featureFlags.setFlag(ctx, 'banner', { enabled: true, text: 'Hello' })
-	assert.deepEqual(flags, [{ enabled: true, text: 'Hello' }])
+	assert.deepEqual(flags, [{ enabled: true, text: 'Hello', changedBy: 'Visitor' }])
 	for (const name of ['missing', '__proto__', 'constructor', 'toString', 'valueOf', 'hasOwnProperty', null, {}, { toString: null }]) {
 		await assert.rejects(featureFlags.setFlag(ctx, name, {}), { code: 'VALIDATION' })
 	}
 	assert.equal(flags.length, 1)
+	await featureFlags.resetFlags()
+	assert.ok(flags.slice(1).every((value) => !value.changedBy))
 })

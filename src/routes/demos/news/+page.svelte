@@ -31,6 +31,7 @@
 	let storyList = $state([])
 	let storiesLoaded = $state(false)
 	let speedVal = $state(/** @type {number | null} */ (null))
+	let speedEditor = $state('')
 	let maxHeadlineLen = $state(80)
 	let maxSummaryLen = $state(200)
 
@@ -54,7 +55,10 @@
 			newsStats.subscribe((v) => { if (v != null) stats = v }),
 			// Streams carry prompt updates; authoritative reads reconcile any
 			// notifications batched together before this page receives them.
-			subscribeControl(newsControls, readNewsSpeed, (v) => { if (typeof v?.speed === 'number') speedVal = v.speed })
+			subscribeControl(newsControls, readNewsSpeed, (v) => {
+				if (typeof v?.speed === 'number') speedVal = v.speed
+				speedEditor = v?.changedBy ?? ''
+			})
 		]
 		return () => { for (const off of offs) off() }
 	})
@@ -211,6 +215,10 @@
 					{/if}
 				</label>
 			</div>
+			<p class="text-xs opacity-70" data-testid="news-change-credit">
+				This rate applies to everyone watching the newsroom.
+				{#if speedEditor}Rate changed by {speedEditor}.{/if}
+			</p>
 		</div>
 	</div>
 

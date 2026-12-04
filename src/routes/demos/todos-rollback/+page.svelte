@@ -148,7 +148,7 @@
 			Each add, toggle, and remove applies optimistically and rolls
 			back independently when the server says no. Flip
 			<code>Force fail</code> on, then "Spam x5": five placeholders
-			appear and disappear cleanly. No phantom traces.
+			appear and disappear cleanly. Everyone in this demo edits the same todo list.
 		</p>
 	</header>
 
