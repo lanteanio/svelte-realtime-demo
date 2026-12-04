@@ -62,7 +62,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `notifications` | Push, reply, schedule |
 | `topk` | Top-K leaderboards: four windows, one config |
 | `news` | Cron + windowed aggregate + derived + inbound webhook |
-| `jobs` | Durable task runner with fencing, retries, and PostgreSQL submission receipts recoverable for 24 hours |
+| `jobs` | Durable task runner with fencing, retries, and PostgreSQL submission receipts recoverable for 10 minutes |
 | `cluster-cron` | Leader election: one leader, one tick |
 | `upload` | Streaming uploads with content-addressed dedup |
 | `auctions` | Deadline-bounded bid race over live.push |
@@ -1219,6 +1219,20 @@ It contains the `board` and `note` application tables, the durable jobs-demo
 tables, validation-mirroring constraints, measured query indexes, and the
 auto-archive function. `scripts/migrate.mjs` serializes migration runners and
 records applied checksums in `schema_migration`.
+
+Once older workers have drained, the jobs demo keeps receipts for 10 minutes
+through both manual clears and scheduled cleanup.
+New submissions have a shared allowance of 2,048 across the deployment and
+128 per network source. A visitor with a session cookie can reserve 32 per tenant scope.
+Visitors without a session cookie share 32 per source and can check receipts
+while their connection stays open. At capacity, existing receipts remain
+available and new submissions receive a `FULL` response. PostgreSQL holds an
+unused submission permit for 30 seconds. When the receipt commits, its
+allowance stays charged for 10 minutes. The allowance ledger retains the
+receipt scope, a keyed address digest and, for cookie-backed sessions, a
+digest derived from the session token and tenant. Forget me erases jobs and
+receipts. Allowance records expire on their own so erasing a list leaves the
+network allowance in place.
 
 ---
 

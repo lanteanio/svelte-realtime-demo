@@ -5,8 +5,12 @@ import test from 'node:test'
 import { parseAst } from 'vite'
 
 /** Evaluate the real src/live/demos/jobs.js with its imports replaced. */
-async function load({ tasks = null, pgClient = null, jobs = { status: 'disabled', table: null }, receiptCounts = { visitorLive: 0, totalLive: 0 }, deletedReceipts = 0 } = {}) {
-	const calls = { published: [], queries: [], purgedReceipts: [], countArgs: [] }
+async function load({
+	tasks = null, pgClient = null, jobs = { status: 'disabled', table: null },
+	admission = () => /** @type {{status: string, requestId?: string}} */ ({ status: 'admitted', requestId: 'demo-job-receipt:unit' }),
+	deletedReceipts = 0
+} = {}) {
+	const calls = { published: [], queries: [], purgedReceipts: 0, purgedAdmissions: 0, admissionArgs: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const live = Object.assign(handler => handler, {
 		stream: (_topic, handler) => handler,
@@ -24,11 +28,16 @@ async function load({ tasks = null, pgClient = null, jobs = { status: 'disabled'
 			}
 		},
 		TASKS_TABLE: 'demos_jobs_tasks',
-		countLiveTaskReceipts: async (_client, tenantId, userId) => {
-			calls.countArgs.push([tenantId, userId])
-			return receiptCounts
+		RECEIPT_MS: 10 * 60 * 1000,
+		RECEIPT_PERMIT_REJECTION: 'demos_jobs_receipt_permit',
+		sourceDigestOf: visitor => visitor.source,
+		sessionOf: visitor => visitor.session ?? null,
+		admitJobReceipt: async (_client, request) => {
+			calls.admissionArgs.push(request)
+			return admission()
 		},
-		purgeTaskReceiptsByName: async (_client, name) => { calls.purgedReceipts.push(name); return deletedReceipts },
+		purgeExpiredTaskReceipts: async () => { calls.purgedReceipts++; return deletedReceipts },
+		purgeExpiredJobAdmissions: async () => { calls.purgedAdmissions++ },
 		jobsStatus: () => jobs
 	}
 	let source = readFileSync(new URL('../../src/live/demos/jobs.js', import.meta.url), 'utf8')
@@ -41,7 +50,10 @@ async function load({ tasks = null, pgClient = null, jobs = { status: 'disabled'
 	try {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
-	return { module, calls, ctx: { publish: (...args) => calls.published.push(args) } }
+	return { module, calls, ctx: {
+		publish: (...args) => calls.published.push(args),
+		ws: { getUserData: () => ({ source: 'trusted-source', session: 'server-session' }) }
+	} }
 }
 
 test('with a job table difference the demo names the table and every RPC answers UNAVAILABLE with it', async () => {
@@ -124,6 +136,10 @@ test('job receipt operations bind the key and owner to the connected visitor and
 	assert.deepEqual(await module.enqueueJob(first, args), { ok: true, ...receipt })
 	assert.deepEqual(submitted[0].input.owner, { tenantId: 'a', userId: 'alice' })
 	assert.equal(submitted[0].tenantId, 'a')
+	assert.equal(calls.admissionArgs[0].source, 'trusted-source')
+	assert.equal(calls.admissionArgs[0].userId, 'alice')
+	assert.equal(calls.admissionArgs[0].sessionId, 'server-session')
+	assert.equal(submitted[0].requestId, 'demo-job-receipt:unit')
 	assert.deepEqual(calls.published[0][2][0].input, { durationMs: 400, mode: 'succeed' })
 	assert.equal(await module.lookupJobReceipt(first, args), null)
 	assert.equal(lookedUp[0].idempotencyKey, submitted[0].idempotencyKey)
@@ -142,6 +158,7 @@ test('an uncertain submission stays recoverable and a post-commit refresh failur
 	const receipt = { taskId: 'confirmed', dedupExpiresAt: 12345 }
 	const tasks = {
 		async enqueueOnce() {
+			if (failure === 'expired-permit') throw Object.assign(new Error('expired permit'), { constraint: 'demos_jobs_receipt_permit' })
 			if (failure) throw Object.assign(new Error('store'), { code: failure })
 			return receipt
 		},
@@ -155,42 +172,62 @@ test('an uncertain submission stays recoverable and a post-commit refresh failur
 	}
 	failure = 'TASK_ENQUEUE_CONFLICT'
 	await assert.rejects(module.enqueueJob(visitor, args), { code: 'CONFLICT' })
+	failure = 'expired-permit'
+	await assert.rejects(module.enqueueJob(visitor, args), { code: 'UNAVAILABLE' })
 	failure = ''
 	assert.deepEqual(await module.enqueueJob(visitor, args), { ok: true, ...receipt })
 })
 
-test('receipt lifetime is bounded to 10 minutes, capacity blocks new keys while allowing retries, and purge deletes demo receipts', async () => {
+test('capacity refusals leave recorded submissions recoverable and purge removes expired state', async () => {
 	const receipt = { taskId: 'existing-task', dedupExpiresAt: Date.now() + 60_000 }
-	let existing = null
+	/** @type {{status: string, requestId?: string}} */
+	let result = { status: 'visitor' }
 	const submitted = []
 	const tasks = {
 		async enqueueOnce(_name, args) { submitted.push(args); return receipt },
-		async lookupEnqueueReceipt() { return existing },
 		async list() { return [] },
 		async counts() { return { pending: 0, running: 0, committed: 0, failed: 0, total: 0 } }
 	}
 	const { module, ctx, calls } = await load({
 		tasks,
 		pgClient: true,
-		receiptCounts: { visitorLive: 32, totalLive: 32 },
+		admission: () => result,
 		deletedReceipts: 7
 	})
-	const visitor = { ...ctx, tenantId: 'acme', user: { id: 'alice' } }
+	const visitor = {
+		...ctx, tenantId: 'acme', user: { id: 'alice' },
+		ws: { getUserData: () => ({ source: 'temporary-source' }) }
+	}
 	const state = await module.myJobsState(visitor)
 	assert.equal(state.receiptLifetimeMs, 10 * 60 * 1000)
 
-	// At capacity, a brand-new key is rejected FULL without touching enqueueOnce.
-	await assert.rejects(module.enqueueJob(visitor, { idempotencyKey: 'brand-new', durationMs: 400, mode: 'succeed' }), { code: 'FULL' })
+	const args = { idempotencyKey: 'tab', durationMs: 400, mode: 'succeed' }
+	const refusals = /** @type {const} */ ([
+		['visitor', /Your job submission allowance/],
+		['source', /allowance for your network/],
+		['fleet', /Job submission capacity/]
+	])
+	for (const [status, message] of refusals) {
+		result = { status }
+		await assert.rejects(module.enqueueJob(visitor, args), { code: 'FULL', message })
+	}
 	assert.equal(submitted.length, 0)
+	assert.equal(state.temporaryIdentity, true)
+	assert.equal(calls.admissionArgs[0].sessionId, null)
+	assert.equal(calls.admissionArgs[0].source, 'temporary-source')
 
-	// At capacity, retrying an already-recorded key still succeeds via enqueueOnce.
-	existing = receipt
-	assert.deepEqual(await module.enqueueJob(visitor, { idempotencyKey: 'already-recorded', durationMs: 400, mode: 'succeed' }), { ok: true, ...receipt })
+	result = { status: 'recorded', ...receipt }
+	assert.deepEqual(await module.enqueueJob(visitor, args), { ok: true, ...receipt })
+	assert.equal(submitted.length, 0)
+	result = { status: 'conflict' }
+	await assert.rejects(module.enqueueJob(visitor, args), { code: 'CONFLICT' })
+	result = { status: 'admitted', requestId: 'demo-job-receipt:unit' }
+	assert.deepEqual(await module.enqueueJob(visitor, args), { ok: true, ...receipt })
 	assert.equal(submitted.length, 1)
 	assert.equal(submitted[0].dedupTtlMs, 10 * 60 * 1000)
 
-	// Scheduled purge deletes simulate-work rows and simulate-work receipts.
 	const purged = await module.purge(ctx)
-	assert.deepEqual(calls.purgedReceipts, ['simulate-work'])
+	assert.equal(calls.purgedReceipts, 1)
+	assert.equal(calls.purgedAdmissions, 1)
 	assert.equal(purged.deletedReceipts, 7)
 })

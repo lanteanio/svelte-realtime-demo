@@ -65,6 +65,7 @@
 	})
 
 	let scope = $state('')
+	let temporaryIdentity = $state(false)
 	let receiptLifetimeMs = 0
 	let submission = $state(null)
 	let expired = $state(false)
@@ -104,6 +105,7 @@
 			fenceEnabled = Boolean(s?.fenceEnabled)
 			modes = Array.isArray(s?.modes) ? s.modes : modes
 			const nextScope = s?.receiptScope ?? ''
+			temporaryIdentity = s?.temporaryIdentity === true
 			receiptLifetimeMs = s?.receiptLifetimeMs ?? 0
 			if (nextScope !== scope) {
 				scope = nextScope
@@ -329,6 +331,9 @@
 					Fence mirror in Redis: <span data-testid="fence-status">{fenceEnabled ? 'enabled' : 'disabled (no REDIS_URL)'}</span>.
 					Retry policy: 3 attempts with linear backoff (250ms x attempt).
 				</p>
+				{#if temporaryIdentity}
+					<p class="text-sm">You are using a temporary identity. Check your submission receipt before disconnecting.</p>
+				{/if}
 				{#if submission?.receipt}
 					<p class="text-sm" data-testid="jobs-receipt">Receipt for job {submission.receipt.taskId}. Deduplication ends {new Date(submission.receipt.dedupExpiresAt).toLocaleString()}.</p>
 				{:else if submission}

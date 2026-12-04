@@ -34,8 +34,7 @@ run with automatic DDL disabled.
 current schema: task status and attempt checks, the tenant identity stamp and
 its per-tenant dispatch index, the `demos_jobs_tasks_receipts` enqueue receipt
 table and idempotency owner tokens. Workers of the earlier release can keep
-serving while it is applied and after a rollback: the demo's task runner sets
-no erasure identity, so every task row stays unstamped. The integration suite
+serving while it is applied and after a rollback. The integration suite
 checks the migrated tables with the extension's schema validator.
 
 `007_demo_jobs_anonymous_identity.sql` qualifies legacy simulate-work rows whose
@@ -75,6 +74,13 @@ Deletion undo uses `004_note_deletion_undo.sql`. The note deletion and its visit
 `008_board_note_capacity.sql` adds the nullable `capacity_owner` columns, `board_capacity_limit` and `board_capacity_usage` tables, accounting triggers, and compaction helpers. Applying it takes `ACCESS EXCLUSIVE` on `board` and `note` (and `SHARE ROW EXCLUSIVE` on `note_deletion`) through the usage backfill and six index builds. Pre-migration rows and writes from earlier rolling-deploy or rollback images carry `capacity_owner IS NULL` and accumulate under `visitor:legacy`, which is exempt from the per-visitor cap (and excluded from the per-visitor max-utilization gauge) so rollback to earlier images remains usable while per-board (384 notes, 512 KiB) and fleet (256 boards, 8,192 notes, 8 MiB) caps still bound writes. Before deploying `008_board_note_capacity.sql`, check current `board`, `note`, and `note_deletion` row and byte totals against those fleet and per-board limits: existing over-budget collections keep their contents, and increases in an over-budget dimension are refused until rows age out or are compacted.
 
 Run `npm run test:integration` with Docker available to start a disposable PostgreSQL container, apply the migrations and check deletion/restore behavior, concurrent board deletion, and durable task execution. The command binds a random loopback port and removes its container on success or failure. CI runs it for every push and pull request.
+
+`009_job_receipt_admission.sql` adds a ledger for job submission allowances.
+A task insert with a permit checks its expiry and charges the allowance in
+the same statement that inserts a receipt. Existing workers can keep writing
+during migration and their live receipts count toward the fleet allowance.
+Drain earlier workers before relying on 10-minute receipt retention. Their
+scheduled cleanup can remove a live receipt, including after a rollback.
 
 `010_board_source_capacity.sql` adds nullable network stamps to boards and notes.
 Apply it before replacing workers. Previously stored rows and inserts from older

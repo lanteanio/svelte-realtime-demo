@@ -22,6 +22,7 @@ import { validateSchema } from 'svelte-adapter-uws-extensions/postgres'
 
 export const TASKS_TABLE = 'demos_jobs_tasks'
 export const TASKS_RECEIPTS_TABLE = `${TASKS_TABLE}_receipts`
+export const JOB_RECEIPT_ADMISSIONS_TABLE = 'demos_jobs_receipt_admissions'
 export const TASKS_IDEMPOTENCY_TABLE = 'demos_jobs_idempotency'
 export const TASK_SCHEMA_STORES = Object.freeze([
 	Object.freeze({ store: 'tasks', table: TASKS_TABLE }),
@@ -29,7 +30,6 @@ export const TASK_SCHEMA_STORES = Object.freeze([
 ])
 
 const TENANT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
-const TASK_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/
 
 /**
  * Direct PostgreSQL erasure for task rows and enqueue receipts when the task
@@ -117,52 +117,16 @@ export async function purgeIdempotencyDirect(client, tenantId, userId) {
 }
 
 /**
- * Count unexpired enqueue receipts for one visitor scope and across the table
- * using PostgreSQL's own clock, matching the runner's expiry semantics.
+ * The scheduled job cleanup leaves live receipts available for retries even
+ * after removing the job row displayed in the demo.
  *
  * @param {any} client
- * @param {string | null} tenantId
- * @param {string} userId
- * @returns {Promise<{ visitorLive: number, totalLive: number }>}
- */
-export async function countLiveTaskReceipts(client, tenantId, userId) {
-	if (tenantId !== null && (typeof tenantId !== 'string' || !TENANT_ID_RE.test(tenantId))) {
-		throw new TypeError('postgres tasks: countLiveTaskReceipts tenantId must be null or 1-64 characters of [a-zA-Z0-9_-]')
-	}
-	const untenanted = tenantId === null
-	const res = await client.query(
-		`WITH t AS (SELECT floor(extract(epoch FROM now()) * 1000)::bigint AS now_ms)
-		 SELECT
-		   (SELECT count(*)::int FROM ${TASKS_RECEIPTS_TABLE}
-		     WHERE identity_version = 1 AND ${untenanted ? 'tenant_id IS NULL' : 'tenant_id = $2'}
-		       AND user_id = $1 AND dedup_expires_at > t.now_ms) AS visitor_live,
-		   (SELECT count(*)::int FROM ${TASKS_RECEIPTS_TABLE}
-		     WHERE dedup_expires_at > t.now_ms) AS total_live
-		 FROM t`,
-		untenanted ? [userId] : [userId, tenantId]
-	)
-	const row = res?.rows?.[0]
-	if (!row) throw new Error('Job receipt capacity query returned no row')
-	return { visitorLive: Number(row.visitor_live), totalLive: Number(row.total_live) }
-}
-
-/**
- * Delete enqueue receipts belonging to one task name (matching the JSON array
- * scope `[tenantId, taskName, key]`) as well as any already-expired receipts.
- *
- * @param {any} client
- * @param {string} taskName
  * @returns {Promise<number>}
  */
-export async function purgeTaskReceiptsByName(client, taskName) {
-	if (typeof taskName !== 'string' || !TASK_NAME_RE.test(taskName)) {
-		throw new TypeError(`postgres tasks: invalid task name "${taskName}"`)
-	}
+export async function purgeExpiredTaskReceipts(client) {
 	const res = await client.query(
 		`DELETE FROM ${TASKS_RECEIPTS_TABLE}
-		  WHERE scope ~ ('^\\[(null|"[a-zA-Z0-9_-]{1,64}"),' || to_json($1::text)::text || ',')
-		     OR dedup_expires_at <= floor(extract(epoch FROM now()) * 1000)::bigint`,
-		[taskName]
+		  WHERE dedup_expires_at <= floor(extract(epoch FROM now()) * 1000)::bigint`
 	)
 	return res?.rowCount ?? 0
 }
@@ -216,6 +180,38 @@ export async function validateTaskSchema(client) {
 	})
 	if (differences.length) throw new TaskSchemaError(differences)
 	if (failure) throw failure
+	const { rows: [admissions] } = await client.query(
+		`SELECT c.relkind = 'r' AND (
+		     SELECT count(*) = 6 FROM pg_attribute a
+		      WHERE a.attrelid = c.oid AND a.attnotnull AND NOT a.attisdropped
+		        AND (a.attname, a.atttypid) IN (
+		            ('scope', 'text'::regtype), ('permit_id', 'uuid'::regtype),
+		            ('source_digest', 'text'::regtype), ('visitor_digest', 'text'::regtype),
+		            ('expires_at', 'timestamptz'::regtype), ('permit_expires_at', 'timestamptz'::regtype)
+		        )
+		 ) AND EXISTS (
+		     SELECT 1 FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid
+		      WHERE k.conrelid = c.oid AND k.contype = 'p' AND a.attname = 'scope'
+		        AND k.conkey = ARRAY[a.attnum]
+		 ) AND EXISTS (
+		     SELECT 1 FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid
+		      WHERE k.conrelid = c.oid AND k.contype = 'u' AND a.attname = 'permit_id'
+		        AND k.conkey = ARRAY[a.attnum]
+		 ) AND EXISTS (
+		     SELECT 1 FROM pg_trigger t
+		      WHERE t.tgrelid = to_regclass($2) AND t.tgname = 'demos_jobs_receipt_admission_insert'
+		        AND t.tgtype = 7 AND t.tgenabled IN ('O', 'A') AND t.tgqual IS NOT NULL
+		        AND t.tgfoid = to_regprocedure('demos_jobs_guard_receipt_admission()')
+		 ) AS compatible
+		   FROM pg_class c WHERE c.oid = to_regclass($1)`,
+		[JOB_RECEIPT_ADMISSIONS_TABLE, TASKS_TABLE]
+	)
+	if (!admissions?.compatible) {
+		throw new TaskSchemaError([{
+			table: JOB_RECEIPT_ADMISSIONS_TABLE,
+			difference: 'postgres schema: missing or incompatible job receipt admissions table or task insert guard'
+		}])
+	}
 }
 
 /** The line an operator reads when the job tables differ. */

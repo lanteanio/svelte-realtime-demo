@@ -231,7 +231,7 @@ declare module "$live/demos/jobs" {
   export const lookupJobReceipt: (...args: any[]) => Promise<any>;
   export const forceTakeover: (...args: any[]) => Promise<any>;
   export const clearJobs: (...args: any[]) => Promise<any>;
-  export type ErrorCode = "CONFLICT" | "ENQUEUE_UNCONFIRMED" | "SCOPE_CHANGED" | "UNAVAILABLE" | "VALIDATION";
+  export type ErrorCode = "CONFLICT" | "ENQUEUE_UNCONFIRMED" | "FULL" | "SCOPE_CHANGED" | "UNAVAILABLE" | "VALIDATION";
   export const jobsList: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const jobsStats: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const empty: CurrentReadable<undefined>;

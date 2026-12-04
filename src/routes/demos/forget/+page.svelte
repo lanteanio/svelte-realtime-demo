@@ -63,6 +63,7 @@
 		['Board notes', 'display name', 'until the board is deleted after an hour without activity; the stress-test board is never deleted'],
 		['Board activity feed', 'display name', 'up to 200 entries per board in the replay buffer for 1 hour after the last event; open tabs keep the last 30'],
 		['Board storage network allowance', 'a stamp derived from a keyed digest of the network address (shared by an IPv6 /64)', 'until the board, note or undo receipt is removed'],
+		['Job submission allowances', 'the receipt scope, a keyed address digest and a digest derived from the session token and tenant when present', 'up to 10 minutes from a confirmed submission'],
 		['Chat storage and RPC allowances for connections without a session cookie', 'a keyed digest of the network address (shared by an IPv6 /64)', 'the chat allowance is released with its stored records; the RPC counter follows its normal 10-second window'],
 		['Board and note creation idempotency cache on other replicas', 'id and cached board or note result', 'up to 60 seconds per replica (in-memory on replicas other than the one that ran the erasure)'],
 		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],

@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { after, before, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { createPgClient } from 'svelte-adapter-uws-extensions/postgres'
 import { createTaskRunner } from 'svelte-adapter-uws-extensions/postgres/tasks'
 import { loadMigrations } from '../../scripts/migration-files.mjs'
+import { admitJobReceipt, purgeExpiredJobAdmissions, RECEIPT_MS, RECEIPT_PERMIT_REJECTION } from '../../src/lib/server/job-receipt-admission.js'
 import {
 	TaskSchemaError,
-	countLiveTaskReceipts,
 	createTaskSchemaWatch,
 	purgeIdempotencyDirect,
 	purgeTaskIdentityDirect,
-	purgeTaskReceiptsByName,
+	purgeExpiredTaskReceipts,
 	validateTaskSchema
 } from '../../src/lib/server/task-schema.js'
 
@@ -84,6 +85,21 @@ test('the comparison accepts the migrated job tables', async (t) => {
 	const started = performance.now()
 	await validateTaskSchema(/** @type {any} */ (counted))
 	t.diagnostic(`one comparison of both job tables: ${queries} catalog queries, ${Math.round(performance.now() - started)} ms`)
+})
+
+test('the comparison requires the demo job receipt admissions migration', async () => {
+	const { client } = await schemaWith({ through: '009' })
+	assert.deepEqual((await differences(client)).map(({ table }) => table), ['demos_jobs_receipt_admissions'])
+})
+
+test('the comparison rejects a disabled task insert guard or incompatible permit column', async () => {
+	for (const alteration of [
+		'ALTER TABLE demos_jobs_tasks DISABLE TRIGGER demos_jobs_receipt_admission_insert',
+		'ALTER TABLE demos_jobs_receipt_admissions ALTER COLUMN permit_id DROP NOT NULL'
+	]) {
+		const { client } = await schemaWith({ alter: [alteration] })
+		assert.deepEqual((await differences(client)).map(({ table }) => table), ['demos_jobs_receipt_admissions'])
+	}
 })
 
 test('a tasks table behind the extension is reported as that table alone', async () => {
@@ -350,7 +366,7 @@ test('direct erasure works on a schema-ahead rollback database and enforces lega
 	assert.equal(Number((await pool.query("SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE user_id = 'bob'")).rows[0].n), 0)
 })
 
-test('countLiveTaskReceipts and purgeTaskReceiptsByName use PostgreSQL time and reject invalid names', async () => {
+test('scheduled cleanup removes expired receipts and preserves live submissions', async () => {
 	const { pool, client } = await schemaWith()
 	const now = Date.now()
 	const live = now + 600_000
@@ -373,13 +389,156 @@ test('countLiveTaskReceipts and purgeTaskReceiptsByName use PostgreSQL time and 
 			expired
 		]
 	)
-	assert.deepEqual(await countLiveTaskReceipts(client, null, 'alice'), { visitorLive: 1, totalLive: 4 })
-	assert.deepEqual(await countLiveTaskReceipts(client, 'acme', 'alice'), { visitorLive: 1, totalLive: 4 })
-	assert.deepEqual(await countLiveTaskReceipts(client, 'globex', 'alice'), { visitorLive: 0, totalLive: 4 })
-
-	await assert.rejects(purgeTaskReceiptsByName(client, 'bad.name'), TypeError)
-	const deleted = await purgeTaskReceiptsByName(client, 'simulate-work')
-	assert.equal(deleted, 3)
+	const deleted = await purgeExpiredTaskReceipts(client)
+	assert.equal(deleted, 1)
 	const { rows } = await pool.query('SELECT scope FROM demos_jobs_tasks_receipts ORDER BY scope')
-	assert.deepEqual(rows.map((r) => r.scope), [JSON.stringify(['acme', 'other-task', 'k3']), 'non-json-live'])
+	assert.deepEqual(new Set(rows.map(r => r.scope)), new Set([
+		JSON.stringify([null, 'simulate-work', 'k1']),
+		JSON.stringify(['acme', 'simulate-work', 'k2']),
+		JSON.stringify(['acme', 'other-task', 'k3']),
+		'non-json-live'
+	]))
+})
+
+function jobSubmission(index, { source = 'first-address', anonymous = false, tenantId = 'acme' } = {}) {
+	const userId = `visitor-${index}`
+	return {
+		name: 'simulate-work', tenantId, userId, source, sessionId: anonymous ? null : `session-${index}`,
+		idempotencyKey: `key-${index}`,
+		input: { durationMs: 400, mode: 'succeed', owner: { tenantId, userId } }
+	}
+}
+
+test('concurrent PostgreSQL admissions respect the source share and another source can enqueue and recover', async () => {
+	const { pool, client } = await schemaWith()
+	const tasks = createTaskRunner(client, {
+		table: 'demos_jobs_tasks', autoMigrate: false, forgetIdentity: input => input.owner,
+		recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0
+	})
+	tasks.register('simulate-work', async () => ({ ok: true }))
+	try {
+		await pool.query(
+			`INSERT INTO demos_jobs_receipt_admissions (scope, source_digest, visitor_digest, expires_at)
+			 SELECT 'setup-' || i, 'first-address', 'visitor-' || i, now() + interval '10 minutes'
+			   FROM generate_series(1, 127) AS i`
+		)
+		const results = await Promise.all([
+			admitJobReceipt(client, jobSubmission(1)),
+			admitJobReceipt(client, jobSubmission(2, { anonymous: true, tenantId: 'globex' }))
+		])
+		assert.deepEqual(results.map(r => r.status).sort(), ['admitted', 'source'])
+		assert.deepEqual(await admitJobReceipt(client, jobSubmission(3)), { status: 'source' })
+
+		const other = jobSubmission(3, { source: 'other-address' })
+		const admission = await admitJobReceipt(client, other)
+		assert.equal(admission.status, 'admitted')
+		if (admission.status !== 'admitted') assert.fail('Expected a database permit')
+		const { taskId, dedupExpiresAt } = await tasks.enqueueOnce(other.name, {
+			tenantId: other.tenantId, idempotencyKey: other.idempotencyKey, input: other.input,
+			dedupTtlMs: RECEIPT_MS, requestId: admission.requestId
+		})
+		const { rows: [job] } = await pool.query('SELECT request_id FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [taskId])
+		assert.equal(job.request_id, null)
+		assert.deepEqual(await admitJobReceipt(client, { ...other, source: 'first-address' }), {
+			status: 'recorded', taskId, dedupExpiresAt
+		})
+		assert.deepEqual(await admitJobReceipt(client, {
+			...other, input: { ...other.input, mode: 'fail-once' }
+		}), { status: 'conflict' })
+		const scope = JSON.stringify([other.tenantId, other.name, other.idempotencyKey])
+		await pool.query("UPDATE demos_jobs_receipt_admissions SET expires_at = now() - interval '1 second' WHERE scope = $1", [scope])
+		await purgeExpiredJobAdmissions(client)
+		assert.equal((await pool.query('SELECT 1 FROM demos_jobs_receipt_admissions WHERE scope = $1', [scope])).rowCount, 1)
+	} finally { tasks.destroy() }
+})
+
+test('anonymous visitors share an allowance across connections and expired reservations release it', async () => {
+	const { pool, client } = await schemaWith()
+	for (let index = 0; index < 32; index++) {
+		const request = jobSubmission(index, { anonymous: true, tenantId: index % 2 ? 'acme' : 'globex' })
+		assert.equal((await admitJobReceipt(client, request)).status, 'admitted')
+	}
+	assert.deepEqual(await admitJobReceipt(client, jobSubmission(32, { anonymous: true })), { status: 'visitor' })
+	assert.equal((await admitJobReceipt(client, jobSubmission(32))).status, 'admitted')
+	await pool.query("UPDATE demos_jobs_receipt_admissions SET expires_at = now() - interval '1 second'")
+	await purgeExpiredJobAdmissions(client)
+	assert.equal((await admitJobReceipt(client, jobSubmission(33, { anonymous: true }))).status, 'admitted')
+	assert.equal(Number((await pool.query('SELECT count(*) FROM demos_jobs_receipt_admissions')).rows[0].count), 1)
+})
+
+test('the fleet share counts outstanding admissions and receipts from the previous release', async () => {
+	const { pool, client } = await schemaWith()
+	await pool.query(
+		`INSERT INTO demos_jobs_receipt_admissions (scope, source_digest, visitor_digest, expires_at)
+		 SELECT 'setup-' || i, 'source-' || i, 'visitor-' || i, now() + interval '10 minutes'
+		   FROM generate_series(1, 2047) AS i`
+	)
+	await pool.query(
+		`INSERT INTO demos_jobs_tasks_receipts (scope, svti_tasks_id, input, created_at, dedup_expires_at)
+		 VALUES ('previous-release', gen_random_uuid(), '{}', $1, $2)`,
+		[Date.now(), Date.now() + RECEIPT_MS]
+	)
+	assert.deepEqual(await admitJobReceipt(client, jobSubmission(1)), { status: 'fleet' })
+})
+
+test('a stale producer cannot create either a task or a receipt after its permit expires', async () => {
+	const { pool, client } = await schemaWith()
+	const tasks = createTaskRunner(client, {
+		table: 'demos_jobs_tasks', autoMigrate: false, forgetIdentity: input => input.owner,
+		recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0
+	})
+	tasks.register('simulate-work', async () => ({ ok: true }))
+	try {
+		const item = jobSubmission(1)
+		const first = await admitJobReceipt(client, item)
+		assert.equal(first.status, 'admitted')
+		if (first.status !== 'admitted') assert.fail('Expected a database permit')
+		await pool.query(`UPDATE demos_jobs_receipt_admissions
+			SET expires_at = now() - interval '1 second', permit_expires_at = now() - interval '1 second'`)
+		await purgeExpiredJobAdmissions(client)
+		const second = await admitJobReceipt(client, item)
+		assert.equal(second.status, 'admitted')
+		if (second.status !== 'admitted') assert.fail('Expected a fresh database permit')
+		assert.notEqual(second.requestId, first.requestId)
+		const query = { tenantId: item.tenantId, idempotencyKey: item.idempotencyKey, input: item.input, dedupTtlMs: RECEIPT_MS }
+		await assert.rejects(tasks.enqueueOnce(item.name, { ...query, requestId: first.requestId }), {
+			constraint: RECEIPT_PERMIT_REJECTION
+		})
+		assert.equal(await tasks.lookupEnqueueReceipt(item.name, query), null)
+		assert.equal(Number((await pool.query('SELECT count(*) FROM demos_jobs_tasks')).rows[0].count), 0)
+		const recorded = await tasks.enqueueOnce(item.name, { ...query, requestId: second.requestId })
+		assert.deepEqual(await tasks.lookupEnqueueReceipt(item.name, query), recorded)
+		assert.equal(await purgeTaskIdentityDirect(client, item.tenantId, item.userId), 2)
+		await assert.rejects(tasks.enqueueOnce(item.name, { ...query, requestId: second.requestId }), {
+			constraint: RECEIPT_PERMIT_REJECTION
+		})
+		assert.equal(await tasks.lookupEnqueueReceipt(item.name, query), null)
+	} finally { tasks.destroy() }
+})
+
+test('admission cleanup waits for a concurrent ledger operation', async () => {
+	const { pool, client } = await schemaWith()
+	const gate = await pool.connect()
+	let pending
+	try {
+		await gate.query('BEGIN')
+		await gate.query("SELECT pg_advisory_xact_lock('demos_jobs_receipt_admissions'::regclass::oid::bigint)")
+		pending = purgeExpiredJobAdmissions(client)
+		pending.catch(() => {})
+		const end = performance.now() + 500
+		let waiting = false
+		while (!waiting && performance.now() < end) {
+			const { rows: [lock] } = await pool.query(
+				`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+				  AND objid = 'demos_jobs_receipt_admissions'::regclass::oid AND NOT granted) AS waiting`
+			)
+			waiting = lock.waiting
+			if (!waiting) await delay(10)
+		}
+		assert.ok(waiting, 'cleanup must acquire the shared ledger lock')
+	} finally {
+		await gate.query('ROLLBACK')
+		gate.release()
+		await pending
+	}
 })

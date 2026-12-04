@@ -96,21 +96,18 @@ test.describe('/demos/jobs', () => {
 		await expectStats(page, { total: 1 })
 
 		const dbUrl = loopbackDatabaseUrl()
-		const pool = dbUrl ? new pg.Pool({ connectionString: dbUrl }) : null
+		if (!dbUrl) throw new Error('Jobs erasure verification requires a loopback PostgreSQL URL.')
+		const pool = new pg.Pool({ connectionString: dbUrl })
 		try {
-			if (pool) {
-				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(1)
-				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(1)
-			}
+			expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(1)
+			expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(1)
 			await openForget(page)
 			const result = await forget(page, 0)
 			expect(result.counts.durable).toBeGreaterThanOrEqual(2)
-			if (pool) {
-				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(0)
-				expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(0)
-			}
+			expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(0)
+			expect(Number((await pool.query('SELECT count(*) AS n FROM demos_jobs_tasks_receipts WHERE svti_tasks_id = $1', [taskId])).rows[0].n)).toBe(0)
 		} finally {
-			await pool?.end()
+			await pool.end()
 		}
 
 		await page.goto('/demos/jobs')

@@ -49,7 +49,10 @@ import { createHash } from 'node:crypto'
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { tasks, pgClient, TASKS_TABLE, jobsStatus } from '$lib/server/tasks'
-import { countLiveTaskReceipts, purgeTaskReceiptsByName } from '$lib/server/task-schema'
+import { purgeExpiredTaskReceipts } from '$lib/server/task-schema'
+import { admitJobReceipt, purgeExpiredJobAdmissions, RECEIPT_MS, RECEIPT_PERMIT_REJECTION } from '$lib/server/job-receipt-admission'
+import { sourceDigestOf } from '$lib/server/rpc-budget-key'
+import { sessionOf } from '$lib/server/session-revocation'
 
 const VALID_MODES = new Set(['succeed', 'fail-once', 'fail-always'])
 const TASK_NAME = 'simulate-work'
@@ -87,13 +90,6 @@ function requireAvailable() {
  * job runner is stopped. Shape mirrors the other demos' my{Foo}State
  * convention.
  */
-// Match the 10-minute task row retention so receipts age out on the same
-// timescale. The pre-check below bounds steady-state receipt growth per visitor
-// scope and across the deployment (concurrent bursts can overshoot by in-flight
-// width while same-key retries and conflict checks remain available at capacity).
-const RECEIPT_MS = 10 * 60 * 1000
-const RECEIPT_LIMITS = Object.freeze({ perVisitor: 32, total: 2048 })
-
 // The browser uses this opaque scope to avoid replaying a pending submission
 // after changing tenant or identity. Authorization always uses the live context.
 function receiptScope(ctx) {
@@ -115,6 +111,7 @@ function receiptQuery(ctx, key, expectedScope) {
 export const myJobsState = live(async (ctx) => ({
 	receiptScope: receiptScope(ctx),
 	receiptLifetimeMs: RECEIPT_MS,
+	temporaryIdentity: !sessionOf(ctx.ws.getUserData()),
 	available: postgresAvailable(),
 	unavailable: unavailable(),
 	fenceEnabled: postgresAvailable() && Boolean(process.env.REDIS_URL),
@@ -205,20 +202,36 @@ export const enqueueJob = live(async (ctx, args) => {
 	// Older callers without a key still get a new, individually owned job.
 	const key = args?.idempotencyKey ?? crypto.randomUUID()
 	const query = receiptQuery(ctx, key, args?.receiptScope)
-	const { visitorLive, totalLive } = await countLiveTaskReceipts(pgClient, query.tenantId, ctx.user.id)
-	if (visitorLive >= RECEIPT_LIMITS.perVisitor || totalLive >= RECEIPT_LIMITS.total) {
-		const existing = await tasks.lookupEnqueueReceipt(TASK_NAME, query)
-		if (!existing) {
-			throw new LiveError('FULL', 'Job receipt storage is full. Existing receipts expire within 10 minutes.')
-		}
+	const visitor = ctx.ws.getUserData()
+	const source = sourceDigestOf(visitor)
+	if (!source) throw new LiveError('UNAVAILABLE', 'Job submission capacity is unavailable. Try again.')
+	const input = { durationMs, mode, owner: { tenantId: query.tenantId, userId: ctx.user.id } }
+	let admission
+	try {
+		admission = await admitJobReceipt(pgClient, {
+			...query, name: TASK_NAME, userId: ctx.user.id, source, sessionId: sessionOf(visitor), input
+		})
+	} catch {
+		throw new LiveError('UNAVAILABLE', 'Job submission capacity is unavailable. Try again.')
 	}
+	if (admission.status === 'recorded') {
+		return { ok: true, taskId: admission.taskId, dedupExpiresAt: admission.dedupExpiresAt }
+	}
+	if (admission.status === 'conflict') {
+		throw new LiveError('CONFLICT', 'This submission key already belongs to different job settings.')
+	}
+	if (admission.status === 'visitor') throw new LiveError('FULL', 'Your job submission allowance is full. Try again in a few minutes.')
+	if (admission.status === 'source') throw new LiveError('FULL', 'The job submission allowance for your network is full. Try again in a few minutes.')
+	if (admission.status === 'fleet') throw new LiveError('FULL', 'Job submission capacity is full. Try again in a few minutes.')
 	let receipt
 	try {
 		receipt = await tasks.enqueueOnce(TASK_NAME, {
-			...query, dedupTtlMs: RECEIPT_MS,
-			input: { durationMs, mode, owner: { tenantId: query.tenantId, userId: ctx.user.id } }
+			...query, dedupTtlMs: RECEIPT_MS, input, requestId: admission.requestId
 		})
 	} catch (error) {
+		if (error?.constraint === RECEIPT_PERMIT_REJECTION) {
+			throw new LiveError('UNAVAILABLE', 'Job submission capacity changed. Retry the same submission.')
+		}
 		if (error?.code === 'TASK_ENQUEUE_CONFLICT') throw new LiveError('CONFLICT', 'This submission key already belongs to different job settings.')
 		if (error?.code === 'TASK_ENQUEUE_OUTCOME_UNKNOWN' || error?.code === 'TASK_ENQUEUE_UNSETTLED') {
 			throw new LiveError('ENQUEUE_UNCONFIRMED', 'Check the receipt or retry with the same submission key.')
@@ -287,7 +300,8 @@ export const clearJobs = live(async (ctx) => {
 export async function purge(ctx) {
 	if (!pgClient) return { available: false }
 	const res = await pgClient.query(`DELETE FROM ${TASKS_TABLE} WHERE name = $1`, [TASK_NAME])
-	const deletedReceipts = await purgeTaskReceiptsByName(pgClient, TASK_NAME)
+	const deletedReceipts = await purgeExpiredTaskReceipts(pgClient)
+	await purgeExpiredJobAdmissions(pgClient)
 	ctx.publish(TOPICS.demoJobsList, 'set', [])
 	ctx.publish(TOPICS.demoJobsStats, 'set', await readStats())
 	return { deleted: res?.rowCount ?? 0, deletedReceipts }
