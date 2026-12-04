@@ -18,15 +18,16 @@
 	import { pressureSnapshot, shedEvents, generateLoad, simulateShed, clearShedLog } from '$live/demos/pressure'
 	import { status } from 'svelte-adapter-uws/client'
 	import { confirmDestructive } from '$lib/confirm-destructive'
+	import { PUBLISH_RATE_LIMIT } from '$lib/pressure-limits'
 
 	const SPARK_WINDOW = 60
 
 	let snap = $state(null)
-	let history = $state([])
+	let history = $state(/** @type {Array<{ at: number, rate: number, source: string, instanceId: string | null }>} */ ([]))
 	let shedRows = $state([])
 	let busy = $state(false)
 	let busyCount = $state(/** @type {number | null} */ (null))
-	let lastBurst = $state(/** @type {{ count: number, ts: number } | null} */ (null))
+	let lastBurst = $state(/** @type {{ count: number, ts: number, shed: boolean, reason: string, instanceId: string | null } | null} */ (null))
 	let lastError = $state('')
 	// Timer-driven so the confirmation actually expires; a render-time age
 	// check only re-evaluates when the burst changes and never hides itself.
@@ -37,15 +38,20 @@
 		const offTick = pressureSnapshot.subscribe((v) => {
 			if (!v) return
 			snap = v
-			if (v.sampleStatus !== 'stale' && v.sampleStatus !== 'unavailable' && typeof v.publishRate === 'number') {
-				history = [...history, v.publishRate].slice(-SPARK_WINDOW)
+			if (v.sampleStatus !== 'stale' && v.sampleStatus !== 'unavailable' && typeof v.publishRate === 'number' && Number.isFinite(v.ts)) {
+				const last = history.at(-1)
+				const source = v.publishRateSource ?? 'adapter'
+				if (last && (v.instanceId !== last.instanceId || source !== last.source)) history = []
+				if (!history.length || v.ts > (last?.at ?? 0)) {
+					history = [...history, { at: v.ts, rate: v.publishRate, source, instanceId: v.instanceId }].slice(-SPARK_WINDOW)
+				}
 			}
 		})
 		const offShed = shedEvents.subscribe((v) => { shedRows = (v ?? []).slice().reverse() })
-		return () => { offTick(); offShed() }
+		return () => { offTick(); offShed(); clearTimeout(burstTimer) }
 	})
 
-	const sparkMax = $derived(Math.max(1, ...history))
+	const sparkMax = $derived(Math.max(1, ...history.map(({ rate }) => rate)))
 
 	async function handleLoad(n) {
 		if (busy) return
@@ -54,7 +60,7 @@
 		lastError = ''
 		try {
 			const r = await generateLoad(n)
-			lastBurst = { count: r?.generated ?? n, ts: Date.now() }
+			lastBurst = { count: r.generated, ts: Date.now(), shed: r.shed, reason: r.reason, instanceId: r.instanceId }
 			burstFresh = true
 			clearTimeout(burstTimer)
 			burstTimer = setTimeout(() => { burstFresh = false }, 4000)
@@ -72,6 +78,7 @@
 	}
 
 	function fmtTs(ts) { return new Date(ts).toLocaleTimeString() }
+	function shortReplica(id) { return id ? id.slice(0, 8) : 'unavailable' }
 	function reasonClass(r) {
 		switch (r) {
 			case 'MEMORY': return 'badge-error'
@@ -146,8 +153,8 @@
 							>{(snap?.publishRate ?? 0).toFixed(0)}</dd>
 						</div>
 						<div>
-							<dt class="opacity-60">heap</dt>
-							<dd class="font-bold tabular-nums" data-testid="heap-pct" title="heapUsed / heapTotal - the MEMORY reason fires when this crosses memoryHeapUsedRatio">{((snap?.heapPct ?? 0) * 100).toFixed(0)}%</dd>
+							<dt class="opacity-60">V8 arena used</dt>
+							<dd class="font-bold tabular-nums" data-testid="heap-pct">{((snap?.heapPct ?? 0) * 100).toFixed(0)}%</dd>
 						</div>
 						<div>
 							<dt class="opacity-60">RSS MB</dt>
@@ -179,9 +186,9 @@
 						{/if}
 					</dl>
 					<p class="text-xs opacity-60 mt-1">
-						pressure is the composite scalar behind the reason badge - admission
-						sheds background work as it reaches 1.00. backpressured counts
-						connections with unsent outbound bytes.
+						Leader replica <span class="font-mono">{shortReplica(snap.instanceId)}</span>
+						reports subscriptions per connection on that worker. V8 arena occupancy can drop
+						after garbage collection. The MEMORY signal measures distance to a memory limit.
 					</p>
 				{/if}
 			</div>
@@ -193,21 +200,26 @@
 					{snap?.publishRateSource === 'generated-load-dev' ? 'generatedRate (dev)' : 'publishRate'}
 					(last {SPARK_WINDOW} readings)
 				</h2>
+				{#if history.length}
+					<p class="text-xs opacity-70" data-testid="spark-scale">{sparkMax.toFixed(0)} events/s</p>
+				{/if}
 				<div class="flex items-end h-16 gap-px" data-testid="sparkline">
-					{#each history as v, i (i + ':' + v)}
+					{#each history as { at, rate }, i (at)}
 						<!-- Zero samples stay a 1px baseline hairline; only real ticks get bars. -->
 						<div
 							class="flex-1 bg-primary"
-							style:height="{v === 0 ? 1 : Math.max(2, (v / sparkMax) * 64)}px"
+							style:height="{rate === 0 ? 1 : Math.max(2, (rate / sparkMax) * 64)}px"
 							style:opacity={0.5 + (i / Math.max(history.length, 1)) * 0.5}
 						></div>
 					{:else}
 						<div class="opacity-40 text-xs">Waiting for first tick...</div>
 					{/each}
 				</div>
-				<div class="text-xs opacity-60">
-					{#if history.length}peak: {Math.max(...history).toFixed(0)} pub/s{/if}
-				</div>
+				{#if history.length}
+					<p class="flex justify-between gap-2 text-xs opacity-70" data-testid="spark-time">
+						<span>0 events/s · {fmtTs(history[0].at)}</span><span>{fmtTs(history[history.length - 1].at)}</span>
+					</p>
+				{/if}
 			</div>
 		</div>
 	</div>
@@ -232,8 +244,9 @@
 				</button>
 			</div>
 			{#if lastBurst && burstFresh}
-				<p class="text-xs text-success" data-testid="last-burst">
-					sent +{lastBurst.count} events at {fmtTs(lastBurst.ts)}
+				<p class="text-xs" role="status" data-testid="last-burst">
+					sent +{lastBurst.count} events at {fmtTs(lastBurst.ts)}.
+					Replica {shortReplica(lastBurst.instanceId)} {lastBurst.shed ? `shed background work (${lastBurst.reason}).` : 'kept background work.'}
 				</p>
 			{/if}
 			{#if lastError}
@@ -247,9 +260,8 @@
 				sustained rate across multiple windows. After the burst,
 				the handler checks <code>ctx.shed('background')</code>;
 				if it fires, a real shed event lands in the log below.
-				The <code>publishRatePerSec</code> threshold is set to
-				500/sec in <code>svelte.config.js</code> so +1000 / +5000
-				reliably trip shedding.
+				The deployed cutoff is {PUBLISH_RATE_LIMIT.toLocaleString('en-US')} publishes per second per worker.
+				A burst on an idle worker can complete below the cutoff. Simulate shed always adds a labeled example.
 			</p>
 		</div>
 	</div>
@@ -285,7 +297,7 @@
 						<span><span class="badge badge-ghost badge-xs">{e.source}</span></span>
 					</li>
 				{:else}
-					<li class="text-base-content/70 text-center py-4">No shed decisions yet - fire +1000 or press Simulate shed above.</li>
+					<li class="text-base-content/70 text-center py-4">No shed decisions yet. Use Simulate shed to see an example.</li>
 				{/each}
 			</ul>
 		</div>

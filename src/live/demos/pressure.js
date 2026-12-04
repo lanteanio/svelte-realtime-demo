@@ -89,9 +89,8 @@ function readPressureSnapshot(platform) {
 	// publish directly. Ignore topPublishers in the demo wire
 	// shape - the readout only needs the scalar fields. Heap
 	// usage is sampled independently here because the adapter's
-	// pressure snapshot only exposes `memoryMB` (RSS), and the
-	// MEMORY reason is computed from `heapUsed / heapTotal` -
-	// surfacing both lets the page explain WHY MEMORY fires.
+	// pressure snapshot only exposes `memoryMB` (RSS). V8 arena
+	// occupancy is a separate reading from the adapter's memory wall.
 	const snap = platform.pressure
 	const mem = process.memoryUsage()
 	const heapTotalMB = mem.heapTotal / (1024 * 1024)
@@ -313,18 +312,19 @@ export const generateLoad = live(async (ctx, count) => {
 
 	// Check pressure AFTER the final chunk so the shed observation
 	// reflects the peak the burst drove the platform to.
-	if (ctx.shed('background')) {
-		const snap = ctx.platform.pressure
+	const shed = ctx.shed('background')
+	const { reason } = ctx.platform.pressure
+	if (shed) {
 		await pushShed(ctx, {
 			id: crypto.randomUUID(),
 			ts: Date.now(),
 			class: 'background',
 			handler: 'generateLoad',
-			reason: snap.reason,
+			reason,
 			source: 'real'
 		})
 	}
-	return { generated: sent }
+	return { generated: sent, shed, reason, instanceId: leader.instanceId }
 })
 
 export const simulateShed = live(async (ctx) => {

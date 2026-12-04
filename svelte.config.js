@@ -10,6 +10,7 @@
 import adapter from 'svelte-adapter-uws'
 import { buildOutDir } from './scripts/build-output.mjs'
 import { websocketAdmission } from './scripts/websocket-admission.mjs'
+import { PUBLISH_RATE_LIMIT } from './src/lib/pressure-limits.js'
 
 // Optional multi-hostname allowlist, for a deployment reachable under more
 // than one name (an apex plus www, a staging alias). Comma-separated, each
@@ -80,15 +81,10 @@ const config = {
 				// PUBLISH_RATE on a single-user burst, but at real cluster
 				// scale (125K cursor RPCs/sec + receiver-aggregation relay)
 				// 500 was constantly tripped, shedding ~70% of joinBoard
-				// admissions for legitimate stress traffic. /demos/pressure
-				// can still trip the gate at 10000 if it bursts hard enough
-				// (3.3K/sec sustained for 1.5s tops the gate naturally on
-				// dynamic-derived watchers, which fan out per source-frame).
-				// memoryHeapUsedRatio raised to 0.97 so the tiny V8 heap at
-				// startup (~32 MB heap_total, ~28 MB heap_used = 87%) does
-				// not permanently pin the reason at MEMORY.
+				// admissions for legitimate stress traffic. Memory pressure
+				// now measures the distance to the V8 or container limit.
 				pressure: {
-					publishRatePerSec: 10000,
+					publishRatePerSec: PUBLISH_RATE_LIMIT,
 					memoryHeapUsedRatio: 0.97
 				}
 				// permessage-deflate (`compression`) intentionally left at

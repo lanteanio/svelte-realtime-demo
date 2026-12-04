@@ -28,6 +28,7 @@ async function runLoad(page, count) {
 		for (const id of [100, 1000, 5000]) await expect(page.getByTestId(`load-${id}`)).toBeDisabled()
 	}
 	await expect(page.getByTestId('last-burst')).toContainText(`sent +${count} events`, { timeout: 8_000 })
+	await expect(page.getByTestId('last-burst')).toHaveText(/Replica (?:[\w-]+|unavailable) (?:shed background work|kept background work)/)
 	await expect(button).toBeEnabled()
 	return Number(await page.getByTestId('publish-rate').textContent())
 }
@@ -100,6 +101,9 @@ test.describe('/demos/pressure', () => {
 		await expect(page.getByTestId('max-buffered')).toHaveText(/^\d+KB$/)
 		expect(['adapter', 'generated-load-dev']).toContain(await page.getByTestId('publish-rate').getAttribute('data-rate-source'))
 		await expect.poll(() => page.getByTestId('sparkline').locator('div').count(), { timeout: 8_000 }).toBeGreaterThanOrEqual(2)
+		await expect(page.getByTestId('spark-scale')).toHaveText(/\d+ events\/s/)
+		await expect(page.getByTestId('spark-time')).toContainText('0 events/s')
+		await expect(page.getByText('The deployed cutoff is 10,000 publishes per second per worker.')).toBeVisible()
 		await expect(page.getByTestId('load-100')).toHaveText('+100')
 		await expect(page.getByTestId('load-1000')).toHaveText('+1000')
 		await expect(page.getByTestId('load-5000')).toHaveText('+5000 (cap)')

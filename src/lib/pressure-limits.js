@@ -1,0 +1,1 @@
+export const PUBLISH_RATE_LIMIT = 10_000
