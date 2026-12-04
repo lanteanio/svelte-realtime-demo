@@ -42,6 +42,7 @@
 	}
 	let busy = $state(false)
 	let busyStart = $state(0)
+	let pendingReplyFrom = $state('')
 	let outcome = $state(null) // { kind: 'delivered'|'dismissed'|'timeout'|'offline'|'error'|'scheduled', detail?: string }
 
 	// Auto-pick the first recipient when the list changes and current pick is gone.
@@ -112,31 +113,37 @@
 			outcome = { kind: 'error', detail: 'no recipient selected' }
 			return
 		}
-		const trimmed = text.trim()
+		const draft = text
+		const trimmed = draft.trim()
 		if (!trimmed) return
+		const delay = scheduleSec
 		busy = true
 		busyStart = Date.now()
+		pendingReplyFrom = delay === 0 ? recipient.name : ''
+		text = ''
 		outcome = null
 		try {
 			const result = await sendNotification({
 				recipientId: recipient.id,
 				recipientName: recipient.name,
 				text: trimmed,
-				scheduleSec
+				scheduleSec: delay
 			})
 			if (result?.scheduled) {
-				outcome = { kind: 'scheduled', detail: `fires in ${scheduleSec}s` }
-				text = ''
+				outcome = { kind: 'scheduled', detail: `fires in ${delay}s` }
 			} else if (result?.ok) {
-				outcome = { kind: result.ack === 'dismiss' ? 'dismissed' : 'delivered', detail: recipient.name }
-				text = ''
+				const dismissed = result.ack === 'dismiss'
+				outcome = { kind: dismissed ? 'dismissed' : 'delivered', detail: `${recipient.name} replied "${dismissed ? 'Dismiss' : 'Got it'}"` }
 			} else {
 				outcome = { kind: result?.kind ?? 'error', detail: result?.error ?? 'unknown' }
+				if (text === '') text = draft
 			}
 		} catch (err) {
 			outcome = { kind: 'error', detail: err?.message || err?.code || String(err) }
+			if (text === '') text = draft
 		} finally {
 			busy = false
+			pendingReplyFrom = ''
 		}
 	}
 
@@ -339,11 +346,11 @@
 					{busy ? 'Sending...' : (scheduleSec > 0 ? `Schedule (${scheduleSec}s)` : 'Send')}
 				</button>
 			</form>
-			{#if busy && scheduleSec === 0}
+			{#if pendingReplyFrom}
 				<!-- An up-to-8s silent wait reads as a hang; the reply window
 				     counts itself down instead. -->
 				<p class="text-xs opacity-70" data-testid="push-wait">
-					waiting for {recipients.find((u) => u.id === selectedRecipientId)?.name ?? 'the recipient'}
+					waiting for {pendingReplyFrom}
 					to reply... ({Math.max(0, 8 - Math.floor((nowMs - busyStart) / 1000))}s left)
 				</p>
 			{/if}

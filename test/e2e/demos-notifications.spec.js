@@ -181,6 +181,7 @@ test.describe('/demos/notifications', () => {
 			// stuck on "Sending..." and no outcome banner has appeared yet.
 			// (Not optimistic - the outcome is the server-returned reply value.)
 			await expect(a.getByTestId('send-button')).toHaveText('Sending...')
+			await expect(a.getByTestId('text-input')).toHaveValue('')
 			await expect(a.getByTestId('outcome')).toHaveCount(0)
 			// The wait announces itself and counts the reply window down.
 			await expect(a.getByTestId('push-wait')).toContainText('waiting for')
@@ -189,6 +190,7 @@ test.describe('/demos/notifications', () => {
 			// B clicks Got it; the reply value travels back as A's outcome.
 			await inboxCard.getByTestId('inbox-ack-ok').click()
 			await expect(a.getByTestId('outcome-kind')).toHaveText('delivered', { timeout: 8_000 })
+			await expect(a.getByTestId('outcome')).toContainText('replied "Got it"')
 			await expect(a.getByTestId('push-wait')).toHaveCount(0)
 			// The activity entry names the worker that handled it - the
 			// cluster-wiring surface this page was missing.
@@ -210,7 +212,7 @@ test.describe('/demos/notifications', () => {
 			await expect(via).toHaveAttribute('data-via', 'local', { timeout: 8_000 })
 			await expect(via).toHaveText('same instance')
 
-			// Card cleared from B's inbox; the text input was reset on success.
+			// Card cleared from B's inbox; A's composer stays empty.
 			await expect(inboxCard).toHaveCount(0)
 			await expect(a.getByTestId('text-input')).toHaveValue('')
 
@@ -252,9 +254,12 @@ test.describe('/demos/notifications', () => {
 				inboxCard.getByTestId('inbox-ack-dismiss'),
 				'warning is reserved for controls that deliberately break something'
 			).not.toHaveClass(/btn-warning/)
+			await a.getByTestId('text-input').fill('Next draft')
 			await inboxCard.getByTestId('inbox-ack-dismiss').click()
 
 			await expect(a.getByTestId('outcome-kind')).toHaveText('dismissed', { timeout: 8_000 })
+			await expect(a.getByTestId('outcome')).toContainText('replied "Dismiss"')
+			await expect(a.getByTestId('text-input')).toHaveValue('Next draft')
 			await expect(inboxCard).toHaveCount(0)
 			await expect(a.getByTestId('activity-item').filter({ hasText: text }).first())
 				.toContainText('dismissed', { timeout: 8_000 })
@@ -287,6 +292,7 @@ test.describe('/demos/notifications', () => {
 			// After the 8s push timeout the send resolves as timed out - this
 			// is the real server-side PUSH_TIMEOUT_MS branch, not a client guess.
 			await expect(a.getByTestId('outcome-kind')).toHaveText('timed out', { timeout: 15_000 })
+			await expect(a.getByTestId('text-input')).toHaveValue(text)
 			// The un-acked card is still sitting in B's inbox (the recipient's
 			// promise never resolved; only the sender's await timed out).
 			await expect(inboxCard).toBeVisible()
