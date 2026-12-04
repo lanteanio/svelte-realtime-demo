@@ -26,8 +26,10 @@ test.describe('/demos/outbound-webhooks', () => {
 		const count = await dlqCount(page)
 		if (count === 0) await expect(page.getByTestId('ow-replay-all')).toBeDisabled()
 		else await expect(page.getByTestId('ow-replay-all')).toBeEnabled()
-		await expect(page.getByText(/up to 3 attempts including the first POST/)).toContainText('150–300 ms')
-		await expect(page.getByText(/up to 3 attempts including the first POST/)).toContainText('300–600 ms')
+		const retryPolicy = page.getByTestId('outbound-retry-policy')
+		await expect(retryPolicy).toContainText('up to 3 attempts including the first POST')
+		await expect(retryPolicy).toContainText('150–300 ms')
+		await expect(retryPolicy).toContainText('300–600 ms')
 		await expect(page.getByRole('link', { name: 'outbound-webhooks.js' })).toHaveAttribute(
 			'href',
 			/src\/live\/demos\/outbound-webhooks\.js$/

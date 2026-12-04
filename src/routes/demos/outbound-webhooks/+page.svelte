@@ -184,7 +184,7 @@
 					waiting for the delivery outcome ({Math.max(0, Math.round((nowMs - pendingFail.placedAt) / 1000))}s).
 				</p>
 			{/if}
-			<p class="text-xs opacity-60">
+			<p class="text-xs opacity-60" data-testid="outbound-retry-policy">
 				Both buttons just <code>ctx.publish</code> a
 				<code>placed</code> event - the webhook declaration does the
 				rest. A failing order asks the sink to answer 500. The sender makes up to
