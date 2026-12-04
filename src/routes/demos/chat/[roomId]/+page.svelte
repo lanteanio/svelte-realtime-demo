@@ -183,6 +183,12 @@
 	<div class="card bg-base-100 border border-base-300 min-h-[20rem]">
 		<div class="card-body py-3">
 			<h2 class="section-title card-title">Messages</h2>
+			{#if !blocked}
+				<p class="text-xs opacity-70" data-testid="chat-retention">
+					Rooms keep up to 100 recent messages. Messages expire after two hours without a post.
+					The demo clears batches periodically, and visitors can erase their own messages sooner.
+				</p>
+			{/if}
 			<ul class="space-y-1 text-sm" data-testid="messages">
 				{#each messages as msg (msg.id)}
 					<li class="flex gap-2 items-baseline">

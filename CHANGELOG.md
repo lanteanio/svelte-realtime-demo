@@ -162,6 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Schema evolution labels live updates separately from loader and migrated rows, and its registration sample shows the string key.
 - The cluster cron page explains how to observe the elected leader and keeps the tick counter and timestamp in separate columns.
 - Gallery tiles describe their caret badges as compatible version ranges.
+- Chat rooms show the message limit, idle expiry, and periodic cleanup in the message panel.
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 

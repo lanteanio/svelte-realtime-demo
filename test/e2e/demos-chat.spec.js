@@ -269,6 +269,10 @@ test.describe('/demos/chat/[roomId]', () => {
 	test('messages survive a reload (loader rehydrates from Redis)', async ({ page }) => {
 		const room = freshRoom('persist')
 		await openRoom(page, room)
+		const retention = page.getByTestId('chat-retention')
+		await expect(retention).toContainText('up to 100 recent messages')
+		await expect(retention).toContainText('two hours without a post')
+		await expect(retention).toContainText('clears batches periodically')
 		const text = `persist-${Date.now()}`
 		await page.getByTestId('message-input').fill(text)
 		await page.getByTestId('send-button').click()
