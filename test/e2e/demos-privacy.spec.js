@@ -169,6 +169,10 @@ test.describe('/demos/privacy', () => {
 		// genuinely caused here rather than inherited.
 		const fresh = await waitForFreshRound(page)
 		expect(fresh.distinct).toBeLessThan(fresh.k)
+		const invite = page.getByTestId('pv-invite')
+		const inviteOffset = () => invite.evaluate(button => button.getBoundingClientRect().top - button.closest('section').getBoundingClientRect().top)
+		const initialInviteOffset = await inviteOffset()
+		await expect(page.getByText('Submitting as', { exact: false })).toContainText(/\([a-f0-9]{8}\)/)
 
 		// One human, then two stand-ins: exactly the situation the page
 		// previously answered with "open two more browsers".
@@ -183,12 +187,13 @@ test.describe('/demos/privacy', () => {
 		// not need.
 		await page.getByTestId('pv-submit-4').click()
 		await expect(page.getByTestId('pv-submit-note')).toContainText('Submitted 4/5')
+		expect(await inviteOffset()).toBeCloseTo(initialInviteOffset, 0)
 		const afterSelf = await roundState(page)
 		expect(afterSelf.distinct).toBe(fresh.distinct + 1)
 		expect(afterSelf.distinct).toBeLessThan(afterSelf.k)
 
-		await page.getByTestId('pv-invite').click()
-		await expect(page.getByTestId('pv-invite')).toBeEnabled()
+		await invite.click()
+		await expect(invite).toBeEnabled()
 		// The gate is crossed by real distinct contributors, so the protected
 		// aggregate publishes for the first time and the held state retires.
 		await waitForDistinct(page, 3)
@@ -209,6 +214,7 @@ test.describe('/demos/privacy', () => {
 		// so an on-load assertion would be asserting against the wrong branch.
 		await expect(page.getByTestId('pv-protected-value-area'))
 			.toContainText('Noise is added to the average and to the submission count alike')
+		await expect(page.getByTestId('pv-protected-value-area')).toContainText('This is the latest published value.')
 		await expect(page.getByTestId('pv-error')).toHaveCount(0)
 	})
 

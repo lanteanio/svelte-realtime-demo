@@ -167,6 +167,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On phones, visitor names wrap and the default note color is available from a compact menu.
 - Deterministic chaos compares the first 60 decisions even when a run lasts longer than the strip can show.
 - Pagination keeps live appends in sequence when visitors load older rows, and sample severities match their log messages.
+- Aggregate privacy labels the latest protected value accurately, and submission feedback keeps the contributor button in place.
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 

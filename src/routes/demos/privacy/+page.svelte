@@ -142,12 +142,7 @@
 					Submitting as
 					<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 					<strong>{me.name}</strong>
-				</p>
-			{/if}
-			{#if submittedScore !== null}
-				<p class="text-xs opacity-60" data-testid="pv-submit-note">
-					Submitted {submittedScore}/5. Submit again anytime - every event counts,
-					but the k-cohort counts <strong>distinct</strong> contributors.
+					{#if me.id}<span class="font-mono">({me.id.slice(0, 8)})</span>{/if}
 				</p>
 			{/if}
 			<!-- Crossing k needs three DISTINCT contributors, and "open two
@@ -170,6 +165,11 @@
 					else, so this round can reach k = 3 and the protected card can publish.
 				</span>
 			</div>
+			{#if submittedScore !== null}
+				<p class="text-xs opacity-60" data-testid="pv-submit-note">
+					Submitted {submittedScore}/5. Each submission adds an event. The cohort counts each contributor once.
+				</p>
+			{/if}
 			{#if lastError}
 				<p class="text-xs text-error" data-testid="pv-error">{lastError}</p>
 			{/if}
@@ -243,8 +243,7 @@
 							Noise is added to the average and to the submission count alike -
 							which is why the count reads
 							<span class="font-mono" data-testid="pv-protected-n">{fmt(protectedState.n, 1)}</span>
-							rather than a whole number. This is the last published value, held
-							while the round sits below k.
+							rather than a whole number. This is the latest published value.
 						</p>
 					{:else}
 						<p class="opacity-40 text-sm" data-testid="pv-protected-held">
