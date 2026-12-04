@@ -191,7 +191,7 @@ async function expectIntegrity(page) {
 		// phrase with the redundant "#NNNN" suffix stripped.
 		expect(entry.message.length).toBeGreaterThan(0)
 		expect(entry.message).not.toMatch(/#\d+\s*$/)
-		expect(entry.tier).toMatch(/^(live|rehydrate|fromSeq)$/)
+		expect(entry.tier).toMatch(/^(live|replay|rehydrate|fromSeq)$/)
 	}
 }
 
