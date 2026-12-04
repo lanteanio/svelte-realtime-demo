@@ -167,8 +167,8 @@
 								data-testid="cluster-cron-tick-row"
 								data-instance-id={tick.instanceId ?? ''}
 							>
-								<span class="font-mono opacity-50 text-right" data-testid="tick-seq">#{tick.seq ?? ''}</span>
-								<span class="font-mono opacity-70" data-testid="tick-time">{fmtTime(tick.ts)}</span>
+								<span class="font-mono tabular-nums whitespace-nowrap opacity-50 text-right" data-testid="tick-seq">#{tick.seq ?? ''}</span>
+								<span class="font-mono tabular-nums whitespace-nowrap opacity-70" data-testid="tick-time">{fmtTime(tick.ts)}</span>
 								<span class="badge badge-sm col-span-2 @md:col-span-1" class:badge-primary={tick.instanceId === myInstanceId} class:badge-ghost={tick.instanceId !== myInstanceId} data-testid="tick-instance-id">
 									{shortId(tick.instanceId)}
 								</span>
@@ -238,22 +238,11 @@ live.cron('* * * * * *', topic, async (ctx) => &#123;
 	     strongest center on the page. -->
 	<div class="card bg-base-200 border border-base-300" data-testid="cluster-cron-instructions">
 		<div class="card-body py-3 space-y-2 text-xs">
-			<h2 class="section-title card-title">See the takeover</h2>
+			<h2 class="section-title card-title">Watch the leader</h2>
 			<p class="opacity-80 leading-snug">
-				Single-instance dev shows one steady leader (this worker is always elected). To watch a real
-				cluster transition, start a second prod server on a different port pointing at the same Redis:
-			</p>
-			<pre class="bg-base-300 p-2 rounded text-xs overflow-x-auto"><code>npm run build
-DATABASE_URL=postgres://postgres:postgres@localhost:5434/stickynotes \
-  REDIS_URL=redis://localhost:6380 \
-  PORT=3021 HOST=127.0.0.1 \
-  node build/index.js</code></pre>
-			<p class="opacity-80 leading-snug">
-				Open both <code>http://127.0.0.1:3020/demos/cluster-cron</code> and
-				<code>http://127.0.0.1:3021/demos/cluster-cron</code>. The recent-tick log on both pages should
-				show the SAME instanceId (the elected leader). Stop one server with Ctrl-C; within ten seconds
-				(<code>renewMs</code>) the surviving sibling acquires the lease and the log on the live page
-				flips to the new instanceId.
+				Open this page in two tabs and compare the latest tick's author. Both tabs see the same author,
+				even when they connect to different replicas. When the leader's lease expires, a surviving replica
+				can take over and the next ticks show its instance ID.
 			</p>
 			<p class="opacity-60 leading-snug">
 				The <code>/metrics</code> endpoint exposes <code>leader_acquired_total</code>,

@@ -115,6 +115,8 @@ test.describe('/demos/cluster-cron', () => {
 		await expect(page.getByTestId('self-leader-status')).toHaveText(/leader|follower/)
 		await expect(page.getByText(`cap ${TICK_CAP}`, { exact: true })).toBeVisible()
 		await expect(page.getByTestId('cluster-cron-instructions')).toContainText('leader_acquired_total')
+		await expect(page.getByTestId('cluster-cron-instructions')).toContainText('Both tabs see the same author')
+		await expect(page.getByTestId('cluster-cron-instructions')).not.toContainText(/DATABASE_URL|localhost|127\.0\.0\.1/)
 		await expect(page.getByTestId('cluster-cron-instructions')).toContainText('leader_renewals_total')
 		await expect(page.getByTestId('cluster-cron-instructions')).toContainText('leader_lost_total')
 		await expect(page.getByTestId('cluster-cron-instructions')).toContainText('svelte_realtime_cron_total')
