@@ -167,6 +167,7 @@ test.describe('/demos/chaos', () => {
 		await setDropRate(page, 0.5)
 		await page.getByTestId('start-button').click()
 		const first = await firstPattern(page, 20)
+		await expect.poll(async () => (await readCounters(page)).tickN, { timeout: 15_000 }).toBeGreaterThan(65)
 		let priorTickN = (await readCounters(page)).tickN
 		await stopChaos(page)
 
@@ -175,6 +176,7 @@ test.describe('/demos/chaos', () => {
 		await expect(page.getByTestId('previous-strip')).toBeVisible()
 		await expect(page.getByTestId('previous-caption')).toContainText('seed 7777')
 		await expect(page.getByTestId('previous-caption')).toContainText('50% drop rate')
+		await expect(page.getByTestId('previous-strip').locator('[title]').first()).toHaveAttribute('title', /^#1 /)
 		expect(await pinnedPattern(page, 20)).toBe(first)
 
 		await page.getByTestId('start-button').click()

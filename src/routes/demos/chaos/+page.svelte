@@ -31,6 +31,15 @@
 	const STRIP_SLOTS = 60
 	let activeRun = $state(null)
 	let previousRun = $state(null)
+	let openingDecisions = $state([])
+	const displayedDecisions = $derived(activeRun || openingDecisions.length ? openingDecisions : ticks)
+
+	$effect(() => {
+		if (!activeRun || openingDecisions.length >= STRIP_SLOTS) return
+		const capturedThrough = openingDecisions.at(-1)?.tickN ?? 0
+		const next = ticks.filter(tick => tick.runId === activeRun.runId && tick.tickN > capturedThrough && tick.tickN <= STRIP_SLOTS)
+		if (next.length) openingDecisions = [...openingDecisions, ...next]
+	})
 
 	// chaosTicks is a static stream (single-arity topic-fn since
 	// realtime ) - subscribe directly, no factory call shape.
@@ -56,7 +65,8 @@
 			const r = await startChaos({ seed: seedInput, dropRate })
 			if (r.ok) {
 				running = true
-				activeRun = { seed: r.seed, dropRate: r.dropRate }
+				openingDecisions = []
+				activeRun = { runId: r.runId, seed: r.seed, dropRate: r.dropRate }
 			} else {
 				// A refused start used to leave a dead button and no account of
 				// itself; the server's reason is the only thing that can tell a
@@ -80,8 +90,8 @@
 			// Pin what this run painted, so the next one has a reference. An
 			// empty run has nothing to compare against, so it does not replace
 			// a pin the visitor may still be using.
-			if (activeRun && ticks.length) {
-				previousRun = { ...activeRun, cells: ticks.map((t) => ({ id: t.id, dropped: t.dropped, tickN: t.tickN, roll: t.roll })) }
+			if (activeRun && openingDecisions.length) {
+				previousRun = { ...activeRun, cells: openingDecisions }
 			}
 			running = false
 			activeRun = null
@@ -208,14 +218,14 @@
 			<!-- Two whole blocks that wrap, not two columns that collide: at 320
 			     these used to interleave into a single garbled line. -->
 			<div class="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs">
-				<span class="opacity-60" data-testid="decisions-label">Decisions ({ticks.length} of last {STRIP_SLOTS})</span>
+				<span class="opacity-60" data-testid="decisions-label">Decisions ({displayedDecisions.length} of {activeRun || openingDecisions.length ? 'first' : 'last'} {STRIP_SLOTS})</span>
 				<span class="font-mono opacity-60" data-testid="counters">
 					{deliveredN}/{tickN} delivered ({(empiricalDrop * 100).toFixed(0)}% empirical drop)
 				</span>
 			</div>
 			<div class="flex gap-px h-10 items-stretch" data-testid="decision-strip">
-				{#if ticks.length}
-					{@render decisionCells(ticks, '')}
+				{#if displayedDecisions.length}
+					{@render decisionCells(displayedDecisions, '')}
 				{:else}
 					<div class="text-xs opacity-40 self-center mx-auto">
 						{running ? 'Waiting for first tick...' : 'Click Start to begin.'}
@@ -247,7 +257,7 @@
 			outcome).
 		</p>
 		<p>
-			Reproducibility check: click Stop and the run stays pinned
+			Reproducibility check: click Stop and the first 60 decisions stay pinned
 			above the live strip. Start again with the same seed and drop
 			rate and the new row paints the pinned one cell for cell;
 			change the seed and the two rows diverge from the first

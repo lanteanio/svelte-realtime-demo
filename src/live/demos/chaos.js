@@ -51,7 +51,7 @@ function makeRng(seedInput) {
 	}
 }
 
-/** @type {Map<string, { seed: number, dropRate: number, tickN: number, deliveredN: number, rng: () => number }>} */
+/** @type {Map<string, { runId: string, seed: number, dropRate: number, tickN: number, deliveredN: number, rng: () => number }>} */
 const states = new Map()
 
 let armed = false
@@ -67,6 +67,7 @@ function armTicker(platform) {
 			if (!dropped) state.deliveredN++
 			platform.publish(TOPICS.demoChaosTick(userId), 'created', {
 				id: state.tickN,
+				runId: state.runId,
 				tickN: state.tickN,
 				deliveredN: state.deliveredN,
 				dropped,
@@ -97,18 +98,20 @@ export const startChaos = live(async (ctx, { seed, dropRate }) => {
 	const seedNum = Number(seed)
 	if (!Number.isFinite(seedNum)) return { ok: false, error: 'Invalid seed' }
 	const drop = Math.max(0, Math.min(1, Number(dropRate) || 0))
+	const runId = crypto.randomUUID()
 	// A new run reuses tick ids from 1. Replace the mounted CRUD stream before
 	// the first new event so old keyed rows/counters cannot masquerade as the
 	// new deterministic sequence in another tab or on another replica.
 	ctx.publish(TOPICS.demoChaosTick(ctx.user.id), 'refreshed', [])
 	states.set(ctx.user.id, {
+		runId,
 		seed: seedNum | 0,
 		dropRate: drop,
 		tickN: 0,
 		deliveredN: 0,
 		rng: makeRng(seedNum)
 	})
-	return { ok: true, seed: seedNum | 0, dropRate: drop }
+	return { ok: true, runId, seed: seedNum | 0, dropRate: drop }
 })
 
 export const stopChaos = live(async (ctx) => {
