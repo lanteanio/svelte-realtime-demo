@@ -29,7 +29,7 @@ test('fallback creator slots survive reconnect and shared note contents survive 
 })
 
 test('fallback accounting rejects multibyte growth atomically and returns capacity after release', () => {
-	const limits = { fleet:{boards:2,notes:2,bytes:1029},board:{boards:1,notes:2,bytes:1029},visitor:{boards:2,notes:2,bytes:1029} }
+	const limits = { ...BOARD_LIMITS, fleet:{boards:2,notes:2,bytes:1029},board:{boards:1,notes:2,bytes:1029},visitor:{boards:2,notes:2,bytes:1029} }
 	const budget = createMemoryBoardCapacity(limits)
 	const n = { board_id:'b',capacity_owner:'owner',content:'x',color:'',creator_name:'' }
 	budget.change('note',null,n)
@@ -44,7 +44,7 @@ test('fallback accounting rejects multibyte growth atomically and returns capaci
 })
 
 test('fallback accounting exempts visitor:legacy from the visitor cap while enforcing board and fleet caps', () => {
-	const limits = { fleet:{boards:3,notes:4,bytes:100000},board:{boards:1,notes:2,bytes:100000},visitor:{boards:1,notes:1,bytes:100000} }
+	const limits = { ...BOARD_LIMITS, fleet:{boards:3,notes:4,bytes:100000},board:{boards:1,notes:2,bytes:100000},visitor:{boards:1,notes:1,bytes:100000} }
 	const budget = createMemoryBoardCapacity(limits)
 	for (const id of ['b1','b2','b3']) budget.change('board',null,{ board_id:id, capacity_owner:null, title:'t', slug:id, background:'' })
 	assert.throws(()=>budget.change('board',null,{ board_id:'b4', capacity_owner:null, title:'t', slug:'b4', background:'' }),{code:'P0B01',detail:'fleet'})
