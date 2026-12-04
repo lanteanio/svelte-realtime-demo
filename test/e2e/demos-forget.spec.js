@@ -5,7 +5,8 @@ import {
 	expectSessionEnded,
 	forget,
 	leaveTraces,
-	openForget
+	openForget,
+	personalErasureConfirmation
 } from './forget-helpers.js'
 import { confirmAndClick, dismissConfirmation, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 
@@ -32,7 +33,7 @@ test.describe('/demos/forget', () => {
 		await expect(page.getByTestId('fg-erased-list')).toContainText('your submitted jobs and durable submission receipts from /demos/jobs')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('what the framework stores about you')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('for connections with a session cookie, your board storage ownership stamps, your link to retained chat storage reservations, and your RPC rate-limit counter')
-		const prompt = await dismissConfirmation(page.getByTestId('fg-forget'))
+		const prompt = await dismissConfirmation(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
 		expect(prompt).toBe("End this identity's session and erase its traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")
 		await expect(page.getByTestId('fg-session-ended')).toHaveCount(0)
 		await expect(page.getByTestId('fg-forget')).toBeEnabled()
@@ -182,7 +183,7 @@ test('an incomplete request keeps the original subject when the browser reconnec
 	})
 	await openForget(page)
 	const initial = await displayedIdentity(page)
-	await confirmAndClick(page.getByTestId('fg-forget'))
+	await confirmAndClick(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
 	await expect(page.getByTestId('fg-error')).toContainText('FORGET_INCOMPLETE')
 	const next = await playwright.request.newContext()
 	try {
@@ -194,7 +195,7 @@ test('an incomplete request keeps the original subject when the browser reconnec
 		await expect.poll(() => connections.length).toBeGreaterThan(1)
 		await waitForWS(page)
 		expect(await displayedIdentity(page)).toBe(initial)
-		await confirmAndClick(page.getByTestId('fg-forget'))
+		await confirmAndClick(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
 		await expect(page.getByTestId('fg-error')).toContainText('IDENTITY_CHANGED')
 		await expect(page.getByTestId('fg-forget')).toBeDisabled()
 		expect(calls).toHaveLength(2)

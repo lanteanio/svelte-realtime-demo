@@ -1,6 +1,8 @@
 import { expect } from '@playwright/test'
 import { confirmAndClick, waitForWS } from './helpers.js'
 
+export const personalErasureConfirmation = { affectedState: "End this identity's session" }
+
 export const EXPECTED_SURFACES = [
 	'appDemoLog',
 	'auctionSeller',
@@ -86,7 +88,7 @@ export async function surfaceCounts(page) {
  */
 export async function forget(page, expectedAppLog) {
 	const result = page.getByTestId('fg-forget-result')
-	const confirmMessage = await confirmAndClick(page.getByTestId('fg-forget'))
+	const confirmMessage = await confirmAndClick(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
 	await expect(result).toBeVisible({ timeout: 10_000 })
 	await expect(page.getByTestId('fg-session-ended')).toBeVisible()
 	await expect(page.getByTestId('fg-error')).toHaveCount(0)
