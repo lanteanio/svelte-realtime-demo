@@ -1246,8 +1246,10 @@ unused submission permit for 30 seconds. When the receipt commits, its
 allowance stays charged for 10 minutes. The allowance ledger retains the
 receipt scope, a keyed address digest and, for cookie-backed sessions, a
 digest derived from the session token and tenant. Forget me erases jobs and
-receipts. Allowance records expire on their own so erasing a list leaves the
-network allowance in place.
+receipts. That erasure leaves the network allowance in place. The next job
+submission or scheduled cleanup deletes expired allowance records. Cleanup
+runs every 30 minutes by default. When cleanup is disabled, an expired record
+stays until the next submission.
 
 ---
 

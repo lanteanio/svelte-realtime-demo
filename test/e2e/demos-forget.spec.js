@@ -157,6 +157,9 @@ test('a cookie-less browser can erase its confirmed socket identity when its ren
 	expect((await context.cookies()).some(cookie => cookie.name === 'identity')).toBe(false)
 	await forget(page, 0)
 	await expect(page.getByTestId('fg-forget-ok')).toHaveText('true')
+	const result = page.getByTestId('fg-forget-result')
+	await expect(result).not.toContainText(/board storage ownership stamps|chat storage budget association/i)
+	await expect(result).toContainText('Shared network allowances follow their normal retention windows.')
 })
 
 test('an incomplete request keeps the original subject when the browser reconnects as a replacement visitor', async ({ page, context, playwright, baseURL }) => {

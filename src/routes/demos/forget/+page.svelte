@@ -60,14 +60,15 @@
 	// without scanning every list.
 	const kept = [
 		['Chat messages', 'name and id', 'the last 100 per room; messages expire 2 hours after the last post, including in an occupied room'],
-		['Board notes', 'display name', 'until the board is deleted after an hour without activity; the stress-test board is never deleted'],
-		['Board activity feed', 'display name', 'up to 200 entries per board in the replay buffer for 1 hour after the last event; open tabs keep the last 30'],
+		['Board notes', 'display name', 'until the board is deleted after an hour without activity. Notes on the stress-test board are eligible for cleanup after 24 hours.'],
+		['Board note and activity updates', 'display name', 'up to 200 entries per board and scope in each replay buffer for 1 hour after the last event. Open tabs keep the last 30 activity entries.'],
 		['Board storage network allowance', 'a stamp derived from a keyed digest of the network address (shared by an IPv6 /64)', 'until the board, note or undo receipt is removed'],
-		['Job submission allowances', 'the receipt scope, a keyed address digest and a digest derived from the session token and tenant when present', 'up to 30 seconds for an unused permit or 10 minutes from a confirmed submission'],
+		['Job submission allowances', 'the receipt scope, a keyed address digest and a digest derived from the session token and tenant when present', 'allowance expires after 30 seconds for unused permits or 10 minutes for confirmed submissions. The next submission or scheduled cleanup deletes the expired record. Cleanup runs every 30 minutes by default and can be disabled.'],
 		['Board storage and RPC allowances for connections without a session cookie', 'a keyed digest of the network address (shared by an IPv6 /64)', 'board allowances are released with their stored records; the RPC counter follows its normal 10-second window'],
+		['Shared RPC network allowance', 'a keyed digest of the network address (shared by an IPv6 /64)', 'the current 10-second request window'],
 		['Shared chat network allowances', 'a keyed digest of the network address (shared by an IPv6 /64)', 'room slots stay until their lease ends and bytes stay until the messages are removed'],
 		['Board and note creation idempotency cache on other replicas', 'id and cached board or note result', 'up to 60 seconds per replica (in-memory on replicas other than the one that ran the erasure)'],
-		['Undo receipts of notes you deleted', 'id and the note', '30 seconds'],
+		['Undo receipts of notes you deleted', 'id and the note', 'restore is available for 30 seconds. The record stays until the next per-minute cleanup.'],
 		['Notifications you scheduled or received', 'name and id', 'until delivered, at most 2 minutes; the activity feed keeps names in its last 50 entries'],
 		['Auction lots and bids', 'name and id', 'until the lot settles (lots run at most 30 seconds); the results list keeps its last 30'],
 		['Flash-sale purchases', 'name and id', 'the last 30 purchases, until someone resets the sale'],
@@ -306,9 +307,8 @@
 					</ul>
 					<p class="text-xs opacity-60">
 						The framework rows are the sum over the three scopes; each scope's call
-						resolved only after the durable store confirmed. The app erases its trace log,
-						privacy round membership, coupon holder record, auction seller index, board
-						storage ownership stamps, and chat storage budget association once per identity.
+						resolved only after the durable store confirmed. The audit lists the rows removed for this visitor.
+						Shared network allowances follow their normal retention windows.
 						Aggregates belong to the process,
 						not to a tenant, so <code>aggregateCohorts</code> counts the holders
 						reset once, not once per scope.
