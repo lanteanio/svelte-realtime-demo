@@ -121,7 +121,10 @@ test.describe('topic gates on the wire', () => {
 			const sockets = []
 			try {
 				const lobby = await connect(baseURL, await visitor(playwright, baseURL, { org: 'acme', tenant }), sockets)
-				const guest = await connect(baseURL, await visitor(playwright, baseURL, { org: 'acme', tenant }), sockets)
+				// Use a separate source in the local harness so the open-room
+				// control can create a room after the chat suite fills its source.
+				const guestSource = process.env.LOCAL_E2E === '1' ? { localAddress: '127.0.0.2' } : undefined
+				const guest = await connect(baseURL, await visitor(playwright, baseURL, { org: 'acme', tenant }), sockets, guestSource)
 				await callRpc(lobby.ws, 'demos/chat/chat/__rooms', [], { stream: true })
 
 				// The app gate refuses the room's data, presence and a post into it.
