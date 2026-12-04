@@ -13,11 +13,13 @@
 	the throw.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount } from 'svelte'
 	import { feed, postTwo } from '$live/demos/phases'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	// The read-only attach-machine projection; safe to subscribe to
 	// without touching the stream subscription itself.

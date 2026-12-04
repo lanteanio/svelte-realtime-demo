@@ -12,6 +12,7 @@
 	return shape plus the client store's `loadMore()` method.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onDestroy, onMount } from 'svelte'
 	import {
 		myPaginationState,
@@ -20,7 +21,8 @@
 	} from '$live/demos/pagination'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	let state = $state({ totalAtBoot: 200, pageSize: 25, appendedCap: 200, severities: ['info', 'warn', 'error'] })
 

@@ -12,10 +12,12 @@
 	plus getDeadLetter() / replayDeadLetter() for the failure half.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { placeOrder, recentReceipts, deadLetters, replayOrders } from '$live/demos/outbound-webhooks'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	const POLL_MS = 3000
 

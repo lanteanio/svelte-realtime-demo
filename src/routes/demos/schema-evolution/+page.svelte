@@ -19,6 +19,7 @@
 	version unchanged.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount, onDestroy } from 'svelte'
 	import {
 		counter,
@@ -31,7 +32,8 @@
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	// `subscribeAt` walks the testing-client wire path and reads
 	// `__streamPath` off the stream object. The SSR stub for `$live/`

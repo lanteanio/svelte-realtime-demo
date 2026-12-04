@@ -17,6 +17,7 @@
 	most-recent-device fire-and-forget delivery.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount, onDestroy } from 'svelte'
 	import { onPush } from 'svelte-realtime/client'
 	import { configureApp } from '$lib/configure-app'
@@ -45,7 +46,8 @@
 	configureApp({ upload: { frameSize: 512 * 1024 } })
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	let maxFileBytes = $state(50 * 1024 * 1024)
 	let maxFiles = $state(30)

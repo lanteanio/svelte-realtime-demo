@@ -25,13 +25,15 @@
 	delete) wrap in doc.transact() = one atomic wire update.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { SvelteSet } from 'svelte/reactivity'
 	import { kanban } from '$live/demos/kanban'
 	import { cardIdsByColumn, isCardRecord, removeCardId } from '$lib/kanban-order'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	// One replica per page however many components mount it; the
 	// $effect teardown releases this component's reference. The named

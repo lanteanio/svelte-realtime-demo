@@ -8,11 +8,13 @@
 	suppression means the k-drop itself is invisible.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount } from 'svelte'
 	import { submitMood, roundInfo, rawMood, privateMood, inviteCompanions } from '$live/demos/privacy'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	let raw = $state(/** @type {{ sum: number, n: number, avg: number } | undefined} */ (undefined))
 	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number } | undefined} */ (undefined))

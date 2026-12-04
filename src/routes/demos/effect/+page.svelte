@@ -8,6 +8,7 @@
 	user action.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount } from 'svelte'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 	import {
@@ -20,7 +21,8 @@
 	} from '$live/demos/effect'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	let state = $state({ products: [{ name: 'bagel', price: 4 }], feedCap: 30 })
 

@@ -22,6 +22,7 @@
 	are the consumer surface this page renders.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { pendingMutations, uploading, offlineCheckpoint } from 'svelte-realtime/client'
 	import { connect, status } from 'svelte-adapter-uws/client'
 	import { connectionState, isOffline } from '$lib/offline-connection'
@@ -32,7 +33,8 @@
 	const client = connect()
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	// configureApp() keeps the app-wide options (resume grace, protocol
 	// version) while adding the offline queue. Enabling the queue here

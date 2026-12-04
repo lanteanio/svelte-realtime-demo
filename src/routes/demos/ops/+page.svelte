@@ -12,11 +12,13 @@
 	plane that serves the same snapshot over HTTP.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { snapshot, dlqSummary } from '$live/demos/ops'
 	import { NO_READING, ageReading, pressureState, reading, statReading } from '$lib/ops-readings'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	const POLL_MS = 3000
 

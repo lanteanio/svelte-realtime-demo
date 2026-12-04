@@ -18,6 +18,8 @@
 	import { presence } from 'svelte-adapter-uws/plugins/presence/client'
 	import { health } from 'svelte-realtime/client'
 	import { configureApp } from '$lib/configure-app'
+	import { provideVisitorIdentity } from '$lib/visitor-identity'
+	import { myIdentity } from '$live/visitor'
 	import { browser } from '$app/environment'
 	import { onMount } from 'svelte'
 	import { Wifi, WifiOff, Sun, Moon, User, Globe, Github, AlertTriangle } from 'lucide-svelte'
@@ -40,7 +42,34 @@
 	})
 
 	let { children, data } = $props()
-	const identity = $derived(data.identity)
+	let connectedVisitor = $state(/** @type {(import('$lib/visitor-identity').Visitor & {temporary: boolean}) | null} */ (null))
+	const identity = $derived(connectedVisitor ?? data.identity)
+	const temporaryIdentity = $derived(connectedVisitor?.temporary ?? data.temporaryIdentity)
+	const waitingForTemporaryName = $derived(temporaryIdentity && !connectedVisitor)
+	provideVisitorIdentity({
+		get current() { return identity },
+		get temporary() { return temporaryIdentity },
+		get confirmed() { return connectedVisitor !== null }
+	})
+
+	onMount(() => {
+		let previous
+		let version = 0
+		const unsubscribe = status.subscribe(next => {
+			// A hidden tab can suspend a still-live socket.
+			if (next === 'suspended' || next === previous) return
+			previous = next
+			const requestVersion = ++version
+			if (next !== 'open') {
+				connectedVisitor = null
+				return
+			}
+			myIdentity().then(profile => {
+				if (requestVersion === version) connectedVisitor = profile
+			}).catch(() => { /* Keep the page's profile until another connection can confirm it. */ })
+		})
+		return () => { version++; unsubscribe() }
+	})
 
 	// --- Default note color ---
 	// Named so each swatch can carry its own accessible label; color alone
@@ -157,7 +186,7 @@
 			{#if identity}
 				<div class="flex items-center gap-1 text-sm" data-testid="navbar-identity">
 					<User size={14} class="shrink-0" style="color: {identity.color}" />
-					<span class="font-medium max-w-24 break-words leading-tight sm:max-w-none">{identity.name}</span>
+					<span class="font-medium max-w-24 break-words leading-tight sm:max-w-none" data-testid="visitor-name">{waitingForTemporaryName ? 'Temporary visitor' : identity.name}</span>
 				</div>
 
 				<!-- Note color picker (wide desktop only) -->
@@ -237,7 +266,7 @@
 		</div>
 	{/if}
 
-	{#if data.temporaryIdentity}
+	{#if temporaryIdentity}
 		<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" role="status" data-testid="temporary-identity">
 			<span class="text-sm">You're using a temporary identity. Your visitor-specific data may be unavailable after a reload or reconnect.</span>
 		</div>

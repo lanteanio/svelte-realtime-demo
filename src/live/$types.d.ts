@@ -444,3 +444,9 @@ declare module "$live/demos/upload" {
   export const uploadFile: (source: Blob | ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array>, ...args: any[]) => UploadHandle<any>;
   export const empty: CurrentReadable<undefined>;
 }
+
+declare module "$live/visitor" {
+  import type { CurrentReadable } from 'svelte-realtime/client';
+  export const myIdentity: (...args: any[]) => Promise<any>;
+  export const empty: CurrentReadable<undefined>;
+}

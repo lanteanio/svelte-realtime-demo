@@ -15,6 +15,7 @@
 	resumes one way or the other, never both.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount, untrack } from 'svelte'
 	import { SvelteSet } from 'svelte/reactivity'
 	import { status } from 'svelte-adapter-uws/client'
@@ -25,7 +26,8 @@
 	} from '$live/demos/from-seq'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	let state = $state({ storeRetain: 200, recentWindow: 20 })
 

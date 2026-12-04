@@ -9,11 +9,13 @@
 	and the recovery poll fired it instead.
 -->
 <script>
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount } from 'svelte'
 	import { timers, schedule, cancel, pendingAlarm } from '$live/demos/alarms'
 
 	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current ?? data.identity)
 
 	let entries = $state(/** @type {Array<{ id: string, at: number, firedAt: number, lateMs: number, recovered: boolean }>} */ ([]))
 
