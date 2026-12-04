@@ -30,7 +30,8 @@ import {
 } from '$lib/server/redis'
 import { env } from '$env/dynamic/private'
 import { metrics } from '$lib/server/metrics'
-import { identifiedRpcBudgetKey } from '$lib/server/rpc-budget-key'
+import { identifiedRpcBudgetKey, sourceAddressBucket } from '$lib/server/rpc-budget-key'
+import { createSourceCapacity } from '$lib/server/ws-source-capacity'
 import { warmTraceStorage } from '$lib/server/forget-trace-metrics'
 import { PROTOCOL_VERSION } from '$lib/protocol-version'
 import { activateTaskInfrastructure, destroyTaskInfrastructure, idempotencyStore, taskReceiptForget } from '$lib/server/tasks'
@@ -202,6 +203,11 @@ const upgradeRefusals = metrics.counter(
 	'WebSocket upgrades refused by the application upgrade hook',
 	['reason']
 )
+const sourceCapacity = createSourceCapacity(import.meta.env.DEMO_WS_SOURCE_CONNECTIONS)
+const sourceOpenRefusals = metrics.counter(
+	'ws_source_open_refused_total',
+	'WebSockets closed at open because the source connection limit was reached'
+)
 
 /**
  * Called when a client wants to upgrade from HTTP to WebSocket.
@@ -239,6 +245,10 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 			`[ws-upgrade] refused reason=${admission.reason}` +
 			` origin=${headers?.origin ?? '(absent)'} ip=${remoteAddress ?? '(unknown)'}`
 		)
+		return false
+	}
+	if (!sourceCapacity.available(sourceAddressBucket(remoteAddress, env))) {
+		upgradeRefusals.inc({ reason: 'source_connection_capacity' })
 		return false
 	}
 
@@ -448,6 +458,13 @@ export async function shutdown() {
  * above.
  */
 export function open(ws, ctx) {
+	// An async identity lookup can finish after another socket has opened.
+	// Acquire here before the socket joins any application memberships.
+	if (!sourceCapacity.open(ws, sourceAddressBucket(ws.getUserData().remoteAddress, env))) {
+		sourceOpenRefusals.inc()
+		ws.end(1013, 'Network address connection limit')
+		return
+	}
 	// A socket whose identity was revoked while it was being upgraded is
 	// closed here and joins nothing.
 	if (!sessionRevocation.track(ws)) return
@@ -506,7 +523,7 @@ function denialFor(topic, ws) {
  */
 function joinPlugins(ws, wireTopic, ctx, label) {
 	// Managed board streams own participant and observer roles, including the
-	// tenant-scoped canonical topic they explicitly grant. Checking that grant
+	// shared board topic they explicitly grant. Checking that grant
 	// must not delegate to a plugin subscribe hook and turn an observer into a
 	// participant. The shared helper also recognizes the managed role topics.
 	if (usesExplicitBoardPresenceLifecycle(wireTopic)) return
@@ -587,6 +604,7 @@ export function unsubscribe(ws, topic, ctx) {
  * connection (acceptable - a thrown close is an exceptional path).
  */
 export const close = connectionMetricsHook(metrics, (ws, ctx) => {
+	if (!sourceCapacity.close(ws)) return
 	sessionRevocation.untrack(ws)
 	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx), ws)
 	bestEffort('cursor close hook', () => cursor.hooks.close(ws, ctx), ws)

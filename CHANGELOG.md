@@ -282,7 +282,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Cookie-less WebSocket reconnects share an anonymous abuse budget instead of receiving a fresh RPC allowance with each ephemeral identity.
 
-- Deployable builds enforce per-worker WebSocket upgrade (`100/10s`, or `400/10s` across 4 replicas) and auth preflight (`300/10s`, or `1,200/10s` across 4 replicas) per-address rate budgets alongside a finite 2,000 live-connection per-worker ceiling (8,000 fleet-wide, sized from the 8 GiB / 4-replica / 65,536-FD host budget and ~40-128 KiB/socket footprint, with the accepted no-per-address-socket-share tradeoff). Documented that adapter-level pre-hook refusals (`403`/`429`/`503`) are not exported to `/metrics` or logged by default without `WS_DEBUG=1` or tracing (`/metrics` reports only application upgrade-hook refusals via `ws_upgrade_refused_total`). Added `npm run test:e2e:admission` (`test/e2e/ws-shipped-admission.spec.js`), which builds without `SRD_LOCAL_LOAD_TEST=1` and verifies 429 rate churn, 503 connection capacity at 2,000 held sockets, two-worker independence, and permit release/reconnect against the exact shipped limits. Local load-test builds keep separate admission limits.
+- Deployable builds allow 100 WebSocket upgrades per source every 10 seconds per worker and cap each worker at 2,000 connections. A source can hold 80 live sockets per worker across cookie-backed and cookie-less visitors. The app records source-share refusals in `/metrics`. The admission tier verifies the shipped limits and connection cleanup on two local workers.
 
 - Reset, certificate and backup operations select the same explicit Compose file as deployment, including recovery checks and the maintenance runbook.
 

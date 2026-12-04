@@ -68,6 +68,7 @@ services:
       # Browsers always send Origin on a handshake, so leaving this unset
       # costs no visitor a connection.
       WS_ALLOW_ORIGINLESS: ${WS_ALLOW_ORIGINLESS:-}
+      WS_DEBUG: ${WS_DEBUG:-0}
       SSL_CERT: /etc/letsencrypt/live/${DOMAIN}/fullchain.pem
       SSL_KEY: /etc/letsencrypt/live/${DOMAIN}/privkey.pem
       # Cert renewal here is restart-based: entrypoint.sh fingerprints the

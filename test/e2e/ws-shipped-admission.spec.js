@@ -5,6 +5,7 @@
  * which builds WITHOUT `SRD_LOCAL_LOAD_TEST=1` so the servers run with the exact
  * deployable configuration from `scripts/websocket-admission.mjs`:
  * - 100 upgrades / 10s per address per worker (400 / 10s across 4 replicas)
+ * - 80 live sockets per source per worker
  * - 2,000 live sockets per worker (8,000 across 4 replicas)
  * - 128 concurrent handshakes, 64 upgrades/tick, 128 deferred
  */
@@ -12,14 +13,17 @@
 import { test, expect } from '@playwright/test'
 import { WebSocket } from 'ws'
 import { assertSafeE2ETarget, toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
+import { visitor } from './visitor-sockets.js'
+import { callRpc } from './ws-rpc.js'
 
 // Pin the shipped admission contract directly instead of importing the module
 // under test, so changing either limit in scripts/websocket-admission.mjs or
 // svelte.config.js fails this runtime suite on its own.
 const EXPECTED_UPGRADE_RATE_LIMIT = 100
+const EXPECTED_SOURCE_CONNECTIONS = 80
 const EXPECTED_MAX_CONNECTIONS = 2000
-const WORKER_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://127.0.0.1:3091').href.replace(/\/$/, '')
-const WORKER_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://127.0.0.1:3092').href.replace(/\/$/, '')
+const WORKER_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://127.0.0.1:3091', {}).href.replace(/\/$/, '')
+const WORKER_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://127.0.0.1:3092', {}).href.replace(/\/$/, '')
 
 /**
  * Attempt one WebSocket upgrade from an explicit loopback `localAddress`.
@@ -27,16 +31,17 @@ const WORKER_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://127.0.0.1
  * closed immediately after opening.
  *
  * @param {string} baseUrl
- * @param {{ origin?: string, localAddress?: string, hold?: boolean }} [options]
+ * @param {{ origin?: string, localAddress?: string, hold?: boolean, cookie?: string }} [options]
  * @returns {Promise<{ status: number, body: string, socket: WebSocket | null }>}
  */
-function attemptUpgrade(baseUrl, { origin, localAddress, hold = false } = {}) {
+function attemptUpgrade(baseUrl, { origin, localAddress, hold = false, cookie } = {}) {
 	const wsUrl = toWebSocketURL(baseUrl)
 	const resolvedOrigin = origin === undefined ? toHandshakeOrigin(wsUrl) : origin
 	return new Promise((resolve, reject) => {
 		const socket = new WebSocket(wsUrl, {
 			...(resolvedOrigin ? { origin: resolvedOrigin } : {}),
 			...(localAddress ? { localAddress } : {}),
+			...(cookie ? { headers: { Cookie: cookie } } : {}),
 			handshakeTimeout: 10_000,
 			rejectUnauthorized: false
 		})
@@ -89,7 +94,11 @@ async function closeAll(sockets) {
 }
 
 test.describe('shipped WebSocket admission policy', () => {
-	test.skip(process.env.LOCAL_E2E !== '1' || !process.env.INSTANCE_B, 'requires local admission tier with two workers')
+	test.beforeAll(() => {
+		if (process.env.LOCAL_E2E !== '1' || !process.env.BASE_URL || !process.env.INSTANCE_B || WORKER_A === WORKER_B) {
+			throw new Error('Run npm run test:e2e:admission to start two local workers with the shipped limits.')
+		}
+	})
 
 	test('enforces the shipped 100/10s per-address per-worker upgrade limit, isolates workers/peers, and recovers', async ({ request }) => {
 		test.setTimeout(45_000)
@@ -133,6 +142,44 @@ test.describe('shipped WebSocket admission policy', () => {
 			async () => (await attemptUpgrade(WORKER_A, { localAddress: addr })).status,
 			{ timeout: 15_000, intervals: [500, 1000] }
 		).toBe(101)
+	})
+
+	test('shares the source limit between cookie-backed and cookie-less sockets', async ({ playwright, request }) => {
+		const localAddress = '127.0.0.5'
+		const cookie = await visitor(playwright, WORKER_A)
+		const held = []
+		try {
+			for (let offset = 0; offset < EXPECTED_SOURCE_CONNECTIONS; offset += 20) {
+				const batch = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+					attemptUpgrade(WORKER_A, { localAddress, hold: true, cookie: i % 2 === 0 ? cookie : undefined })
+				))
+				for (const item of batch) if (item.socket) held.push(item.socket)
+				expect(batch.map(item => item.status)).toEqual(Array(20).fill(101))
+			}
+			expect(held).toHaveLength(EXPECTED_SOURCE_CONNECTIONS)
+		const [identified, sameIdentity, anonymous] = await Promise.all([held.at(-2), held.at(-4), held.at(-1)].map(socket =>
+			callRpc(socket, 'demos/forget/erasureSubject', [])
+		))
+		expect(identified.id).toBeTruthy()
+		expect(sameIdentity.id).toBe(identified.id)
+		expect(anonymous.id).toBeTruthy()
+		expect(anonymous.id).not.toBe(identified.id)
+			expect((await attemptUpgrade(WORKER_A, { localAddress, cookie })).status).toBe(401)
+			expect((await attemptUpgrade(WORKER_A, { localAddress })).status).toBe(401)
+			expect((await attemptUpgrade(WORKER_A, { localAddress: '127.0.0.6' })).status).toBe(101)
+			expect((await attemptUpgrade(WORKER_B, { localAddress })).status).toBe(101)
+
+			const token = process.env.METRICS_SCRAPE_TOKEN
+			const metrics = await request.get(`${WORKER_A}/metrics`, { headers: token ? { 'x-scrape-token': token } : {} })
+			expect(metrics.status()).toBe(200)
+			expect(await metrics.text()).toMatch(/^ws_upgrade_refused_total\{[^}]*reason="source_connection_capacity"[^}]*\}\s+2$/m)
+
+			await closeAll([held.pop()])
+			await expect.poll(async () => (await attemptUpgrade(WORKER_A, { localAddress, cookie })).status,
+				{ timeout: 5000, intervals: [100, 250] }).toBe(101)
+		} finally {
+			await closeAll(held)
+		}
 	})
 
 	test('enforces the shipped 2000 live-connection ceiling per worker, isolates worker B, and frees permits on close', async () => {

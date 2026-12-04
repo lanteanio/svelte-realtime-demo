@@ -67,9 +67,8 @@ const config = {
 				// 403, per-address upgrade rate 429, connection/concurrency
 				// capacity 503) are NOT exported to /metrics and are NOT logged
 				// by default on the shipped config (adapter refusal logs require
-				// WS_DEBUG=1 and refusal spans require tracing; neither is
-				// enabled here or in docker-compose.yml). Only hook-level refusals are
-				// exported on /metrics via `ws_upgrade_refused_total`.
+				// WS_DEBUG=1 and refusal spans require tracing). The app's own
+				// admission refusals appear on /metrics.
 				//
 				// Present only when ALLOWED_ORIGINS was set at build time;
 				// otherwise the adapter keeps its 'same-origin' default.

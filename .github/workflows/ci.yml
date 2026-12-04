@@ -53,3 +53,27 @@ jobs:
             playwright-report/
           retention-days: 14
           if-no-files-found: ignore
+
+  admission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PLAYWRIGHT_HTML_OPEN: never
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e:admission -- --reporter=line,html
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: admission-failure-evidence
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore

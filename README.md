@@ -145,34 +145,33 @@ Countdown timers are visible on every board card (home page) and in the board he
 
 Stress-tested with 1000 simultaneous bot users on a single board, all moving cursors.
 
-Deployable builds configure per-worker WebSocket admission limits: each worker
-allows 100 WebSocket upgrades and 300 auth preflights per source address per 10
-seconds (so the default 4-replica `SO_REUSEPORT` deployment allows up to 400
-upgrades and 1,200 auth preflights per 10 seconds per address across all
-workers). Each worker admits at most 128 concurrent handshakes, 64 upgrades per
-tick, 128 deferred upgrades, and 2,000 reserved or live sockets (8,000 across
-4 replicas). The 2,000-socket per-worker ceiling is sized from the 8 GiB host
-budget shared across 4 app replicas, PostgreSQL and Redis (~1.5 GiB per app
-replica after reserving ~2 GiB for OS, PostgreSQL and Redis): at the measured
-~40 KiB/connection steady-state footprint (up to ~128 KiB/connection under
-active fan-out), 2,000 sockets uses ~80-256 MiB per worker and ~3.1% of the
-container's `nofile: 65536` descriptor limit, staying well inside the
-`memoryHeapUsedRatio: 0.97` and `publishRatePerSec: 10000` pressure thresholds.
-`maxConnections` has no per-address share (a single source opening sockets at
-400/10s across 4 replicas could claim all 8,000 permits in ~200s); this is an
-accepted tradeoff for a public showcase so large shared NATs are not penalized
-while the host remains bounded. Excess traffic receives HTTP `429` (rate limit)
-or `503` (capacity), and a closed socket frees its permit immediately. Because
-`svelte.config.js` leaves `websocket.metrics` unset to avoid bundling a second
-registry copy, adapter-level pre-hook refusals (`403` foreign origin, `429`
-rate limit, `503` capacity) are not exported to `/metrics` or logged by default
-(adapter refusal logs require `WS_DEBUG=1` and traces require tracing; `/metrics`
-counts only application upgrade-hook refusals via `ws_upgrade_refused_total`).
-The local E2E harness uses a separate build under `build-runs/` with higher
-finite limits for synthetic load (`SRD_LOCAL_LOAD_TEST=1`), while
-`npm run test:e2e:admission` builds without that flag to verify the shipped
-limits at runtime across two workers. Those load-test settings are never used
-by `npm run build` or the production image.
+Deployable builds allow 100 WebSocket upgrades per source every 10 seconds on
+each worker, up to 400 per source across four `SO_REUSEPORT` replicas. After TLS,
+each worker allows at most 128 concurrent upgrade requests, 64 upgrades per tick,
+128 deferred upgrades, and 2,000 reserved or live sockets. The configured auth
+preflight limit is unused because the demo has no `authenticate` hook.
+
+The 8 GiB host budget reserves about 2 GiB for the OS, PostgreSQL and Redis,
+leaving about 1.5 GiB per worker. At a planning estimate of 128 KiB per socket,
+2,000 sockets would use about 250 MiB per worker and 3.1% of its 65,536 file
+descriptors. The four workers support up to 8,000 sockets in total.
+
+The app allows a source up to 80 live sockets per worker, a 4% share. Visitors
+behind a shared IPv4 address or within the same IPv6 /64 share that allowance,
+with or without an identity cookie. Closing a socket frees its permit. If the
+source share is full, the app refuses the upgrade with HTTP `401` and counts it
+in `ws_upgrade_refused_total{reason="source_connection_capacity"}`. An upgrade
+that competes for the last slot can complete the handshake and then close with
+WebSocket code `1013` before joining any app subscriptions. Those closes are
+counted in `ws_source_open_refused_total`.
+
+Adapter refusals use HTTP `403` for foreign origins, `429` for upgrade rate and
+`503` for capacity. The adapter's metrics registry is separate, so these
+refusals do not appear in `/metrics`. Set `WS_DEBUG=1` to log them, or enable
+tracing to record refusal spans. The local E2E load build under `build-runs/`
+allows higher socket ceilings and disables upgrade rate limiting. The admission
+tier (`npm run test:e2e:admission`) builds with the shipped limits and verifies
+them against two local workers.
 
 On the notifications demo, `demo_notification_queue_entries` counts indexed
 pending slots and `demo_notification_queue_bytes` sums their serialized

@@ -22,20 +22,25 @@ function addressBucket(address) {
 // The limiter consumes this same principal that the forget store purges.
 export const identifiedRpcBudgetKey = (userId) => `user:${userId}`
 
-/** Read the deployment key on each new connection or issuance so every worker
- * also observes key loss or rotation. The Redis client never receives an IP. */
-export async function sourceDigest(client, key, address, policy = process.env) {
+export function sourceAddressBucket(address, policy = process.env) {
 	// Both HTTP and WS receive the adapter-resolved peer. A forwarded address
 	// without an explicit trusted-proxy allowlist cannot identify a source.
 	const usesProxy = !!policy.ADDRESS_HEADER || policy.PROXY_PROTOCOL === 'true' || policy.PROXY_PROTOCOL === '1'
 	const peer = usesProxy && !policy.TRUSTED_PROXIES?.trim() ? '' : address ?? ''
+	return addressBucket(peer)
+}
+
+/** Read the deployment key on each new connection or issuance so every worker
+ * also observes key loss or rotation. The Redis client never receives an IP. */
+export async function sourceDigest(client, key, address, policy = process.env) {
+	const source = sourceAddressBucket(address, policy)
 	let secret = await client.get(key)
 	if (secret === null) {
 		await client.set(key, randomBytes(32).toString('hex'), 'NX')
 		secret = await client.get(key)
 	}
 	if (typeof secret !== 'string' || !/^[0-9a-f]{64}$/.test(secret)) throw new Error('Source credential unavailable')
-	return createHmac('sha256', Buffer.from(secret, 'hex')).update(addressBucket(peer)).digest('hex')
+	return createHmac('sha256', Buffer.from(secret, 'hex')).update(source).digest('hex')
 }
 
 export function attachSourceDigest(identity, digest) {
