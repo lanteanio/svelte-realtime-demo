@@ -16,8 +16,8 @@ import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 // not a smoke check. The cross-replica cluster assertions live in the sibling
 // demos-chat.cluster.spec.js (cluster tier, needs two instances).
 //
-// Rooms are shared Redis state capped at 100 and purged on a cron, so a
-// unique room id per test keeps assertions unambiguous with no cleanup.
+// Rooms share Redis capacity and expire after idle time. Use a unique room
+// ID for each test that needs its own messages or presence.
 
 let roomSeq = 0
 const freshRoom = (label) => `e2e-chat-${label}-${Date.now()}-${roomSeq++}`
@@ -327,9 +327,8 @@ test.describe('/demos/chat room names', () => {
 	})
 
 	test('a room refused because the chat allowance is full shows why and disables sending', async ({ page, baseURL }) => {
-		// Reach this visitor's own per-identity custom-room limit (8 of 200 fleet
-		// rooms) so the ninth room receives a real server FULL refusal without
-		// exhausting the shared fleet cap for other tests.
+		// Earlier specs can have live rooms on this same test network. Exhaust
+		// the visitor's room allowance or the network's remaining headroom.
 		const sockets = []
 		try {
 			await page.goto('/demos/chat')
@@ -338,8 +337,15 @@ test.describe('/demos/chat room names', () => {
 			expect(identity).toBeTruthy()
 			const helper = await connect(baseURL, `identity=${identity.value}`, sockets)
 			for (let i = 0; i < CHAT_ROOM_LIMITS.roomsPerIdentity; i++) {
-				await callRpc(helper.ws, 'demos/chat/chat/__data', [freshRoom(`cap-${i}`)], { stream: true })
+				try {
+					await callRpc(helper.ws, 'demos/chat/chat/__data', [freshRoom(`cap-${i}`)], { stream: true })
+				} catch (error) {
+					if (error?.code !== 'FULL') throw error
+					break
+				}
 			}
+			await expect(callRpc(helper.ws, 'demos/chat/chat/__data', [freshRoom('refused')], { stream: true }))
+				.rejects.toMatchObject({ code: 'FULL' })
 			helper.ws.close()
 			await page.goto(`/demos/chat/${freshRoom('full')}`)
 			const banner = page.getByTestId('room-full-banner')
