@@ -295,6 +295,9 @@
 	   when the keyboard skip link navigates to this fragment. */
 	@media (max-width: 1023px) {
 		.demos-content { scroll-margin-block-start: 8rem; }
+		/* Keep each group as wide as its links. A flex item that shrinks
+		   here lets its non-shrinking links overlap the next group. */
+		.demos-group-list { flex: none; }
 	}
 	@media (min-width: 1024px) {
 		.demos-shell {

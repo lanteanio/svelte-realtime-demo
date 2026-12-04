@@ -202,7 +202,7 @@
 
 				<!-- Note color picker (wide desktop only) -->
 				<div class="hidden lg:flex flex-col items-center gap-0.5" role="group" aria-label="Personal default note color">
-					<span class="text-xs font-medium leading-none text-base-content/70">Default note color</span>
+					<span class="text-xs font-semibold leading-none text-base-content/70">Default note color</span>
 					<div class="flex items-center gap-1">
 					{#each NOTE_COLORS as color}
 						<button
