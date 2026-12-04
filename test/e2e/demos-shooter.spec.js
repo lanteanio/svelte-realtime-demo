@@ -32,7 +32,7 @@ test.describe('/demos/shooter', () => {
 		expect(Number.isFinite(measured)).toBe(true)
 		expect(measured).toBeGreaterThan(0)
 		expect(measured).toBeLessThanOrEqual(400)
-		await expect(page.getByTestId('sh-last-rewind')).toHaveText(`last hit rewind: ${Math.round(measured)}ms`)
+		await expect(page.getByTestId('sh-last-rewind')).toHaveText(`last hit rewind: ${measured < 1 ? '<1' : Math.round(measured)}ms`)
 	})
 
 	test('renders the whole range, scoreboard, latency control, disclosure, and source link', async ({ page }) => {
