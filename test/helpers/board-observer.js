@@ -40,14 +40,14 @@ export function boardStreams(presence, cursor, getBoard) {
 		live, LiveError, TOPICS, validateBoardId, presence, cursor, getBoard, createBoardPresenceLifecycle)
 }
 
-export function boardBeforeExecute(limiter, sessionRevocation = localRevocation()) {
+export function boardBeforeExecute(limiter, sessionRevocation = localRevocation(), sourceLimiter = { consume: async () => ({ allowed: true, resetMs: 0 }) }) {
 	const source = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const message = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'message')?.declaration.declarations[0].init
 	const hook = message.arguments[0].properties.find((property) => property.key.name === 'beforeExecute')
-	return new Function('limiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
-		limiter, isPerFrameRpc, LiveError, sessionRevocation)
+	return new Function('limiter', 'sourceLimiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
+		limiter, sourceLimiter, isPerFrameRpc, LiveError, sessionRevocation)
 }
 
 /**

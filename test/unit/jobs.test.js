@@ -6,7 +6,7 @@ import { parseAst } from 'vite'
 
 /** Evaluate the real src/live/demos/jobs.js with its imports replaced. */
 async function load({
-	tasks = null, pgClient = null, jobs = { status: 'disabled', table: null },
+	tasks = null, pgClient = null, jobs = { status: 'disabled', table: null }, taskFenceEnabled = false,
 	admission = () => /** @type {{status: string, requestId?: string}} */ ({ status: 'admitted', requestId: 'demo-job-receipt:unit' }),
 	deletedReceipts = 0
 } = {}) {
@@ -21,6 +21,7 @@ async function load({
 		live, LiveError,
 		TOPICS: { demoJobsList: 'jobs:list', demoJobsStats: 'jobs:stats' },
 		tasks,
+		taskFenceEnabled,
 		pgClient: pgClient && {
 			query: async (...args) => {
 				calls.queries.push(args)
@@ -61,6 +62,7 @@ test('with a job table difference the demo names the table and every RPC answers
 	const { module, calls, ctx } = await load({ pgClient: true, jobs: { status: 'schema-mismatch', table: 'demos_jobs_tasks' } })
 	const state = await module.myJobsState(ctx)
 	assert.equal(state.available, false)
+	assert.equal(state.fenceEnabled, false)
 	assert.equal(state.unavailable.reason, 'schema')
 	assert.match(state.unavailable.message, /the demos_jobs_tasks table does not match/)
 	for (const call of [() => module.enqueueJob(ctx, { mode: 'succeed' }), () => module.forceTakeover(ctx, 'task-1'), () => module.clearJobs(ctx)]) {

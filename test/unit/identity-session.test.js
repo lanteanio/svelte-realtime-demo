@@ -85,11 +85,13 @@ const upgradeSource = hookSource.match(/export async function upgrade\([^]*?^}/m
 assert.ok(upgradeSource, 'upgrade export must be present')
 const upgradeRefusalReasons = []
 const sourceCapacity = createSourceCapacity(1)
+const sourceCapacityRefusal = Symbol('source capacity refusal')
 const upgrade = runInNewContext(`(${upgradeSource.replace('export ', '')})`, {
 	...sessions,
 	attachSession,
 	sourceAddressBucket,
 	sourceCapacity,
+	sourceCapacityRefusal,
 	env: {},
 	evaluateUpgradeOrigin: () => ({ allowed: true }),
 	upgradeRefusals: { inc(labels) { upgradeRefusalReasons.push(labels?.reason) } },
@@ -183,8 +185,10 @@ test('a full source share refuses an otherwise valid upgrade before session look
 	upgradeRefusalReasons.length = 0
 	availability.failed = true
 	try {
-		assert.equal(await upgrade({ headers: {}, cookies: { identity: session.sessionId }, remoteAddress }), false)
-		assert.deepEqual(upgradeRefusalReasons, ['source_connection_capacity'])
+		const denial = await upgrade({ headers: {}, cookies: { identity: session.sessionId }, remoteAddress })
+		assert.equal(denial[sourceCapacityRefusal], true)
+		assert.equal(denial.id, undefined)
+		assert.deepEqual(upgradeRefusalReasons, [], 'the open hook records the refusal when it sends the close frame')
 	} finally {
 		availability.failed = false
 		sourceCapacity.close(socket)
