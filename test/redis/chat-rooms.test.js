@@ -296,6 +296,7 @@ test('only the reserving network can refresh a bound room through a passive join
 	assert.equal(await store.admit('bound', 'alice', { sourceDigest: owner }), true)
 	const last = Number(await a.zscore('demos:chat:leases', 'bound')) - 10_000
 	await a.zadd('demos:chat:leases', last, 'bound')
+	await a.zadd('demos:chat:rooms', last, 'bound')
 	assert.equal(await store.admit('bound', 'bob', { sourceDigest: other }), true)
 	await store.renew(['bound'], new Map([['bound', other]]))
 	assert.equal(Number(await a.zscore('demos:chat:leases', 'bound')), last)
@@ -307,9 +308,10 @@ test('only the reserving network can refresh a bound room through a passive join
 test('a malformed source charge does not skip valid rows later in the recount batch', async () => {
 	const store = createChatRooms(a)
 	const source = 'c'.repeat(64)
+	assert.equal((await store.push('one', 'damaged', 'alice', { sourceDigest: source })).admitted, true)
 	assert.equal((await store.push('one', 'first', 'alice', { sourceDigest: source })).admitted, true)
 	assert.equal((await store.push('two', 'second', 'bob', { sourceDigest: source })).admitted, true)
-	await a.rpush('demos:chat:charges:one', '{')
+	await a.lset('demos:chat:charges:one', 0, '{')
 	for (let i = 0; i < 10 && !await store.reconcile({ restart: i === 0 }); i++) { /* continue bounded pages */ }
 	assert.equal((await store.stats()).ready, true)
 	assert.equal(Number(await a.hget('demos:chat:source-bytes', source)), Buffer.byteLength('firstsecond'))
