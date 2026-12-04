@@ -87,6 +87,7 @@ test('cookie-less reconnect churn shares one anonymous source quota without coll
 	const db = new pg.Pool({ connectionString: url.href })
 	const sockets = []
 	const slugs = []
+	let previousBoardLimit
 	try {
 		for (let index = 0; index < 8; index++) {
 			const anon = await connect(baseURL, '', sockets)
@@ -125,9 +126,27 @@ test('cookie-less reconnect churn shares one anonymous source quota without coll
 		)
 		expect(Number(accounting.retained)).toBeGreaterThanOrEqual(slugs.length)
 		expect(accounting.charged).toBe(accounting.retained)
+
+		const { rows: [sourceLimit] } = await db.query("SELECT boards FROM board_capacity_limit WHERE kind='source'")
+		previousBoardLimit = sourceLimit.boards
+		await db.query("UPDATE board_capacity_limit SET boards=$1 WHERE kind='source'", [accounting.retained])
+		const additional = await connect(baseURL, await visitor(playwright, baseURL), sockets)
+		const refused = callRpc(additional.ws, 'boards/createBoard', ['Network share full'], { idempotencyKey: crypto.randomUUID() })
+			.then(board => { slugs.push(board.slug); return board })
+		await expect(refused).rejects.toMatchObject({ code: 'FULL' })
+
+		const peer = await connect(baseURL, '', sockets, { localAddress: '127.0.0.2' })
+		const peerBoard = await callRpc(peer.ws, 'boards/createBoard', ['Separate network share'], { idempotencyKey: crypto.randomUUID() })
+		slugs.push(peerBoard.slug)
+		expect(peerBoard.slug).toBeTruthy()
 	} finally {
 		for (const socket of sockets) socket.terminate()
-		try { if (slugs.length) await db.query('DELETE FROM board WHERE slug = ANY($1::text[])', [slugs]) }
+		try {
+			if (previousBoardLimit !== undefined) {
+				await db.query("UPDATE board_capacity_limit SET boards=$1 WHERE kind='source'", [previousBoardLimit])
+			}
+			if (slugs.length) await db.query('DELETE FROM board WHERE slug = ANY($1::text[])', [slugs])
+		}
 		finally { await db.end() }
 	}
 })

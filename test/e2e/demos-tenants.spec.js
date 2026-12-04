@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { expectTouchTarget, openTouchPage } from './helpers.js'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
+import { envelopes } from './visitor-sockets.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -61,26 +63,40 @@ test.describe('/demos/tenants', () => {
 		await expect(page.getByTestId('tn-post-error')).toHaveCount(0)
 	})
 
-	/**
-	 * The empty pad is the whole first screen in a scope nobody has written to
-	 * yet, so it has to be readable rather than a metadata whisper. Holding it
-	 * open by dropping only the pad topic keeps the assertion independent of
-	 * what the keyspace happens to hold and of where this file sits in a retry,
-	 * while `whoami` still lands so the page is genuinely hydrated.
-	 */
 	test('the empty pad states its emptiness above the metadata floor', async ({ page }) => {
-		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
-			const server = ws.connectToServer()
-			ws.onMessage((m) => server.send(m))
-			server.onMessage((m) => {
-				if (String(m).includes('demos:tenants:pad')) return
-				ws.send(m)
+		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable local Redis harness')
+		const url = new URL(process.env.REDIS_URL)
+		expect(['127.0.0.1', 'localhost', '[::1]']).toContain(url.hostname)
+		const { redis } = createRedisClient({ url: url.href, autoShutdown: false })
+		const key = 'demos:tenants:pad:public'
+		const backup = key + ':' + crypto.randomUUID()
+		let saved = false
+		const attachments = new Set()
+		let snapshot
+		page.on('websocket', socket => {
+			socket.on('framereceived', ({ payload }) => {
+				if (typeof payload !== 'string') return
+				for (const frame of envelopes([payload])) {
+					if (frame?.topic !== '__rpc') continue
+					if (frame.data?.attach && frame.data.topic === 'demos:tenants:pad') attachments.add(frame.event)
+					else if (attachments.has(frame.event) && frame.data?.ok) snapshot = frame.data.data
+				}
 			})
 		})
-		await open(page)
-		const empty = page.getByTestId('tn-notes-empty')
-		await expect(empty).toBeVisible()
-		expect(await opacityOf(empty)).toBeGreaterThanOrEqual(0.6)
+		try {
+			if (await redis.exists(key)) {
+				await redis.rename(key, backup)
+				saved = true
+			}
+			await open(page)
+			await expect.poll(() => snapshot).toEqual([])
+			const empty = page.getByTestId('tn-notes-empty')
+			await expect(empty).toBeVisible()
+			expect(await opacityOf(empty)).toBeGreaterThanOrEqual(0.6)
+		} finally {
+			try { if (saved) await redis.rename(backup, key) }
+			finally { await redis.quit() }
+		}
 	})
 
 	test('public posts trim whitespace, clear the input, and prepend newest-first', async ({ page }) => {

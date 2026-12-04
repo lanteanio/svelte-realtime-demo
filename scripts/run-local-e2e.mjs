@@ -93,7 +93,7 @@ try {
 			// Every tier gets a clean database, Redis keyspace, and process
 			// topology. No state or background cron survives into the next tier.
 			await stopApps()
-			await resetState()
+			await resetState(project)
 
 			const tierEnv = project === 'field' ? { FIELD_PERFORMANCE_COLLECTION: '1' } : {}
 			const targets = await startProjectReplicas(project, Number(clusterReplicas), {
@@ -217,7 +217,7 @@ async function provisionDependencies() {
 	) === 0)
 }
 
-async function resetState() {
+async function resetState(project) {
 	await runChecked('database reset', 'docker', [
 		'exec', postgresName, 'psql', '-v', 'ON_ERROR_STOP=1',
 		'-U', 'postgres', '-d', 'stickynotes', '-c',
@@ -225,6 +225,15 @@ async function resetState() {
 	], process.env)
 	await runChecked('Redis reset', 'docker', ['exec', redisName, 'redis-cli', 'FLUSHDB'], process.env)
 	await runChecked('migrations', process.execPath, ['scripts/migrate.mjs'], commonEnvironment())
+	if (project === 'main') {
+		// Independent specs create boards from one loopback address. Give their
+		// fixtures the fleet allowance; board-capacity.spec.js sets and tests a
+		// smaller source allowance explicitly.
+		await runChecked('main browser board fixtures', 'docker', [
+			'exec', postgresName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'stickynotes', '-c',
+			"UPDATE board_capacity_limit SET boards = (SELECT boards FROM board_capacity_limit WHERE kind = 'fleet') WHERE kind = 'source';"
+		], process.env)
+	}
 }
 
 async function startApp(port, tierEnv) {

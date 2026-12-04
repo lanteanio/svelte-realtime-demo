@@ -40,10 +40,11 @@ export function issuedIdentityCookie(setCookie) {
  * @param {string} baseURL
  * @param {string} cookie
  * @param {WebSocket[]} sockets collects the socket for cleanup
+ * @param {{ localAddress?: string }} [options]
  */
-export async function connect(baseURL, cookie, sockets) {
+export async function connect(baseURL, cookie, sockets, { localAddress } = {}) {
 	const address = toWebSocketURL(baseURL)
-	const ws = new WebSocket(address, { origin: toHandshakeOrigin(address), ...(cookie ? { headers: { Cookie: cookie } } : {}), handshakeTimeout: 10_000 })
+	const ws = new WebSocket(address, { localAddress, origin: toHandshakeOrigin(address), ...(cookie ? { headers: { Cookie: cookie } } : {}), handshakeTimeout: 10_000 })
 	sockets.push(ws)
 	/** @type {string[]} */
 	const frames = []
