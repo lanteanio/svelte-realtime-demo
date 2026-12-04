@@ -62,6 +62,7 @@ services:
       # full helpers/closures graph. Heap grows by ~100 MB/hr until OOM.
       # Setting NODE_ENV=production constant-folds the dev branch dead.
       NODE_ENV: production
+      HOST: "0.0.0.0"
       PORT: "443"
       ORIGIN: https://${DOMAIN:?required}
       # Set to 1 only if a non-browser client has to hold a WebSocket here.
