@@ -16,9 +16,9 @@
 -->
 <script>
 	import { banner, darkLaunch, setFlag } from '$live/demos/flags'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
 
 	// Flags are live wire state read straight off the store: $banner /
 	// $darkLaunch auto-subscribe, SSR renders realtime's readable stub and
@@ -26,7 +26,7 @@
 	// controls once the first value arrives (the `ready` gate below).
 	const bannerError = banner.error
 	const darkError = darkLaunch.error
-	const ready = $derived($banner !== undefined && $darkLaunch !== undefined)
+	const ready = $derived(visitor.confirmed && $banner !== undefined && $darkLaunch !== undefined)
 
 	let opError = $state(null)
 	const flagError = $derived($bannerError ?? $darkError ?? null)
@@ -82,17 +82,16 @@
 	// client decides which cohort this identity falls into.
 	function bucketOf(id) {
 		let h = 0x811c9dc5
-		const s = String(id ?? '')
-		for (let i = 0; i < s.length; i++) {
-			h ^= s.charCodeAt(i)
+		for (let i = 0; i < id.length; i++) {
+			h ^= id.charCodeAt(i)
 			h = Math.imul(h, 0x01000193)
 		}
 		return (h >>> 0) % 100
 	}
 
-	const bucket = $derived(bucketOf(me?.id))
+	const bucket = $derived(visitor.confirmed && !visitor.temporary ? bucketOf(visitor.current.id) : null)
 	const showNewCheckout = $derived(
-		Boolean($darkLaunch?.enabled) && bucket < ($darkLaunch?.rolloutPct ?? 0)
+		bucket !== null && Boolean($darkLaunch?.enabled) && bucket < ($darkLaunch?.rolloutPct ?? 0)
 	)
 </script>
 
@@ -242,7 +241,10 @@
 					{/if}
 				</div>
 				<div class="text-right text-xs opacity-50">
-					<div class="whitespace-nowrap">your bucket: <span class="font-mono" data-testid="fl-bucket">{bucket}</span> (of 0-99)</div>
+					<div class="whitespace-nowrap">
+						your bucket: <span class="font-mono" data-testid="fl-bucket">{bucket ?? (visitor.temporary ? 'temporary session' : 'waiting for identity')}</span>
+						{#if bucket !== null} (of 0-99){/if}
+					</div>
 					<div class="whitespace-nowrap">rollout: <span class="font-mono" data-testid="fl-live-rollout">{$darkLaunch?.rolloutPct ?? 0}%</span> {$darkLaunch?.enabled ? '' : '(off)'}</div>
 				</div>
 			</div>
