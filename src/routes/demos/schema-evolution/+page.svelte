@@ -10,8 +10,8 @@
 	`schemaVersion: 1`, and the server's migrate chain runs end-to-end
 	on the loader output, stamping `provenance: 'migrate[1]'`.
 
-	After increment, the affected row's `provenance` flips back to
-	`loader` in the right panel (the live publish is a raw v2 event,
+	After increment, the affected row's `provenance` switches to
+	`live` in the right panel (the live publish is a raw v2 event,
 	merging into the migrated base for that key). Untouched rows keep
 	their `migrate[1]` badge until they too receive a live publish.
 	This matches the production reconnect semantics: migrate fires
@@ -152,10 +152,9 @@
 			<code>subscribeAt(counter, &#123; schemaVersion: 1 &#125;)</code>
 			from <code>svelte-realtime/testing/client</code> - the server's
 			<code>migrate[1]</code> runs end-to-end on the initial subscribe
-			response. Increment a counter and watch the right panel's row
-			flip its provenance badge back to <code>loader</code>: the live
-			publish is a raw v2 event, merging into the migrated base for
-			that key.
+			response. Increment a counter and watch its badge switch to
+			<code>live</code> in both panels. The server publishes the v2 row
+			and merges it by key into each panel.
 		</p>
 		<button
 			class="text-xs link opacity-70 mt-1 @2xl:hidden"

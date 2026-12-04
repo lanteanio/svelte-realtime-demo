@@ -89,7 +89,7 @@ test.describe('cluster: /demos/schema-evolution', () => {
 	// _schema-order-probe.cluster.spec.js, which captures the frames and reports
 	// the rate instead of gating on one draw.
 
-	test('Globex reset on replica B zeroes all keys for Acme on A and flips both stale projections to loader', async ({ browser }) => {
+	test('Globex reset on replica B zeroes all keys for Acme on A and marks the rows live', async ({ browser }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
@@ -106,7 +106,7 @@ test.describe('cluster: /demos/schema-evolution', () => {
 			await reset(b)
 			await expectAll(a, 0)
 			for (const page of [a, b]) {
-				for (const id of IDS) await expect(page.getByTestId(`v1mig-provenance-${id}`)).toHaveText('loader')
+				for (const id of IDS) await expect(page.getByTestId(`v1mig-provenance-${id}`)).toHaveText('live')
 			}
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close()])

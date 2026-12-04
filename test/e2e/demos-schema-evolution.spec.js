@@ -29,7 +29,7 @@ async function expectV1Provenance(page, expected) {
 async function reset(page) {
 	await confirmAndClick(page.getByTestId('reset'))
 	await expectValues(page, { alpha: 0, beta: 0, gamma: 0 })
-	await expectV1Provenance(page, 'loader')
+	await expectV1Provenance(page, 'live')
 }
 
 async function reloadMigrated(page) {
@@ -162,13 +162,14 @@ test.describe('/demos/schema-evolution', () => {
 		await expect(page.getByTestId('reset')).toHaveText('Reset all')
 		await expect(page.getByText('server version: 2', { exact: true })).toBeVisible()
 		const source = page.getByTestId('migrate-source')
+		await expect(source).toContainText("key: 'id'")
 		await expect(source).toContainText('version: 2')
 		await expect(source).toContainText('migrate: { 1: v1ToV2 }')
 		await expect(source).toContainText("merge: 'crud'")
 		await expect(source).toContainText('key: id')
 	})
 
-	test('Reset publishes raw v2 loader rows; reload reruns migrate[1] only for the stale projection', async ({ page }) => {
+	test('Reset publishes live rows and reload restores both initial provenance labels', async ({ page }) => {
 		await open(page)
 		await page.getByTestId('bump-alpha').click()
 		await expect(page.getByTestId('v2-value-alpha')).not.toHaveText('0')
@@ -178,7 +179,7 @@ test.describe('/demos/schema-evolution', () => {
 		for (let i = 0; i < 3; i++) await expect(page.getByTestId('v2-provenance').nth(i)).toHaveText('loader')
 	})
 
-	test('every increment updates only its key and flips that stale-client row to loader', async ({ page }) => {
+	test('every increment marks just the updated row as live in both panels', async ({ page }) => {
 		await open(page)
 		await reset(page)
 		await reloadMigrated(page)
@@ -187,9 +188,10 @@ test.describe('/demos/schema-evolution', () => {
 		for (const id of IDS) {
 			await page.getByTestId(`bump-${id}`).click()
 			expected[id] = 1
-			provenance[id] = 'loader'
+			provenance[id] = 'live'
 			await expectValues(page, expected)
 			await expectV1Provenance(page, provenance)
+			await expect(page.getByTestId('v2-card').filter({ has: page.getByTestId(`v2-value-${id}`) }).getByTestId('v2-provenance')).toHaveText('live')
 		}
 	})
 
@@ -202,7 +204,7 @@ test.describe('/demos/schema-evolution', () => {
 			await expect(page.getByTestId('v2-value-beta')).toHaveText(String(value))
 			await expect(page.getByTestId('v1mig-value-beta')).toHaveText(String(value))
 		}
-		await expect(page.getByTestId('v1mig-provenance-beta')).toHaveText('loader')
+		await expect(page.getByTestId('v1mig-provenance-beta')).toHaveText('live')
 	})
 
 	test('two tabs increment the same Redis field concurrently without losing a count, then share Reset', async ({ browser }) => {
@@ -221,7 +223,7 @@ test.describe('/demos/schema-evolution', () => {
 			for (const page of [a, b]) {
 				await expect(page.getByTestId('v2-value-gamma')).toHaveText('2')
 				await expect(page.getByTestId('v1mig-value-gamma')).toHaveText('2')
-				await expect(page.getByTestId('v1mig-provenance-gamma')).toHaveText('loader')
+				await expect(page.getByTestId('v1mig-provenance-gamma')).toHaveText('live')
 			}
 			await reset(b)
 			await expectValues(a, { alpha: 0, beta: 0, gamma: 0 })

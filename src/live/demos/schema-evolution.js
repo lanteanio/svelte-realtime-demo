@@ -18,7 +18,7 @@
  * raw v2 publishes that merge into the migrated base. To make this
  * observable, the loader stamps every item with `provenance: 'loader'`,
  * and `migrate[1]` overwrites it to `provenance: 'migrate[1]'`. After
- * an increment, the affected row's badge flips back to `loader` in the
+ * an increment, the affected row's badge reads `live` in the
  * v1 panel (the raw publish replaces the migrated base for that key);
  * untouched rows keep their `migrate[1]` badge until they too get a
  * live publish.
@@ -28,7 +28,7 @@
  * from `svelte-realtime/testing/client`. Production code never imports
  * `/testing/client`.
  *
- * Storage is in-memory.
+ * Counters and their timestamps are shared in Redis.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
@@ -89,15 +89,19 @@ end
 return ms
 `
 
-function v2Shape(c) {
+function v2Shape(c, provenance) {
 	return {
 		id: c.id,
 		value: c.value,
 		label: LABELS[c.id] ?? c.id,
 		color: COLORS[c.id] ?? '#888888',
 		modifiedAt: c.modifiedAt,
-		provenance: 'loader'
+		provenance
 	}
+}
+
+async function loadCounters() {
+	return (await readAllCounters()).map(c => v2Shape(c, 'loader'))
 }
 
 async function readAllCounters() {
@@ -147,12 +151,12 @@ const STREAM_REGISTRATION_SNIPPET = [
 	'  version: 2,',
 	'  migrate: { 1: v1ToV2 },',
 	"  merge: 'crud',",
-	'  key: id',
+	"  key: 'id'",
 	'}',
 	'',
 	'export const counter = ' + 'live.' + 'stream(',
 	'  TOPICS.demoSchemaCounter,',
-	'  async () => Array.from(counters.values()).map(v2Shape),',
+	'  loadCounters,',
 	'  opts',
 	')'
 ].join('\n')
@@ -185,7 +189,7 @@ export const incrementCounter = live(async (ctx, id) => {
 	// parallel hash because HINCRBY only works on integer values, and into
 	// the same script so it is the same observation as the value.
 	const [value, modifiedAt] = await redis.redis.eval(INCREMENT_SCRIPT, 2, VALUES_KEY, TIMES_KEY, id)
-	const payload = v2Shape({ id, value, modifiedAt })
+	const payload = v2Shape({ id, value, modifiedAt }, 'live')
 	publishToEveryScope(ctx, TOPICS.demoSchemaCounter, 'updated', payload)
 	return payload
 })
@@ -193,14 +197,14 @@ export const incrementCounter = live(async (ctx, id) => {
 export const resetCounters = live(async (ctx) => {
 	const modifiedAt = await redis.redis.eval(RESET_SCRIPT, 2, VALUES_KEY, TIMES_KEY, ...SEED_IDS)
 	for (const id of SEED_IDS) {
-		publishToEveryScope(ctx, TOPICS.demoSchemaCounter, 'updated', v2Shape({ id, value: 0, modifiedAt }))
+		publishToEveryScope(ctx, TOPICS.demoSchemaCounter, 'updated', v2Shape({ id, value: 0, modifiedAt }, 'live'))
 	}
 	return { ok: true }
 })
 
 export const counter = live.stream(
 	TOPICS.demoSchemaCounter,
-	async () => (await readAllCounters()).map(v2Shape),
+	loadCounters,
 	{
 		version: 2,
 		migrate: { 1: v1ToV2 },
