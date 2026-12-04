@@ -3,7 +3,7 @@
 
 	Schedule an alarm (+10s / +30s / +2min / custom seconds), watch the
 	pending card count down, and see the fired record land in the log
-	with scheduled-vs-actual timing. The wow: schedule +2min, kill the
+	with deadline and actual fire time. Schedule +2min, kill the
 	worker (or redeploy) - the alarm still fires exactly once, and the
 	record shows recovered: true when the restart ate the precise timer
 	and the recovery poll fired it instead.
@@ -30,30 +30,44 @@
 	// clock against the server clock returned by the same RPC, so the
 	// countdown is honest even when the browser clock drifts.
 	let pendingAt = $state(/** @type {number | null} */ (null))
+	let pendingLoaded = $state(false)
 	let skewMs = $state(0)
 	let nowTick = $state(Date.now())
 	let lastError = $state('')
-	let busy = $state(false)
+	let action = $state(/** @type {'schedule' | 'cancel' | null} */ (null))
+	const busy = $derived(action !== null)
+	let pendingRead = 0
+	let readingPending = false
 
 	const remainingMs = $derived(pendingAt === null ? null : pendingAt - (nowTick + skewMs))
 
+	function applyPending({ at, now }) {
+		const receivedAt = Date.now()
+		pendingAt = at
+		skewMs = now - receivedAt
+		nowTick = receivedAt
+		pendingLoaded = true
+	}
+
 	async function refreshPending() {
+		const read = ++pendingRead
+		readingPending = true
 		try {
 			const p = await pendingAlarm()
-			pendingAt = p?.at ?? null
-			skewMs = (p?.now ?? Date.now()) - Date.now()
+			if (read === pendingRead) applyPending(p)
 		} catch (err) {
-			lastError = err?.message ?? String(err)
+			if (read === pendingRead) lastError = err?.message ?? String(err)
+		} finally {
+			if (read === pendingRead) readingPending = false
 		}
 	}
 
 	onMount(() => {
-		refreshPending()
 		const timer = setInterval(() => {
 			nowTick = Date.now()
 			// The fired record normally clears the card via the stream
 			// effect below; this catches a fire we somehow missed.
-			if (pendingAt !== null && pendingAt - (nowTick + skewMs) < -2000) refreshPending()
+			if (!busy && !readingPending && pendingAt !== null && pendingAt - (nowTick + skewMs) < -2000) refreshPending()
 		}, 250)
 		return () => clearInterval(timer)
 	})
@@ -66,16 +80,16 @@
 
 	async function handleSchedule(seconds) {
 		if (busy) return
-		busy = true
+		action = 'schedule'
 		lastError = ''
 		try {
 			const r = await schedule(seconds)
-			pendingAt = r?.at ?? pendingAt
-			await refreshPending()
+			applyPending(r)
+			void refreshPending()
 		} catch (err) {
 			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
 		} finally {
-			busy = false
+			action = null
 		}
 	}
 
@@ -83,7 +97,7 @@
 
 	async function handleCancel() {
 		if (busy) return
-		busy = true
+		action = 'cancel'
 		lastError = ''
 		try {
 			await cancel()
@@ -91,7 +105,7 @@
 		} catch (err) {
 			lastError = err?.message ?? String(err)
 		} finally {
-			busy = false
+			action = null
 		}
 	}
 
@@ -161,9 +175,15 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="al-pending">
 		<div class="card-body py-3 space-y-1">
 			<h2 class="section-title card-title">Pending alarm</h2>
-			{#if pendingAt !== null}
+			{#if action === 'schedule'}
+				<p class="text-sm" role="status" data-testid="al-pending-request">Requesting alarm…</p>
+			{:else if action === 'cancel'}
+				<p class="text-sm" role="status">Cancelling alarm…</p>
+			{:else if !pendingLoaded}
+				<p class="text-sm" role="status">{lastError ? 'Pending alarm status unavailable.' : 'Checking for a pending alarm…'}</p>
+			{:else if pendingAt !== null}
 				<p class="text-sm" data-testid="al-pending-at">
-					Fires at <span class="font-mono">{fmtTime(pendingAt)}</span>
+					Deadline <span class="font-mono">{fmtTime(pendingAt)}</span>
 					<span class="badge badge-sm badge-primary ml-2 font-mono tabular-nums" data-testid="al-pending-countdown">
 						{remainingMs !== null ? fmtCountdown(remainingMs) : ''}
 					</span>
@@ -190,7 +210,7 @@
 				<ul class="space-y-1 text-xs font-mono" data-testid="al-log-rows">
 					{#each entries as r (r.id)}
 						<li class="flex items-center gap-2 flex-wrap" data-testid="al-log-row" data-at={r.at}>
-							<span class="opacity-50">scheduled {fmtTime(r.at)}</span>
+							<span class="opacity-50">deadline {fmtTime(r.at)}</span>
 							<span class="opacity-50">fired {fmtTime(r.firedAt)}</span>
 							<span class="badge badge-xs badge-ghost" data-testid="al-log-late">+{r.lateMs}ms late</span>
 							{#if r.recovered}

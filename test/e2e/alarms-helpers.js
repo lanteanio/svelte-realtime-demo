@@ -8,6 +8,7 @@ export async function openAlarms(page, target = '/demos/alarms') {
 }
 
 export async function cancelPending(page) {
+	await expect(page.getByTestId('al-pending-empty').or(page.getByTestId('al-pending-at'))).toBeVisible({ timeout: 5_000 })
 	// Cancel is honestly disabled when nothing is pending; only click when
 	// there is something to cancel.
 	if (await page.getByTestId('al-cancel').isEnabled()) {

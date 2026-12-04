@@ -102,7 +102,7 @@ export const schedule = live(async (ctx, inSeconds) => {
 	}
 	const at = await schedulePending(redis.redis, s, ctx.tenantId)
 	ctx.publish(TOPICS.demoAlarmsControl, 'armed', { at })
-	return { ok: true, at }
+	return { ok: true, at, now: Date.now() }
 })
 
 /**

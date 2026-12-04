@@ -51,6 +51,33 @@ test.describe('/demos/alarms', () => {
 		}
 	})
 
+	test('shows the request before the server supplies the ten-second deadline', async ({ page }) => {
+		let releaseSchedule = () => {}
+		const scheduleReady = Promise.withResolvers()
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			const server = socket.connectToServer()
+			socket.onMessage((payload) => {
+				if (String(payload).includes('"demos/alarms/schedule"')) {
+					releaseSchedule = () => server.send(payload)
+					scheduleReady.resolve()
+				} else server.send(payload)
+			})
+		})
+		await openAlarms(page)
+		await cancelPending(page)
+		try {
+			await page.getByTestId('al-schedule-10').click()
+			await scheduleReady.promise
+			await expect(page.getByTestId('al-pending-request')).toHaveText('Requesting alarm…')
+			await expect(page.getByTestId('al-pending-empty')).toHaveCount(0)
+			releaseSchedule()
+			await expectCountdownBetween(page, 8, 10)
+			await expect(page.getByTestId('al-pending-at')).toContainText('Deadline')
+		} finally {
+			await cancelPending(page)
+		}
+	})
+
 	test('custom bounds block invalid human input and cancel prevents a valid alarm from firing', async ({ page }) => {
 		await openAlarms(page)
 		await cancelPending(page)
@@ -90,7 +117,7 @@ test.describe('/demos/alarms', () => {
 		await expectRecentAlarmCount(page, since, 1)
 
 		const [record] = await recentAlarms(page, since)
-		expect(record.text).toContain('scheduled')
+		expect(record.text).toContain('deadline')
 		expect(record.text).toContain('fired')
 		expect(record.lateMs).toBeGreaterThanOrEqual(0)
 		expect(record.text).toMatch(/precise timer|recovered/)
