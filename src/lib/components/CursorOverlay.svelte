@@ -26,7 +26,7 @@
 	const cursorStore = $derived(topic ? cursor(topic, { maxAge: 10000 }) : empty)
 
 	// Filter out our own cursor - we don't need to see ourselves.
-	const cursors = $derived([...($cursorStore ?? [])].filter(([, { user }]) => user.id !== userId))
+	const cursors = $derived(userId ? [...($cursorStore ?? [])].filter(([, { user }]) => user.id !== userId) : [])
 
 	let canvas = $state()
 	let raf = 0

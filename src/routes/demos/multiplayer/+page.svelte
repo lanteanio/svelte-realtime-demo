@@ -4,8 +4,8 @@
 	One live.multiplayer export drives the whole page through the
 	aggregated room view (lounge.room()):
 
-	- room.cursors renders every visitor's pointer on the shared canvas
-	  (self included, so you see your own dot). Moves are volatile sends
+	- room.cursors renders peers' pointers on the shared canvas.
+	  Moves are volatile sends
 	  gated through requestAnimationFrame - at most one publish per
 	  frame, lossy under disconnect by contract.
 	- room.others is the presence roster (deduped, colored, self
@@ -26,14 +26,18 @@
 	import { lounge } from '$live/demos/multiplayer'
 	import { untrack } from 'svelte'
 	import { labelColorOn } from '$lib/label-contrast'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.confirmed ? visitor.current : null)
 
-	// Name the local user once; me / self-exclusion / isOwner light up.
-	lounge.identify(data.identity.id)
+	$effect(() => {
+		if (me) lounge.identify(me.id)
+	})
 
 	const room = lounge.room()
+	const peers = $derived(me ? room.others.filter(person => person.key !== me.id) : [])
+	const peerCursors = $derived(me ? room.cursors.filter(cursor => cursor.key !== me.id) : [])
 	const feed = lounge.data()
 	const feedError = feed.error
 
@@ -57,8 +61,8 @@
 
 	/** Resolve a roster key to a display name (self included). */
 	function nameFor(key) {
-		if (room.me != null && key === room.me) return `${me.name} (you)`
-		const peer = room.others.find((p) => p.key === key)
+		if (me?.id === key) return `${me.name} (you)`
+		const peer = peers.find((p) => p.key === key)
 		return peer?.data?.name ?? 'anon'
 	}
 
@@ -225,7 +229,7 @@
 				{#if me}
 					<li class="badge gap-1" style:background={me.color} style:color={labelColorOn(me.color)}>{me.name} (you)</li>
 				{/if}
-				{#each room.others as person (person.key)}
+				{#each peers as person (person.key)}
 					<li class="badge gap-1" style:background={person.color} style:color={labelColorOn(person.color)} data-testid="mp-roster-other">
 						{person.data?.name ?? 'anon'}
 					</li>
@@ -246,7 +250,7 @@
 				onpointermove={onPointerMove}
 				data-testid="mp-canvas"
 			>
-				{#each room.cursors as c (c.key)}
+				{#each peerCursors as c (c.key)}
 					<div
 						class="absolute pointer-events-none transition-all duration-75"
 						style="left: {(c.x ?? 0) * 100}%; top: {(c.y ?? 0) * 100}%;"

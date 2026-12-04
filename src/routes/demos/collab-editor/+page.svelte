@@ -30,19 +30,21 @@
 <script>
 	import { editorDoc, offsetRoom, crdtRoom } from '$live/demos/collab-editor'
 	import { confirmDestructive } from '$lib/confirm-destructive'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.confirmed ? visitor.current : null)
 
 	// One shared replica: both panels read and write the same DocText.
 	// The handle is reference-counted, so one acquire + one destroy.
 	const doc = editorDoc.doc()
 	const body = doc.text('body')
 
-	// Name the local user once per namespace; me + self-exclusion light
-	// up on both rooms' rosters.
-	offsetRoom.identify(data.identity.id)
-	crdtRoom.identify(data.identity.id)
+	$effect(() => {
+		if (!me) return
+		offsetRoom.identify(me.id)
+		crdtRoom.identify(me.id)
+	})
 
 	const offsetView = offsetRoom.room()
 	// bindDoc wires the crdt selection layer to the document the
@@ -245,6 +247,7 @@
 			}
 		}
 		for (const [key, sel] of Object.entries(room.selections)) {
+			if (!me || key === me.id) continue
 			if (!sel || typeof sel.start !== 'number' || typeof sel.end !== 'number') continue
 			if (sel.field && sel.field !== 'body') continue
 			// Offset mode can point past the end after deletions; clamp so
@@ -264,6 +267,11 @@
 			})
 		}
 		return rows
+	}
+
+	/** @param {import('svelte-realtime/multiplayer').MultiplayerRoom} room */
+	function peerCount(room) {
+		return me ? room.others.filter(person => person.key !== me.id).length : 0
 	}
 
 	function clearDocument() {
@@ -353,8 +361,8 @@
 					data-testid="{testPrefix}-textarea"
 				></textarea>
 				<div class="text-xs opacity-60">
-					{room.others.length}
-					{room.others.length === 1 ? 'other person' : 'others'} in this room
+					{peerCount(room)}
+					{peerCount(room) === 1 ? 'other person' : 'others'} in this room
 				</div>
 				<div class="space-y-2" data-testid="{testPrefix}-selections">
 					{#each selectionRows(room, mode) as row (row.key)}

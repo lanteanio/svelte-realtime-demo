@@ -29,8 +29,10 @@
 	import ActivityTicker from '$lib/components/ActivityTicker.svelte'
 	import BoardHeader from '$lib/components/BoardHeader.svelte'
 	import { isBoardUndoShortcut, startUndoCountdown } from '$lib/client/board-undo'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
 	let { data } = $props()
+	const visitor = useVisitorIdentity()
 	const boardId = $derived(data.boardId)
 
 	// --- Live streams ---
@@ -291,7 +293,7 @@
 			/>
 		{/each}
 
-		<CursorOverlay topic={boardTopic} userId={data.identity?.id} />
+		<CursorOverlay topic={boardTopic} userId={visitor.confirmed ? visitor.current.id : null} />
 	</Canvas>
 
 	<ActivityTicker items={$activityStore} />
