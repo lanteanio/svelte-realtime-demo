@@ -5,7 +5,7 @@
 	anyone is currently on that board, and a countdown timer showing
 	how long until the board expires from inactivity (1 hour TTL).
 
-	Protected boards (like stress-me-out) don't show a timer.
+	The shared stress board shows its retention policy instead of a countdown.
 -->
 <script>
 	import { presence } from 'svelte-adapter-uws/plugins/presence/client'
@@ -47,7 +47,9 @@
 		     the row's min-content width and widens the whole page. -->
 		<span class="font-medium min-w-0 truncate" title={board.title}>{board.title}</span>
 		<div class="flex items-center gap-2 shrink-0">
-			{#if !isProtected && board.last_activity}
+			{#if isProtected}
+				<span class="badge badge-sm badge-ghost whitespace-nowrap" data-testid="shared-example-board">Shared example</span>
+			{:else if board.last_activity}
 				<CountdownTimer lastActivity={board.last_activity} />
 			{/if}
 			{#if users.length > 0}

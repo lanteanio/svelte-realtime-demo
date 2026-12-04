@@ -16,82 +16,9 @@
 -->
 <script>
 	import { page } from '$app/state'
+	import { DEMO_GROUPS } from '$lib/demo-catalog'
 
 	let { children } = $props()
-
-	// Grouped, not flat. Thirty-four entries under one faded label is a linear
-	// read whose ordering principle is invisible - the labels mix concepts
-	// ("Idempotency"), API names ("live.effect"), and products ("Ops
-	// dashboard"), so nothing about a row tells you where you are in the list.
-	// The curated order is pedagogical and is preserved exactly: every group is
-	// a contiguous run of it, so the groups name the districts the order
-	// already had without reordering a single entry.
-	const GROUPS = [
-		{
-			label: 'Delivery basics',
-			demos: [
-				{ slug: 'checkout',          title: 'Idempotency' },
-				{ slug: 'counter-resume',    title: 'Reconnect-resume' },
-				{ slug: 'chat',              title: 'Chat rooms' },
-				{ slug: 'todos-rollback',    title: 'Optimistic rollback' },
-				{ slug: 'denials',           title: 'Subscribe denials' },
-				{ slug: 'pressure',          title: 'Admission-shedding' },
-				{ slug: 'chaos',             title: 'Deterministic chaos' }
-			]
-		},
-		{
-			label: 'Streams and jobs',
-			demos: [
-				{ slug: 'notifications',     title: 'Notifications' },
-				{ slug: 'topk',              title: 'Top-K windows' },
-				{ slug: 'news',              title: 'Newsroom' },
-				{ slug: 'jobs',              title: 'Jobs / task runner' },
-				{ slug: 'cluster-cron',      title: 'Cluster cron' },
-				{ slug: 'upload',            title: 'Upload streaming' }
-			]
-		},
-		{
-			label: 'Stream consistency',
-			demos: [
-				{ slug: 'auctions',          title: 'Auctions' },
-				{ slug: 'schema-evolution',  title: 'Schema evolution' },
-				{ slug: 'flash-sales',       title: 'Flash sales' },
-				{ slug: 'pagination',        title: 'Pagination' },
-				{ slug: 'effect',            title: 'live.effect / one publish, three streams' },
-				{ slug: 'from-seq',          title: 'Reconnect / fromSeq' }
-			]
-		},
-		{
-			label: 'Collaboration',
-			demos: [
-				{ slug: 'collab-editor',     title: 'Collab selections' },
-				{ slug: 'multiplayer',       title: 'Multiplayer lounge' },
-				{ slug: 'kanban',            title: 'Kanban CRDT' },
-				{ slug: 'offline',           title: 'Offline queue' }
-			]
-		},
-		{
-			label: 'Realtime games',
-			demos: [
-				{ slug: 'arena',             title: 'Arena / AoI' },
-				{ slug: 'shooter',           title: 'Shooter / lag-comp' },
-				{ slug: 'lobbies',           title: 'Lobbies' }
-			]
-		},
-		{
-			label: 'Governance and ops',
-			demos: [
-				{ slug: 'tenants',           title: 'Multi-tenancy' },
-				{ slug: 'flags',             title: 'Feature flags' },
-				{ slug: 'alarms',            title: 'Durable alarms' },
-				{ slug: 'forget',            title: 'Right to erasure' },
-				{ slug: 'privacy',           title: 'Aggregate privacy' },
-				{ slug: 'ops',               title: 'Ops dashboard' },
-				{ slug: 'outbound-webhooks', title: 'Outbound webhooks' },
-				{ slug: 'phases',            title: 'Phases + batch' }
-			]
-		}
-	]
 
 	const currentSlug = $derived.by(() => {
 		const m = page.url.pathname.match(/^\/demos\/([^/]+)/)
@@ -179,7 +106,7 @@
 				bind:this={strip}
 				onscroll={measureOverflow}
 			>
-				{#each GROUPS as group (group.label)}
+				{#each DEMO_GROUPS as group (group.label)}
 					<!-- display:contents, so the label and the list join the strip's
 					     own flex row below 1024 and its column above. A nested box
 					     here would make the groups scroll independently. -->
@@ -308,7 +235,9 @@
 		border-radius: 0.25rem;
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		white-space: nowrap;
+		max-inline-size: 15rem;
+		white-space: normal;
+		overflow-wrap: anywhere;
 		border-left: 2px solid transparent;
 		color: var(--color-base-content);
 		text-decoration: none;

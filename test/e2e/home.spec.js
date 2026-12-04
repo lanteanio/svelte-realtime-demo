@@ -15,6 +15,13 @@ import {
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 
 test.describe('home + gallery', () => {
+	test('the persistent example board identifies itself and explains note retention', async ({ page }) => {
+		await openHome(page)
+		const example = page.locator('a[href="/board/stress-me-out"]')
+		await expect(example.getByTestId('shared-example-board')).toHaveText('Shared example')
+		await expect(page.getByTestId('home-boards')).toContainText('removes notes after 24 hours')
+	})
+
 	test('navbar identity, connection, default colors, GitHub, and theme all work', async ({ browser, page }) => {
 		await openHome(page)
 		await expect(page.locator('.navbar')).toBeVisible()
@@ -327,30 +334,31 @@ test.describe('home + gallery', () => {
 		})
 	})
 
-	// Thirty-four entries under one faded label made finding a demo a linear
-	// read of up to 34 rows whose ordering principle was invisible. The groups
-	// name the districts the curated order already had - so the pin that
-	// matters is not that labels exist, it is that NOTHING MOVED: a grouping
-	// that quietly reordered entries would break the pedagogical sequence the
-	// list is built on, and would still show six tidy headings.
-	test('the switcher groups the catalog without reordering a single entry', async ({ page }) => {
+	test('home, switcher, and demo headings use the same catalog names and order', async ({ page }) => {
 		await page.setViewportSize({ width: 1280, height: 900 })
+		await openHome(page)
+		const homeLabels = await page.getByTestId('demos-home-group').allTextContents()
+		const homeTiles = await page.getByTestId('demos-list').locator('a[data-testid^="demos-tile-"]')
+			.evaluateAll((links) => links.map((a) => [a.getAttribute('href'), a.querySelector('[data-testid="tile-title"]').textContent.trim()]))
 		await page.goto('/demos/checkout')
 		await waitForWS(page)
 
 		const groups = page.getByTestId('demos-nav-group')
-		const labels = await groups.allInnerTexts()
-		expect(labels.length, 'a catalog this size needs districts, and more than six is another flat list')
-			.toBeGreaterThanOrEqual(4)
-		expect(labels.length).toBeLessThanOrEqual(6)
-		for (const label of labels) expect(label.trim().length).toBeGreaterThan(0)
+		expect(await groups.allTextContents()).toEqual(homeLabels)
+		expect(homeLabels).toHaveLength(6)
 		await expect(groups.first()).toBeVisible()
 
 		// The full flattened order, read off the DOM, must equal the order the
 		// home page tiles are declared in - which is the curated order.
-		const order = await page.getByTestId('demos-nav').locator('a[data-testid^="demos-nav-link-"]')
-			.evaluateAll((links) => links.map((a) => a.getAttribute('data-testid').replace('demos-nav-link-', '')))
-		expect(order).toEqual(DEMO_SLUGS)
+		const entries = await page.getByTestId('demos-nav').locator('a[data-testid^="demos-nav-link-"]')
+			.evaluateAll((links) => links.map((a) => [a.getAttribute('href'), a.textContent.trim()]))
+		expect(entries).toEqual(homeTiles)
+		expect(entries.map(([href]) => href.replace('/demos/', ''))).toEqual(DEMO_SLUGS)
+		for (const slug of ['checkout', 'notifications', 'todos-rollback', 'collab-editor']) {
+			const nav = page.getByTestId(`demos-nav-link-${slug}`)
+			await nav.click()
+			await expect(page.getByRole('heading', { level: 1 })).toHaveText((await nav.textContent()).trim())
+		}
 	})
 
 	// Below 1024 the switcher is a horizontal strip several viewports wide with

@@ -25,6 +25,6 @@
 	{/each}
 	{#if latest.length === 0}
 		<!-- Right padding keeps the line clear of the FAB's column on phones. -->
-		<span class="opacity-40 pr-20"><span class="pointer-coarse:hidden">No activity yet - double-click the canvas to add a note</span><span class="hidden pointer-coarse:inline">No activity yet - double-tap the canvas to add a note</span></span>
+		<span class="text-base-content/70 pr-20"><span class="pointer-coarse:hidden">No recent edits · Double-click the canvas to add a note</span><span class="hidden pointer-coarse:inline">No recent edits · Double-tap the canvas to add a note</span></span>
 	{/if}
 </div>
