@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { contrastOfComputed, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 const RUN = `e2e-${Date.now()}`
 
@@ -98,8 +99,11 @@ test.describe('/demos/auctions', () => {
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
-			await a.goto('/demos/auctions')
-			await b.goto('/demos/auctions')
+			for (const page of [a, b]) {
+				await skipVisitorCookie(page)
+				await page.goto('/demos/auctions')
+				await expect(page.getByTestId('temporary-identity')).toBeVisible()
+			}
 
 			// Match any non-zero bidder count - parallel test workers may
 			// have other identities in presence, so the seller's listing
@@ -110,6 +114,8 @@ test.describe('/demos/auctions', () => {
 				{ timeout: 8_000 }
 			).toMatch(/[1-9]\d* bidder/)
 
+			const sellerName = await a.locator('header strong').textContent()
+			const bidderName = await b.locator('header strong').textContent()
 			const item = `lot-${RUN}-happy`
 			await a.getByTestId('list-item-input').fill(item)
 			await a.getByTestId('list-start-input').fill('10')
@@ -119,12 +125,15 @@ test.describe('/demos/auctions', () => {
 
 			const bCard = b.getByTestId('inbox-card').filter({ hasText: item })
 			await expect(bCard).toBeVisible({ timeout: 8_000 })
+			await expect(bCard.getByTestId('inbox-card-seller')).toHaveText(sellerName)
 			await expect(bCard.getByTestId('inbox-card-amount')).toHaveAttribute('min', '10')
 			await bCard.getByTestId('inbox-card-amount').fill('9')
 			await expect(bCard.getByTestId('inbox-card-bid')).toBeDisabled()
 			await bCard.getByTestId('inbox-card-amount').fill('42')
 			await bCard.getByTestId('inbox-card-bid').click()
 			await expect(bCard.getByTestId('inbox-card-submitted')).toContainText('You bid $42')
+			await expect(a.getByTestId('recent-item').filter({ hasText: item }).getByTestId('recent-winner'))
+				.toHaveText(bidderName, { timeout: 12_000 })
 
 			const result = a.getByTestId('list-result-text')
 			await expect(result).toContainText('sold', { timeout: 12_000 })
@@ -408,7 +417,7 @@ test.describe('/demos/auctions', () => {
 			await card.getByTestId('inbox-card-pass').click()
 			await expect(card).toContainText('Passed. Watching the race')
 			await expect(a.getByTestId('list-result-text')).toContainText('no-sale', { timeout: 10_000 })
-			await expect(card.getByTestId('inbox-card-outcome')).toHaveText('No-sale (reserve not met).')
+			await expect(card.getByTestId('inbox-card-outcome')).toHaveText('No sale. No bids were received.')
 			await card.getByTestId('inbox-card-dismiss').click()
 			await expect(b.getByTestId('inbox-empty')).toBeVisible()
 		} finally {

@@ -20,6 +20,7 @@
 	import { presence } from 'svelte-adapter-uws/plugins/presence/client'
 	import { status as wsStatus } from 'svelte-adapter-uws/client'
 	import { onPush } from 'svelte-realtime/client'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import {
 		myAuctionsState,
 		createAuction,
@@ -27,11 +28,12 @@
 		recentResults
 	} from '$live/demos/auctions'
 
-	let { data } = $props()
-	const me = $derived(data.identity)
+	const visitor = useVisitorIdentity()
+	const me = $derived(visitor.current)
 
 	const globalPresence = presence('global', { maxAge: 90000 })
-	const otherUsers = $derived(($globalPresence ?? []).filter((u) => u.id !== me?.id))
+	const otherUsers = $derived(visitor.confirmed ? ($globalPresence ?? [])
+		.filter((u) => u.id !== me?.id).slice(0, caps.maxRecipients) : [])
 
 	let caps = $state({
 		maxItemLen: 60,
@@ -116,17 +118,13 @@
 
 	let unregisterPush = null
 	let pushHandlerInstalled = $state(false)
-	let pushReady = $state(false)
+	const pushReady = $derived($wsStatus === 'open' && pushHandlerInstalled && visitor.confirmed)
 
 	// pushReady gates the cross-tab push tests: it must mean both
 	// "handler installed on this tab" AND "WS open so the server-side
 	// push registry holds this tab's ws". An always-true gate signalled
 	// visibility before the WS connected, so a fast `live.push` from
 	// the seller could race the bidder's open hook and be dropped.
-	$effect(() => {
-		if ($wsStatus === 'open' && pushHandlerInstalled) pushReady = true
-	})
-
 	onMount(() => {
 		unregisterPush = onPush(caps.pushEvent ?? 'demos:auction:bid-request', (data) => {
 			return new Promise((resolve) => {
@@ -189,7 +187,7 @@
 	}
 
 	function submitBid(card, amount) {
-		if (card.state !== 'pending') return
+		if (!pushReady || card.state !== 'pending' || Date.now() >= card.deadlineAt) return
 		const lot = activeLotForCard(card)
 		const top = lot ? topBid(lot) : null
 		const floor = top ? top.amount + 1 : card.startingPrice
@@ -254,6 +252,7 @@
 	// The first unmet listing rule, said out loud instead of a mute disable.
 	const listHint = $derived.by(() => {
 		if (listing) return ''
+		if (!visitor.confirmed) return 'Connecting to the auction...'
 		if (item.trim().length === 0) return 'Name the item to list it.'
 		if (!Number.isFinite(startingPrice)) return 'Set a starting price.'
 		if (!Number.isFinite(reservePrice) || reservePrice < startingPrice) return 'Reserve must be at least the starting price.'
@@ -264,7 +263,7 @@
 	// first viewport is not two empty cards.
 	const nothingLive = $derived(inbox.length === 0 && activeList.length === 0)
 	const canList = $derived(
-		!listing
+		!listing && visitor.confirmed
 			&& item.trim().length > 0
 			&& Number.isFinite(startingPrice)
 			&& Number.isFinite(reservePrice)
@@ -362,7 +361,7 @@
 			highest bid above the reserve wins. Bids stream into the active panel
 			in real time as each <code>live.push</code> resolves.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs opacity-50 mt-1">
 				Listing as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
@@ -437,7 +436,7 @@
 									<button
 										type="submit"
 										class="btn btn-sm btn-success pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-										disabled={isOver || !Number.isFinite(card.draftAmount) || card.draftAmount < (top ? top.amount + 1 : card.startingPrice)}
+										disabled={!pushReady || isOver || !Number.isFinite(card.draftAmount) || card.draftAmount < (top ? top.amount + 1 : card.startingPrice)}
 										data-testid="inbox-card-bid"
 									>
 										Bid ${card.draftAmount}
@@ -481,7 +480,11 @@
 							{:else if card.state === 'no-sale'}
 								<div class="flex items-center gap-2">
 									<p class="text-sm flex-1" data-testid="inbox-card-outcome">
-										No-sale (reserve not met).
+										{#if card.outcome?.bids?.length === 0}
+											No sale. No bids were received.
+										{:else}
+											No-sale (reserve not met).
+										{/if}
 									</p>
 									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
 								</div>
