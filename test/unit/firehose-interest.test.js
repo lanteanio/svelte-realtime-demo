@@ -19,6 +19,7 @@ function harness({ breakerState = 'healthy', failActivation = 0 } = {}) {
 	const h = {
 		remote, calls, broadcasts, platforms, errors, breaker,
 		holding: false,
+		failNextJoins(count) { failuresLeft = count },
 		subjects: () => subjects(),
 		release() { for (const resolve of held.splice(0)) resolve() },
 		advance(ms) { clock += ms; mock.timers.tick(ms) }
@@ -256,6 +257,41 @@ test('a pending join retry is cancelled when the last observer leaves', async (t
 	h.advance(60_000)
 	await settle()
 	assert.equal(h.calls.activate, 1, 'an idle non-leader must not keep retrying')
+})
+
+test('a later observer starts join retries at the base delay after leaving or completing a join', async (t) => {
+	fakeTimers(t)
+	const h = harness({ failActivation: 3 })
+	const news = h.interest.firehose('demos:news')
+	const topic = 'demos:news:topk:last30s'
+	news.hooks.onSubscribe(ctx, topic)
+	await settle()
+	h.advance(1_000)
+	await settle()
+	assert.equal(h.calls.activate, 2)
+
+	news.hooks.onUnsubscribe(ctx, topic, 0)
+	news.hooks.onSubscribe(ctx, topic)
+	await settle()
+	assert.equal(h.calls.activate, 3)
+	h.advance(999)
+	await settle()
+	assert.equal(h.calls.activate, 3)
+	h.advance(1)
+	await settle()
+	assert.equal(h.calls.activate, 4)
+	assert.equal(h.broadcasts.length, 1)
+
+	news.hooks.onUnsubscribe(ctx, topic, 0)
+	h.advance(20_000)
+	assert.equal(h.calls.deactivate, 1)
+	h.failNextJoins(1)
+	news.hooks.onSubscribe(ctx, topic)
+	await settle()
+	h.advance(1_000)
+	await settle()
+	assert.equal(h.calls.activate, 6)
+	assert.equal(h.broadcasts.length, 2)
 })
 
 test('subscribes arriving while a retry is scheduled do not stampede activate, and backoff caps at 5s', async (t) => {

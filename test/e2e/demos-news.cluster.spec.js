@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { busEventCounter, expectFirehoseAsleep } from './topk-helpers.js'
 
 // Cross-replica coverage for /demos/news: two tabs forced onto DIFFERENT
 // SO_REUSEPORT replicas (instance A vs instance B) against shared Redis +
@@ -48,6 +49,25 @@ function totalStories(page) {
 
 test.describe('cluster: /demos/news cross-replica', () => {
 	test.skip(!process.env.INSTANCE_B, 'requires INSTANCE_B (two instances on shared Redis/Postgres)')
+
+	test('the view firehose sleeps without watchers and wakes from either replica alone', async ({ browser }) => {
+		test.setTimeout(90_000)
+		const views = await busEventCounter('demos:news:view', 'viewed')
+		try {
+			await expectFirehoseAsleep(views)
+			for (const origin of [INSTANCE_B, INSTANCE_A]) {
+				const context = await browser.newContext({ baseURL: origin })
+				try {
+					const page = await context.newPage()
+					const before = views.read()
+					await openAt(page, origin)
+					await expect.poll(() => views.read(), { timeout: 8_000 }).toBeGreaterThan(before)
+				} finally { await context.close() }
+				await expectFirehoseAsleep(views)
+			}
+			expect(views.unreadable()).toBe(0)
+		} finally { await views.close() }
+	})
 
 	test('a webhook publish on replica A fans out to B\'s stories list and derived stats', async ({ browser }) => {
 		test.setTimeout(60_000)

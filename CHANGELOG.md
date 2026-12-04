@@ -180,7 +180,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 
-- The `/demos/topk` and `/demos/news` firehoses pause while nobody on any replica watches their leaderboards, and resume within a few seconds of a visitor arriving on any replica. Each worker reports its watchers through the extensions' cluster-wide subscriber counts. While Redis is unhealthy the leader keeps producing events as before, and the news story trim runs either way.
+- The `/demos/topk` and `/demos/news` firehoses pause without leaderboard watchers and wake for visitors on any replica. Workers retry failed subscriptions to the shared watcher counts with a 1 to 5 second backoff while they have watchers. While a worker still holds the cron lease, the watcher gate allows events if its subscription is unavailable or the Redis breaker is unhealthy. Losing the lease stops the cron. The leader trims news stories whether the view firehose is active or idle.
 
 - The demo runs on `svelte-adapter-uws` 0.6.0-next.97, `svelte-adapter-uws-extensions` 0.6.0-next.65 and `svelte-realtime` 0.6.0-next.92.
 
@@ -224,7 +224,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `/demos/forget` trace-log ledger now enforces a per-source visitor share (16 of the 256 fleet visitor slots, keyed by the shared source address digest attached to both cookie-backed and anonymous sockets) so one source minting fresh identities cannot exhaust trace storage for other visitors.
 - `/demos/forget` tells visitors when their network's share of trace logs is full. Cookie-backed WebSocket upgrades make a second Redis round trip to read the key used to derive the source digest and refuse the upgrade if that lookup fails.
 - New verified newsroom stories share a 120-per-minute fleet budget and a 30-per-minute allowance per address digest. Replays use neither allowance. Unsigned, forged, and expired requests have a separate allowance, and request bodies have a two-second deadline. Scheduled purges restore evicted seed stories.
-- Non-leader workers whose firehose-interest aggregator join fails now retry with bounded backoff (1s to 5s) while they still have observers, so their watchers wake the cluster firehose once Redis recovers without waiting for another subscribe.
 - `npm run qualify` now removes any earlier report at `--report` as soon as command-line options are parsed (before scenario, manifest, and tarball validation can exit 2), rejects non-regular or unremovable report paths with exit 2, handles `SIGHUP` like `SIGTERM` (forwarding `SIGTERM` to the child process group for clean teardown), and checks repository dirtiness with `git --no-optional-locks status`.
 - The Forget me confirmation links the erasure decision to the retention disclosure. The disclosure lists the board activity feed and the network-address allowances that stay after erasure on connections without a session cookie. Erasure failures log the failing app family or framework scope with the visitor ID redacted.
 

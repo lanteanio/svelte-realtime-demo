@@ -1144,6 +1144,8 @@ The public deployment binds to IPv4 and publishes no AAAA record. The current /6
 
 The RPC limiter checks the visitor's 100-action budget before spending from the network's shared 800-action budget per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Per-frame cursor moves, note drags, and document transport are exempt. Existing replicas enforce the network allowance after they upgrade.
 
+During a rolling deploy, an upgraded cron leader reads watcher counts from upgraded workers. Leaderboard tabs on older workers may wait for a view update until those workers drain. A leader can also pause a firehose when a remote count expires while its Redis subscription reconnects. A worker that loses the cron lease stops producing events.
+
 HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded visitors share one source bucket and a worker can admit only 80 live sockets total. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime. During a rolling deploy, older replicas can still renew sessions under their previous expiry rules until replaced.
 
 ## Environment variables

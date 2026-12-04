@@ -244,7 +244,7 @@ export const describeHot = (s) => (populated(s) ? `${s.podium} @ ${s.share.toFix
 // understand cannot pass as "no events".
 const BUS_CHANNEL = 'uws:pubsub'
 
-export async function busEventCounter(topic) {
+export async function busEventCounter(topic, event = null) {
 	const { createRedisClient } = await import('svelte-adapter-uws-extensions/redis')
 	const sub = createRedisClient({ url: process.env.REDIS_URL }).redis
 	const counts = { events: 0, unreadable: 0 }
@@ -253,7 +253,7 @@ export async function busEventCounter(topic) {
 		let envelope
 		try { envelope = JSON.parse(raw) } catch { counts.unreadable++; return }
 		const entries = Array.isArray(envelope?.batch) ? envelope.batch : [envelope]
-		for (const entry of entries) if (entry?.topic === topic) counts.events++
+		for (const entry of entries) if (entry?.topic === topic && (event === null || entry.event === event)) counts.events++
 	})
 	await sub.subscribe(BUS_CHANNEL)
 	return {
