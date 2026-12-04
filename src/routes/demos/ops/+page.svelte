@@ -449,7 +449,7 @@
 			<code>getDeadLetter()?.summary()</code> - the Redis-backed
 			cluster-shared store wired via <code>configureWebhooks</code>.
 			See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/ops.js">ops.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/ops.js" target="_blank" rel="noopener noreferrer">ops.js</a>.
 		</p>
 		<p>
 			Client: no stream, no cron - the page polls the RPC on a 3s

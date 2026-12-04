@@ -28,6 +28,20 @@ async function open(page) {
 }
 
 test.describe('/demos/checkout idempotency', () => {
+	test('the source link leaves the live demo open', async ({ context, page }) => {
+		const source = 'https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/checkout.js'
+		await context.route(source, route => route.fulfill({ contentType: 'text/plain', body: 'Checkout source' }))
+		await open(page)
+		const [sourcePage] = await Promise.all([
+			page.waitForEvent('popup'),
+			page.getByRole('link', { name: 'checkout.js' }).click()
+		])
+		await expect(sourcePage).toHaveURL(source)
+		await expect(page).toHaveURL(/\/demos\/checkout$/)
+		await expect(page.getByTestId('checkout-count')).toHaveAttribute('data-hydrated', 'true')
+		await sourcePage.close()
+	})
+
 	// The copy instructs Retry, and Retry is the only control that shows the
 	// page's point - but Place Order was the visual primary and came first, so
 	// the click magnet was the CONTROL case, which increments the counter and

@@ -386,7 +386,7 @@
 			A shot is fire-and-forget
 			(<code>view.shoot</code>) - never predicted, its outcome is an
 			event, not a reconciliation.
-			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/shooter.js">shooter.js</a>.
+			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/shooter.js" target="_blank" rel="noopener noreferrer">shooter.js</a>.
 		</p>
 	</aside>
 </div>

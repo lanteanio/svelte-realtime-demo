@@ -256,7 +256,7 @@
 			The <code>setFlag</code> RPC allowlists the flag name, validates
 			the value shape, then calls <code>.set(value)</code>; a real app
 			gates that behind admin auth. See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/flags.js">flags.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/flags.js" target="_blank" rel="noopener noreferrer">flags.js</a>.
 		</p>
 		<p>
 			Cluster: flags are cluster-consistent by default - a

@@ -309,7 +309,7 @@
 			idempotency key. Entries live in a Redis list (LPUSH + LTRIM 50)
 			behind a <code>live.stream</code> with <code>prepend: true</code>.
 			Source:
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/offline.js">src/live/demos/offline.js</a>
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/offline.js" target="_blank" rel="noopener noreferrer">src/live/demos/offline.js</a>
 		</p>
 	</aside>
 </div>

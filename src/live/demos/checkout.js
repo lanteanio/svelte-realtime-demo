@@ -1,10 +1,10 @@
 // realtime-allow-public -- this gallery demo is intentionally public.
 /**
- * /demos/checkout - idempotency under double-click.
+ * /demos/checkout - idempotency under concurrent retries.
  *
- * The pitch: rapid double-clicks (or flaky-reconnect retries) on the
- * same intent fire N RPCs, but only ONE side effect happens. The
- * server returns the cached result for every retry within ttl.
+ * Retry x5 sends five overlapping RPCs for one order intent. Only one
+ * increments the counter. Requests using the same key receive the cached
+ * result within the TTL, including after a reconnect.
  *
  * Mechanism: live.idempotent({ ttl: 60, store }) wraps the placeOrder
  * RPC with a cluster-shared Redis-backed idempotency store. The client

@@ -144,6 +144,6 @@
 		Server: <code>placeOrder = live.idempotent(&#123; ttl: 60 &#125;, ...)</code>.
 		Client: <code>placeOrder.with(&#123; idempotencyKey &#125;)()</code>.
 		The wire envelope carries the key; identical keys within ttl return
-		the cached result. See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/checkout.js">checkout.js</a>.
+		the cached result. See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/checkout.js" target="_blank" rel="noopener noreferrer">checkout.js</a>.
 	</aside>
 </div>

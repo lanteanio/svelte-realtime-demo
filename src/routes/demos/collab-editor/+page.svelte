@@ -417,7 +417,7 @@
 			Edits go through <code>doc.transact()</code> as a minimal
 			delete+insert splice; local writes apply synchronously and merge
 			everywhere without a server round trip deciding a winner. See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/collab-editor.js">collab-editor.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/collab-editor.js" target="_blank" rel="noopener noreferrer">collab-editor.js</a>.
 		</p>
 	</aside>
 </div>

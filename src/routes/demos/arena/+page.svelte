@@ -416,7 +416,7 @@
 			cluster-wide because <code>platform.smooth</code> is wired app-wide:
 			one replica ticks the topic, the others relay and re-cull for their
 			own subscribers.
-			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/arena.js">arena.js</a>.
+			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/arena.js" target="_blank" rel="noopener noreferrer">arena.js</a>.
 		</p>
 	</aside>
 </div>

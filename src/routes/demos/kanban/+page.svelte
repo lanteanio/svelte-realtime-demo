@@ -436,7 +436,7 @@
 			move into one atomic wire update. <code>synced</code> /
 			<code>degraded</code> / <code>readOnly</code> are live on the view.
 			Source:
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/kanban.js">src/live/demos/kanban.js</a>
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/kanban.js" target="_blank" rel="noopener noreferrer">src/live/demos/kanban.js</a>
 		</p>
 	</aside>
 </div>

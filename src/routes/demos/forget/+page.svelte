@@ -364,7 +364,7 @@
 			<code>true</code> on completion, so re-exposing it cannot become a user-existence
 			oracle as long as the row counts are mapped away. Wired app-wide via
 			<code>configureForget(&#123; store: createForgetStore(...), platform &#125;)</code>.
-			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/forget.js">forget.js</a>.
+			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/forget.js" target="_blank" rel="noopener noreferrer">forget.js</a>.
 		</p>
 	</aside>
 </div>

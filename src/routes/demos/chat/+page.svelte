@@ -65,7 +65,7 @@
 			<code>sendMessage</code> RPC is wrapped in
 			<code>live.idempotent</code>, so a retried call (reconnect,
 			double-click) lands exactly one message. See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/chat.js">chat.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/chat.js" target="_blank" rel="noopener noreferrer">chat.js</a>.
 		</p>
 		<p>
 			The members-only room is denied at the wire: the app's

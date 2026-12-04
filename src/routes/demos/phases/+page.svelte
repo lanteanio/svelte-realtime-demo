@@ -273,7 +273,7 @@
 			PUBLISHES only - storage is the app's own transaction problem -
 			so the handler orders its work validation first, Redis writes
 			after the last throw site, everything flushing together. See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/phases.js">phases.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/phases.js" target="_blank" rel="noopener noreferrer">phases.js</a>.
 		</p>
 		<p>
 			Client: <code>feed.attach()</code> resolves on the server's

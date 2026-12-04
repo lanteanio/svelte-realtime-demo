@@ -374,7 +374,7 @@
 			The headline is the room's data stream: <code>init</code> loads one
 			crud record from Redis and the <code>setHeadline</code> action
 			validates, stores, and publishes <code>'updated'</code>. See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/multiplayer.js">multiplayer.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/multiplayer.js" target="_blank" rel="noopener noreferrer">multiplayer.js</a>.
 		</p>
 	</aside>
 </div>

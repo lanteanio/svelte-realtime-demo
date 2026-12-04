@@ -264,7 +264,7 @@
 			<code>@t/&lt;tenantId&gt;/demos:tenants:pad</code>. App-owned
 			storage is not auto-scoped, so the Redis key is scoped manually
 			with <code>ctx.tenantId</code>. See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/tenants.js">tenants.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/tenants.js" target="_blank" rel="noopener noreferrer">tenants.js</a>.
 		</p>
 		<p>
 			Client: <code>$pad</code> is a normal stream store and

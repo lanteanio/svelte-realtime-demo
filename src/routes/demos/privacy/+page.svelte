@@ -290,7 +290,7 @@
 			visitor ever). The noise offset is seeded per (topic, window): every cluster
 			replica emits identical values, and a fresh window draws fresh noise. A fresh
 			subscriber below k sees the held value, never the live below-k aggregate.
-			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/privacy.js">privacy.js</a>.
+			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/privacy.js" target="_blank" rel="noopener noreferrer">privacy.js</a>.
 		</p>
 	</aside>
 </div>

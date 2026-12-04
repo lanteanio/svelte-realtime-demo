@@ -219,7 +219,7 @@
 			<code>&#123; at, firedAt, lateMs, recovered &#125;</code>. No <code>alarm.misfireMs</code>
 			is set here - fire-when-late is right for reminders; an auction close would declare a
 			threshold so stale fires are skipped instead of run.
-			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/alarms.js">alarms.js</a>.
+			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/alarms.js" target="_blank" rel="noopener noreferrer">alarms.js</a>.
 		</p>
 	</aside>
 </div>

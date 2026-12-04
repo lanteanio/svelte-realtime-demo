@@ -298,7 +298,7 @@
 			relaxes the range check (scheme gate and DNS pinning stay on)
 			and <code>validateUrl</code> narrows delivery back down to
 			exactly <code>/api/demos/webhook-sink</code> on every hop. See
-			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/outbound-webhooks.js">outbound-webhooks.js</a>.
+			<a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/outbound-webhooks.js" target="_blank" rel="noopener noreferrer">outbound-webhooks.js</a>.
 		</p>
 		<p>
 			Each delivery is signed with a timestamped HMAC-SHA256:

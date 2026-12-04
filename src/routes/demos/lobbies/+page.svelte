@@ -376,7 +376,7 @@
 			handle, not authorization - this room is deliberately guard-free.
 			Ownership succession is deterministic: first joiner claims, the
 			longest-joined member inherits on departure.
-			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/lobbies.js">lobbies.js</a>.
+			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/lobbies.js" target="_blank" rel="noopener noreferrer">lobbies.js</a>.
 		</p>
 	</aside>
 </div>
