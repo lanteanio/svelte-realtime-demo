@@ -78,7 +78,7 @@ test.describe('cluster: /board/[slug]', () => {
 			await input.fill(renamed)
 			await input.press('Enter')
 			await expect(a.locator('h1')).toHaveText(renamed, { timeout: 15_000 })
-			await a.getByLabel('Set background to #fdf4ff').click()
+			await a.getByRole('button', { name: 'Set background to Lavender' }).click()
 			for (const page of [a, b]) {
 				await expect.poll(() => boardCanvas(page).evaluate((element) => element.style.background)).toMatch(/fdf4ff|rgb\(253,\s*244,\s*255\)/i)
 			}

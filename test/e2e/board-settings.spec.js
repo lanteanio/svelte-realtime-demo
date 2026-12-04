@@ -50,7 +50,7 @@ test.describe.serial('Board Settings', () => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
-		const bgButtons = page.getByLabel(/Set background to #/);
+		const bgButtons = page.getByRole('button', { name: /^Set background to / });
 		expect(await bgButtons.count()).toBe(6);
 	});
 
@@ -63,7 +63,7 @@ test.describe.serial('Board Settings', () => {
 		const bgBefore = await canvas.evaluate((el) => getComputedStyle(el).backgroundColor);
 
 		// Click the yellow background (#fefce8)
-		await page.getByLabel('Set background to #fefce8').click();
+		await page.getByRole('button', { name: 'Set background to Cream' }).click();
 		await page.waitForTimeout(1500);
 
 		const bgAfter = await canvas.evaluate((el) => getComputedStyle(el).backgroundColor);

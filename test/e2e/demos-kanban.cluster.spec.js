@@ -38,11 +38,11 @@ test.describe('cluster: /demos/kanban', () => {
 			await waitInColumn(b, neighbour, 'todo')
 			await expect(b.getByTestId(`kb-card-${id}`)).toHaveCount(0)
 			await renameCard(b, neighbour, `Renamed ${id}`)
-			await expect(cardTitle(a, neighbour)).toHaveValue(`Renamed ${id}`)
+			await expect(cardTitle(a, neighbour)).toHaveText(`Renamed ${id}`)
 
 			await writeCardThroughReplica(a, { ...fixture, title: `Ready ${id}` })
 			await waitInColumn(b, id, 'todo')
-			await expect(cardTitle(b, id)).toHaveValue(`Ready ${id}`)
+			await expect(cardTitle(b, id)).toHaveText(`Ready ${id}`)
 		} finally {
 			try {
 				if (writerReady) await removeCardFixture(a, id)
@@ -83,7 +83,7 @@ test.describe('cluster: /demos/kanban', () => {
 
 			const title = `Merged ${id}`
 			await renameCard(a, id, title)
-			await expect(cardTitle(b, id)).toHaveValue(title)
+			await expect(cardTitle(b, id)).toHaveText(title)
 			for (const page of [a, b]) await waitInColumn(page, id, 'doing')
 			await moveCard(b, id, 'right', 'done')
 			await waitInColumn(a, id, 'done')
@@ -125,8 +125,8 @@ test.describe('cluster: /demos/kanban', () => {
 			for (const page of [a, b]) {
 				await waitInColumn(page, idA, 'doing')
 				await waitInColumn(page, idB, 'doing')
-				await expect(cardTitle(page, idA)).toHaveValue(`e2e-cluster-a-renamed-${stamp}`, { timeout: 10_000 })
-				await expect(cardTitle(page, idB)).toHaveValue(`e2e-cluster-b-renamed-${stamp}`, { timeout: 10_000 })
+				await expect(cardTitle(page, idA)).toHaveText(`e2e-cluster-a-renamed-${stamp}`, { timeout: 10_000 })
+				await expect(cardTitle(page, idB)).toHaveText(`e2e-cluster-b-renamed-${stamp}`, { timeout: 10_000 })
 			}
 		} finally {
 			for (const id of ids) await deleteCard(b, id)

@@ -28,14 +28,13 @@ test.describe.serial('FAB Menu Actions', () => {
 		await expect(fab).toBeVisible();
 	});
 
-	test('focusing FAB reveals action buttons', async ({ page }) => {
+	test('pressing Enter on the FAB reveals named actions', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
 
-		const fab = page.locator('.fab-trigger');
-		await fab.focus();
-		await page.waitForTimeout(500);
+		const fab = page.getByRole('button', { name: 'Arrange board' });
+		await fab.press('Enter');
 
 		// Located by the label each action carries, not by the colour it wears.
 		// The colours here are differentiation between four sibling buttons, so
@@ -44,7 +43,7 @@ test.describe.serial('FAB Menu Actions', () => {
 		// class, and re-dressing a button fails a test that has nothing to do
 		// with dress. The tooltip is what a visitor reads to tell them apart.
 		for (const label of ['Tidy z-order', 'Re-arrange by color', 'Shuffle notes', 'Group by author']) {
-			await expect(page.locator(`[data-tip="${label}"] button`)).toBeVisible();
+			await expect(page.getByRole('button', { name: label })).toBeVisible();
 		}
 
 		// Shuffle must not wear the warning dress. In this app that yellow means
@@ -93,7 +92,7 @@ test.describe.serial('FAB Menu Actions', () => {
 		expect(changed).toBe(true);
 	});
 
-	test('shuffle scatters notes randomly', async ({ page }) => {
+	test('shuffle moves notes into separate cells', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
@@ -142,17 +141,12 @@ test.describe.serial('FAB Menu Actions', () => {
 		await waitForWS(page);
 		await waitForBoardReady(page);
 
-		const fab = page.locator('.fab-trigger');
-		await fab.focus();
-		await page.waitForTimeout(500);
-
-		await page.locator('.fab-close button').click();
-		await page.waitForTimeout(500);
-
-		const closeOpacity = await page.locator('.fab-close button').evaluate(
-			(el) => getComputedStyle(el).opacity
-		);
-		expect(parseFloat(closeOpacity)).toBeLessThan(1);
+		const fab = page.getByRole('button', { name: 'Arrange board' });
+		await fab.click();
+		const close = page.getByRole('button', { name: 'Close arrangement actions' });
+		await close.click();
+		await expect(close).toHaveCount(0);
+		await expect(fab).toBeFocused();
 	});
 });
 

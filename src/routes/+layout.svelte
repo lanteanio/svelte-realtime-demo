@@ -134,12 +134,13 @@
 	const statusTooltip = $derived(
 		// DRAIN (new in 0.6): the server is doing a graceful rolling update
 		// and dispersed this connection's reconnect over a jittered window.
-		networkAtCapacity ? 'network connection limit reached, retrying' :
-		$failure?.class === 'DRAIN' ? 'server updating, reconnecting shortly' :
-		$status === 'failed' && $failure?.reason ? `${$status}: ${$failure.reason}` :
-		$status === 'suspended' ? 'paused (tab in background)' :
-		$status === 'disconnected' ? 'reconnecting' :
-		$status
+		networkAtCapacity ? 'Network connection limit reached. Retrying.' :
+		$failure?.class === 'DRAIN' && $status !== 'open' ? 'Server updating. Reconnecting shortly.' :
+		$status === 'open' ? 'Live updates connected' :
+		$status === 'failed' ? ($failure?.reason ? `Connection lost: ${$failure.reason}` : 'Connection lost. Reload to reconnect.') :
+		$status === 'suspended' ? 'Live updates paused in the background' :
+		$status === 'disconnected' ? 'Reconnecting to live updates' :
+		'Connecting to live updates'
 	)
 </script>
 
@@ -200,19 +201,23 @@
 				</div>
 
 				<!-- Note color picker (wide desktop only) -->
-				<div class="hidden lg:flex items-center gap-1">
-					<span class="shrink-0 text-xs text-base-content/70">Default note color</span>
+				<div class="hidden lg:flex flex-col items-center gap-0.5" role="group" aria-label="Personal default note color">
+					<span class="text-xs font-medium leading-none text-base-content/70">Default note color</span>
+					<div class="flex items-center gap-1">
 					{#each NOTE_COLORS as color}
 						<button
+							type="button"
 							class="w-6 h-6 shrink-0 rounded-full border-2 transition-transform hover:scale-110"
 							class:border-primary={noteColor === color.value}
 							class:border-base-300={noteColor !== color.value}
 							style:background={color.value}
+							title={color.name}
 							aria-label="Set default note color: {color.name}"
 							aria-pressed={noteColor === color.value}
 							onclick={() => setNoteColor(color.value)}
 						></button>
 					{/each}
+					</div>
 				</div>
 				<details class="dropdown dropdown-end lg:hidden">
 					<summary class="btn btn-ghost btn-sm btn-square list-none" aria-label="Default note color">

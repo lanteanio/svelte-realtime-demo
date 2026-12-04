@@ -15,7 +15,6 @@ import { listBoards, createBoard as dbCreateBoard, deleteStaleBoards, compactPro
 import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { publishToEveryScope } from '$lib/server/tenants'
-import { generateSlug } from '$lib/names'
 import { validateBoardTitle } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
 
@@ -37,9 +36,8 @@ const PROTECTED_SLUGS = ['stress-me-out']
 /**
  * Create a new board.
  *
- * Slugs are random (e.g. "plucky-taco-576") and must be unique in the
- * database. Since they're generated randomly, collisions can happen.
- * We retry up to 5 times with different slugs before giving up.
+ * The first slug comes from the title. A short suffix distinguishes
+ * boards with the same slug without changing the existing board's URL.
  *
  * Wrapped in live.idempotent: a client that double-clicks Create or
  * retries through a flaky reconnect with the same idempotencyKey gets
@@ -48,9 +46,11 @@ const PROTECTED_SLUGS = ['stress-me-out']
  */
 export const createBoard = live.idempotent({ ttl: 60 }, async (ctx, title) => {
 	const cleanTitle = validateBoardTitle(title)
+	const base = cleanTitle.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/g, '') || 'board'
 	let board
 	for (let attempt = 0; attempt < 5; attempt++) {
-		const slug = generateSlug()
+		const slug = attempt === 0 ? base : `${base}-${crypto.randomUUID().slice(0, 8)}`
 		try {
 			board = await writeBoardData(() => dbCreateBoard({ title: cleanTitle, slug, ...boardOwnerBinding(ctx) }))
 			break

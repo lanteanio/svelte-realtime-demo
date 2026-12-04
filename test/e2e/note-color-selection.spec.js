@@ -45,7 +45,10 @@ test.describe('Default Note Color Selection', () => {
 		const canvas = getCanvas(page);
 		const box = await canvas.boundingBox();
 		await page.mouse.dblclick(box.x + 300, box.y + 300);
-		await page.waitForTimeout(2000);
+		const draft = page.getByRole('textbox', { name: 'New note text' });
+		await draft.fill('Green note');
+		await draft.press('Control+Enter');
+		await expect(getNotes(page)).toHaveCount(1);
 
 		// The note should have green background
 		const note = getNotes(page).first();

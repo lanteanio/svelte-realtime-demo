@@ -16,11 +16,11 @@ test.describe.serial('Note Operations', () => {
 		expect(await getNotes(page).count()).toBe(1);
 	});
 
-	test('note shows "Double-click to edit" placeholder', async ({ page }) => {
+	test('a saved note shows its text after returning', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
-		await expect(page.getByText('Double-click to edit')).toBeVisible();
+		await expect(getNotes(page).first().locator('p')).toHaveText('Note');
 	});
 
 	test('note shows creator name', async ({ page }) => {
@@ -28,7 +28,7 @@ test.describe.serial('Note Operations', () => {
 		await waitForWS(page);
 		await waitForBoardReady(page);
 		// The creator_name is shown in a small footer text
-		const footer = page.locator('.absolute.w-52 .text-xs.opacity-40');
+		const footer = getNotes(page).first().locator('span.truncate');
 		await expect(footer.first()).toBeVisible();
 		const text = await footer.first().textContent();
 		expect(text.trim().length).toBeGreaterThan(0);
@@ -59,28 +59,31 @@ test.describe.serial('Note Operations', () => {
 		await expect(page.getByText('Edited content!')).toBeVisible();
 	});
 
-	test('Escape key closes the editor', async ({ page }) => {
+	test('Escape restores the note text and focus', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
 
 		const note = getNotes(page).first();
+		const original = await note.locator('p').textContent();
 		await note.dblclick({ force: true });
 		const textarea = page.locator('textarea');
 		await expect(textarea).toBeVisible();
+		await textarea.fill('Cancel this edit');
 		await textarea.press('Escape');
 		await expect(textarea).not.toBeVisible();
+		await expect(note.locator('p')).toHaveText(original);
+		await expect(note).toBeFocused();
 	});
 
-	test('hover shows delete and color picker buttons', async ({ page }) => {
+	test('the note exposes delete and color picker buttons without hovering', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
 
 		const note = getNotes(page).first();
-		await note.hover({ force: true });
-		await expect(page.getByLabel('Delete note')).toBeVisible();
-		await expect(page.getByLabel('Pick color')).toBeVisible();
+		await expect(note.getByRole('button', { name: 'Delete note' })).toBeVisible();
+		await expect(note.getByRole('button', { name: 'Pick color' })).toBeVisible();
 	});
 
 	test('color picker opens and changes note color', async ({ page }) => {

@@ -183,7 +183,7 @@ test.describe('shipped WebSocket admission policy', () => {
 			const banner = page.getByTestId('network-connection-refused')
 			await expect(banner).toContainText('Your network has reached its live connection limit')
 			await closeAll([held.pop()])
-			await expect(page.getByRole('button', { name: 'Connection status: open' })).toBeVisible({ timeout: 8000 })
+			await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible({ timeout: 8000 })
 			await expect(banner).toHaveCount(0)
 			await page.close()
 		} finally {

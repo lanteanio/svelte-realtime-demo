@@ -68,14 +68,10 @@ test.describe('Input Validation', () => {
 		const canvas = getCanvas(page);
 		const box = await canvas.boundingBox();
 		await page.mouse.dblclick(box.x + 300, box.y + 300);
-		await page.waitForTimeout(1500);
-
-		const note = getNotes(page).first();
-		await note.dblclick({ force: true });
-		const textarea = page.locator('textarea');
-		await textarea.fill('<img src=x onerror=alert(1)>');
-		await textarea.blur();
-		await page.waitForTimeout(1000);
+		const draft = page.getByRole('textbox', { name: 'New note text' });
+		await draft.fill('<img src=x onerror=alert(1)>');
+		await draft.press('Control+Enter');
+		await expect(getNotes(page)).toHaveCount(1);
 
 		// Content should be displayed as text, not rendered as HTML
 		const content = await page.locator('.absolute.w-52 p').first().textContent();
@@ -89,19 +85,18 @@ test.describe('Input Validation', () => {
 		const canvas = getCanvas(page);
 		const box = await canvas.boundingBox();
 		await page.mouse.dblclick(box.x + 300, box.y + 300);
-		await page.waitForTimeout(1500);
+		const draft = page.getByRole('textbox', { name: 'New note text' });
+		await draft.fill('Original note');
+		await draft.press('Control+Enter');
+		await expect(getNotes(page)).toHaveCount(1);
 
 		const note = getNotes(page).first();
 		await note.dblclick({ force: true });
 		const textarea = page.locator('textarea');
 		await textarea.fill('X'.repeat(2500));
 		await textarea.blur();
-		await page.waitForTimeout(1500);
-
-		// Should either truncate or show an error - no crash
-		const noteContent = await page.locator('.absolute.w-52 p').first().textContent();
-		// Content should exist but may be shorter than input
-		expect(noteContent.length).toBeGreaterThan(0);
+		await expect(page.getByTestId('board-undo-toast')).toContainText('Content must be 2000 characters or less');
+		await expect(note.locator('p')).toHaveText('Original note');
 	});
 
 	test('invalid URL slugs return error or redirect', async ({ page }) => {

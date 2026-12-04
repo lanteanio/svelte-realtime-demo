@@ -9,6 +9,7 @@
 -->
 <script>
 	import CountdownTimer from './CountdownTimer.svelte'
+	import { boardTitle } from '$lib/board-title'
 	import { Clock, Pencil, Plus } from 'lucide-svelte'
 
 	let { settings, onUpdate, children, onAddNote } = $props()
@@ -19,7 +20,14 @@
 		node.select()
 	}
 
-	const BACKGROUNDS = ['#f5f5f4', '#fefce8', '#ecfdf5', '#eff6ff', '#fdf4ff', '#1e1e2e']
+	const BACKGROUNDS = [
+		{ value: '#f5f5f4', name: 'Stone' },
+		{ value: '#fefce8', name: 'Cream' },
+		{ value: '#ecfdf5', name: 'Mint' },
+		{ value: '#eff6ff', name: 'Sky' },
+		{ value: '#fdf4ff', name: 'Lavender' },
+		{ value: '#1e1e2e', name: 'Midnight' }
+	]
 
 	const isProtected = $derived(settings?.slug === 'stress-me-out')
 </script>
@@ -32,7 +40,7 @@
 				class="input input-sm w-full"
 				aria-label="Board name"
 				use:focusTitle
-				value={settings?.title ?? ''}
+				value={boardTitle(settings)}
 				onblur={(e) => { editingTitle = false; onUpdate({ title: e.target.value }) }}
 				onkeydown={(event) => {
 					if (event.key !== 'Enter') return
@@ -46,7 +54,7 @@
 			<h1
 				class="page-title cursor-pointer hover:underline"
 				ondblclick={() => editingTitle = true}
-			>{settings?.title ?? 'Untitled Board'}</h1>
+			>{boardTitle(settings)}</h1>
 		{/if}
 	</div>
 	<button bind:this={renameButton} class="btn btn-ghost btn-xs btn-square" aria-label="Rename board" onclick={() => editingTitle = true}>
@@ -59,20 +67,22 @@
 			<Plus size={14} /> Note
 		</button>
 	{/if}
-	<!-- Background colors (hidden on mobile to save space) -->
-	<div class="hidden sm:flex gap-1 shrink-0">
+	<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Shared board background">
+		<span class="text-xs font-medium">Board background</span>
 		{#each BACKGROUNDS as bg}
 			<!-- Compact on fine pointers; full 44px circles on coarse ones, flex-wrap absorbs
 			     the extra width. A fixed mid-contrast border keeps the light swatches distinct
 			     on the dark theme; the active swatch carries a ring plus a checkmark. -->
-			{@const selected = settings?.background === bg}
+			{@const selected = settings?.background === bg.value}
 			<button
-				class="w-5 h-5 rounded-full border border-black/20 flex items-center justify-center transition-transform hover:scale-110 pointer-coarse:w-11 pointer-coarse:h-11 {selected ? 'ring-2 ring-primary ring-offset-1 ring-offset-base-100' : ''}"
-				style:background={bg}
-				aria-label="Set background to {bg}"
+				type="button"
+				class="w-6 h-5 rounded border border-black/20 flex items-center justify-center transition-transform hover:scale-110 pointer-coarse:w-11 pointer-coarse:h-11 {selected ? 'ring-2 ring-primary ring-offset-1 ring-offset-base-100' : ''}"
+				style:background={bg.value}
+				title={bg.name}
+				aria-label="Set background to {bg.name}"
 				aria-pressed={selected}
-				onclick={() => onUpdate({ background: bg })}
-			>{#if selected}<span class="text-[10px] leading-none" style:color={bg === '#1e1e2e' ? '#ffffffcc' : '#00000099'}>&#10003;</span>{/if}</button>
+				onclick={() => onUpdate({ background: bg.value })}
+			>{#if selected}<span class="text-[10px] leading-none" style:color={bg.name === 'Midnight' ? '#ffffffcc' : '#00000099'}>&#10003;</span>{/if}</button>
 		{/each}
 	</div>
 

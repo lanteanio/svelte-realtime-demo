@@ -51,6 +51,7 @@
 <div
 	bind:this={canvasEl}
 	data-testid="board-canvas"
+	tabindex="-1"
 	class="relative w-full min-h-0 flex-1 overflow-auto touch-manipulation"
 	style:background
 	onpointermove={onPointerMove}

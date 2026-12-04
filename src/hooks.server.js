@@ -9,6 +9,7 @@
  */
 
 import { ensureBoard } from '$lib/server/db'
+import { STRESS_BOARD_TITLE } from '$lib/board-title'
 import { live } from 'svelte-realtime/server'
 import { env } from '$env/dynamic/private'
 import { deploymentHosts, isAcceptableHost } from '$lib/server/origin-policy'
@@ -31,7 +32,7 @@ let applicationInitialized = false
 
 function initializeApplicationData() {
 	if (!applicationReady) {
-		const pending = ensureBoard({ title: 'stress', slug: 'stress-me-out' })
+		const pending = ensureBoard({ title: STRESS_BOARD_TITLE, slug: 'stress-me-out' })
 			.then((value) => {
 				applicationInitialized = true
 				return value

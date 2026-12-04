@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
+import { shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { DEMO_TENANTS, publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers(overrides = {}) {
@@ -43,7 +44,7 @@ async function handlers(overrides = {}) {
 		dbBatchUpdateNotes: async () => [], touchBoard: async () => null,
 		TOPICS: { notes: (id) => `notes:${id}`, activity: (id) => `activity:${id}`, settings: (id) => `settings:${id}` },
 		acknowledgeNoteFlush: (entry, version, fresh) => { entry.note = { ...fresh, x: entry.note.x, y: entry.note.y }; if (entry.version === version) entry.dirty = false },
-		mergeNoteMutation: () => {}, reconcileBatchPosition: () => {}, cascadeColumns: () => [],
+		mergeNoteMutation: () => {}, reconcileBatchPosition: () => {}, cascadeColumns: () => [], shuffleGrid,
 		activityEvent: () => ({}),
 		setInterval: (callback) => { flush = callback; return { unref() {} } }, clearInterval: () => {}
 	}

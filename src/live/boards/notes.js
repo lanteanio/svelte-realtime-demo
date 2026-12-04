@@ -37,7 +37,7 @@ import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, va
 import { TOPICS } from '$lib/server/topics'
 import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
-import { cascadeColumns } from '$lib/server/board-layout'
+import { cascadeColumns, shuffleGrid } from '$lib/server/board-layout'
 import { activityEvent } from './activity'
 
 // Keep the wire errors in this live module so the client generator includes them.
@@ -442,25 +442,13 @@ export const rearrangeNotes = live(async (ctx, boardId) => {
 	return updated
 })
 
-/** Scatter notes randomly across the canvas. */
+/** Shuffle the notes into separate cells so one card cannot hide another. */
 export const shuffleNotes = live(async (ctx, boardId) => {
 	validateBoardId(boardId)
 	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
 
-	// Scale area with note count, but cap at 9000 to stay within coordinate bounds
-	const AREA_W = Math.min(Math.max(800, allNotes.length * 120), 9000)
-	const AREA_H = Math.min(Math.max(600, allNotes.length * 90), 9000)
-	const MARGIN = 40
-
-	const updates = allNotes.map((note, i) => ({
-		note_id: note.note_id,
-		x: MARGIN + Math.floor(Math.random() * (AREA_W - MARGIN * 2)),
-		y: MARGIN + Math.floor(Math.random() * (AREA_H - MARGIN * 2)),
-		z_index: i
-	}))
-
-	const persisted = await dbBatchUpdateNotes(updates)
+	const persisted = await dbBatchUpdateNotes(shuffleGrid(allNotes))
 	const updated = _reconcileBatchCache(persisted, versions)
 	publishArrangement(ctx, [
 		...updated.map(note => ({ topic: TOPICS.notes(boardId), event: 'updated', data: note })),

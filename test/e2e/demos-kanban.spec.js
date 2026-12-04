@@ -81,7 +81,7 @@ test.describe('/demos/kanban', () => {
 			await expect(page.getByTestId(`kb-move-right-${doneId}`)).toBeDisabled()
 			const renamed = `e2e-renamed-${stamp}`
 			await renameCard(page, doingId, renamed)
-			await expect(cardTitle(page, doingId)).toHaveValue(renamed)
+			await expect(cardTitle(page, doingId)).toHaveText(renamed)
 
 			await moveCard(page, todoId, 'right', 'doing')
 			await moveCard(page, todoId, 'right', 'done')
@@ -93,7 +93,7 @@ test.describe('/demos/kanban', () => {
 			await expect(page.getByTestId('kb-synced-badge')).toBeVisible({ timeout: 15_000 })
 			await waitInColumn(page, todoId, 'done')
 			await waitInColumn(page, doneId, 'todo')
-			await expect(cardTitle(page, doingId)).toHaveValue(renamed)
+			await expect(cardTitle(page, doingId)).toHaveText(renamed)
 		} finally {
 			for (const id of ids) await deleteCard(page, id)
 		}
@@ -108,7 +108,7 @@ test.describe('/demos/kanban', () => {
 			await cancelDeleteCard(page, id)
 			// Nothing was destroyed, so there must be nothing to take back.
 			await expect(page.getByTestId('kb-undo-toast')).toHaveCount(0)
-			await expect(cardTitle(page, id)).toHaveValue(`e2e-cancel-${stamp}`)
+			await expect(cardTitle(page, id)).toHaveText(`e2e-cancel-${stamp}`)
 		} finally {
 			if (id) await deleteCard(page, id)
 		}
@@ -133,7 +133,7 @@ test.describe('/demos/kanban', () => {
 
 			await waitInColumn(page, middle, 'doing')
 			expect(await columnCardIds(page, 'doing')).toEqual(before)
-			await expect(cardTitle(page, middle)).toHaveValue(`e2e-undo-b-${stamp}`)
+			await expect(cardTitle(page, middle)).toHaveText(`e2e-undo-b-${stamp}`)
 			// The window is spent once used; a second undo must not double-insert.
 			await expect(undoToast(page, middle)).toHaveCount(0)
 			await assertColumnCount(page, 'doing')
@@ -187,8 +187,8 @@ test.describe('/demos/kanban', () => {
 				renameCard(a, idA, `e2e-a-renamed-${stamp}`),
 				renameCard(b, idB, `e2e-b-renamed-${stamp}`)
 			])
-			await expect(cardTitle(a, idB)).toHaveValue(`e2e-b-renamed-${stamp}`, { timeout: 10_000 })
-			await expect(cardTitle(b, idA)).toHaveValue(`e2e-a-renamed-${stamp}`, { timeout: 10_000 })
+			await expect(cardTitle(a, idB)).toHaveText(`e2e-b-renamed-${stamp}`, { timeout: 10_000 })
+			await expect(cardTitle(b, idA)).toHaveText(`e2e-a-renamed-${stamp}`, { timeout: 10_000 })
 		} finally {
 			for (const id of ids) await deleteCard(b, id)
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
@@ -215,13 +215,13 @@ test.describe('/demos/kanban', () => {
 			await moveCard(a, ownId, 'right', 'doing')
 			await renameCard(b, peerId, `e2e-offline-peer-edited-${stamp}`)
 			await moveCard(b, peerId, 'right', 'doing')
-			await expect(cardTitle(a, peerId)).toHaveValue(`e2e-offline-peer-${stamp}`)
-			await expect(cardTitle(b, ownId)).toHaveValue(`e2e-offline-own-${stamp}`)
+			await expect(cardTitle(a, peerId)).toHaveText(`e2e-offline-peer-${stamp}`)
+			await expect(cardTitle(b, ownId)).toHaveText(`e2e-offline-own-${stamp}`)
 
 			await ctxA.setOffline(false)
 			await expect(a.getByTestId('kb-synced-badge')).toBeVisible({ timeout: 20_000 })
-			await expect(cardTitle(a, peerId)).toHaveValue(`e2e-offline-peer-edited-${stamp}`, { timeout: 20_000 })
-			await expect(cardTitle(b, ownId)).toHaveValue(`e2e-offline-own-edited-${stamp}`, { timeout: 20_000 })
+			await expect(cardTitle(a, peerId)).toHaveText(`e2e-offline-peer-edited-${stamp}`, { timeout: 20_000 })
+			await expect(cardTitle(b, ownId)).toHaveText(`e2e-offline-own-edited-${stamp}`, { timeout: 20_000 })
 			await Promise.all([
 				waitInColumn(a, peerId, 'doing'),
 				waitInColumn(b, ownId, 'doing')

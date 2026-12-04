@@ -26,6 +26,7 @@
 -->
 <script>
 	import { useVisitorIdentity } from '$lib/visitor-identity'
+	import { tick } from 'svelte'
 	import { SvelteSet } from 'svelte/reactivity'
 	import { kanban } from '$live/demos/kanban'
 	import { cardIdsByColumn, isCardRecord, removeCardId } from '$lib/kanban-order'
@@ -204,6 +205,16 @@
 		editingCardId = null
 		if (title && title !== cards.get(id)?.title) renameCard(id, title)
 	}
+	function focusRename(input) { input.focus() }
+
+	async function renameKey(event, id) {
+		if (event.key !== 'Enter' && event.key !== 'Escape') return
+		event.preventDefault()
+		if (event.key === 'Enter') commitRename(id)
+		else editingCardId = null
+		await tick()
+		document.getElementById(`kb-title-${id}`)?.focus()
+	}
 
 	// Brief ring on cards a PEER just moved or renamed: diff each render's
 	// membership+title signature against the previous one, skip ids this tab
@@ -342,17 +353,28 @@
 											data-testid="kb-color-{id}"
 										></span>
 										<!-- Per-card controls: compact on fine pointers, 44px where taps land. -->
-										<input
-											class="input input-ghost input-xs flex-1 min-w-0 px-1 pointer-coarse:min-h-11"
-											value={editingCardId === id ? editingTitle : (card?.title ?? '')}
-											disabled={board.readOnly}
-											onfocus={() => beginRename(id)}
-											oninput={(e) => { editingTitle = e.currentTarget.value }}
-											onblur={() => commitRename(id)}
-											onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
-											aria-label="Card title"
-											data-testid="kb-title-{id}"
-										/>
+										{#if editingCardId === id && !board.readOnly}
+											<input
+												class="input input-ghost input-xs flex-1 min-w-0 px-1 pointer-coarse:min-h-11"
+												bind:value={editingTitle}
+												use:focusRename
+												onblur={() => commitRename(id)}
+												onkeydown={(event) => renameKey(event, id)}
+												aria-label="Card title"
+												data-testid="kb-title-input-{id}"
+											/>
+										{:else if board.readOnly}
+											<span class="min-w-0 break-words px-1 text-sm" data-testid="kb-title-{id}">{card?.title}</span>
+										{:else}
+											<button
+												type="button"
+												class="min-w-0 flex-1 break-words rounded px-1 text-left text-sm hover:underline pointer-coarse:min-h-11"
+												id="kb-title-{id}"
+												aria-label="Edit title: {card?.title}"
+												onclick={() => beginRename(id)}
+												data-testid="kb-title-{id}"
+											>{card?.title}</button>
+										{/if}
 									</div>
 									<!-- Arrows pair up on the left; delete sits apart on the right so the
 									     highest-frequency taps never bracket the destructive one. Below the

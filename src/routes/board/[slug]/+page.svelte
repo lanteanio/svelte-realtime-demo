@@ -30,6 +30,7 @@
 	import BoardHeader from '$lib/components/BoardHeader.svelte'
 	import { isBoardUndoShortcut, startUndoCountdown } from '$lib/client/board-undo'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
+	import { confirmDestructive } from '$lib/confirm-destructive'
 
 	let { data } = $props()
 	const visitor = useVisitorIdentity()
@@ -62,37 +63,83 @@
 		return () => clearTimeout(timer)
 	})
 
-	const NOTE_COLORS = ['#fef08a', '#bbf7d0', '#bfdbfe', '#fbcfe8', '#fed7aa', '#e9d5ff']
+	/** @type {{id: string, board: string, x: number, y: number, color: string, text: string, saving: boolean} | null} */
+	let draft = $state(null)
+	/** @type {HTMLElement | undefined} */
+	let draftOrigin
+
+	function startDraft(x, y, origin) {
+		if (draft?.board === boardId) return
+		draftOrigin = origin
+		let color = '#fef08a'
+		try { color = localStorage.getItem('noteColor') || color } catch { /* use the default color */ }
+		draft = { id: crypto.randomUUID(), board: boardId, x, y, color, text: '', saving: false }
+	}
+
+	function discardDraft(restoreFocus = false) {
+		if (draft?.saving) return
+		draft = null
+		if (restoreFocus) draftOrigin?.focus()
+	}
+
+	async function saveDraft(restoreFocus = false) {
+		const current = draft
+		if (!current || current.saving) return
+		if (!current.text.trim()) {
+			discardDraft(restoreFocus)
+			return
+		}
+		current.saving = true
+		try {
+			await createNote.with({ idempotencyKey: current.id })(current.board, {
+				content: current.text, x: current.x, y: current.y, color: current.color
+			})
+			if (draft === current) {
+				draft = null
+				if (restoreFocus) draftOrigin?.focus()
+			}
+		} catch (error) {
+			if (draft === current && boardId === current.board) {
+				current.saving = false
+				reportNoteError(error?.message ?? 'Could not add the note. Try saving again.')
+			}
+		}
+	}
+
+	function onDraftKey(event) {
+		if (event.key === 'Escape') {
+			event.preventDefault()
+			event.stopPropagation()
+			discardDraft(true)
+		} else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+			event.preventDefault()
+			void saveDraft(true)
+		}
+	}
+
+	function focusDraft(node) { node.focus() }
+
+	$effect(() => {
+		if (draft && draft.board !== boardId) draft = null
+	})
 
 	// --- Note creation ---
-	// Double-click the canvas -> create a note at that position.
+	// Double-click the canvas to open a local draft at that position.
 	// Account for scroll offset so notes land where you clicked,
 	// not where the viewport thinks you clicked.
 	function handleCanvasDoubleClick(e) {
 		const canvas = e.currentTarget
+		if (e.target !== canvas) return
 		const rect = canvas.getBoundingClientRect()
-		// idempotencyKey: a flaky-reconnect retry on this exact intent
-		// returns the same note instead of creating duplicates.
-		const idempotencyKey = crypto.randomUUID()
-		createNote.with({ idempotencyKey })(boardId, {
-			content: '',
-			x: e.clientX - rect.left + canvas.scrollLeft,
-			y: e.clientY - rect.top + canvas.scrollTop,
-			color: localStorage.getItem('noteColor') || NOTE_COLORS[0]
-		}).catch(error => reportNoteError(error?.message ?? 'Could not add the note'))
+		const x = Math.max(0, Math.min(canvas.clientWidth - 208, e.clientX - rect.left)) + canvas.scrollLeft
+		startDraft(x, e.clientY - rect.top + canvas.scrollTop, canvas)
 	}
 
 	// Header "+ Note": the keyboard/touch route to creation. Lands in the
 	// upper-left region with a small scatter so repeated presses don't stack
 	// notes into one invisible pile.
-	function handleAddNote() {
-		const idempotencyKey = crypto.randomUUID()
-		createNote.with({ idempotencyKey })(boardId, {
-			content: '',
-			x: 100 + Math.floor(Math.random() * 160),
-			y: 120 + Math.floor(Math.random() * 120),
-			color: localStorage.getItem('noteColor') || NOTE_COLORS[0]
-		}).catch(error => reportNoteError(error?.message ?? 'Could not add the note'))
+	function handleAddNote(event) {
+		startDraft(40 + Math.floor(Math.random() * 55), 70 + Math.floor(Math.random() * 85), event.currentTarget)
 	}
 
 	// Receipts come from the server, including after navigation or reload.
@@ -213,13 +260,24 @@
 	// rather than left as an unhandled rejection only the console sees. A
 	// fresh object per failure restarts the timer when the message repeats.
 	let arrangeError = $state(/** @type {{ message: string } | null} */ (null))
+	let arrangementsOpen = $state(false)
+	let arrangementTrigger = $state()
+	let arranging = $state(false)
 
-	async function arrange(action) {
+	function closeArrangements() {
+		arrangementsOpen = false
+		arrangementTrigger?.focus()
+	}
+
+	async function arrange(label, action) {
+		if (arranging || !confirmDestructive(label + '?')) return
+		closeArrangements()
+		arranging = true
 		try {
 			await action(boardId)
 		} catch (err) {
 			arrangeError = { message: err?.message ?? String(err) }
-		}
+		} finally { arranging = false }
 	}
 
 	$effect(() => {
@@ -249,10 +307,19 @@
 
 </script>
 
-<svelte:window onkeydown={handleUndoKey} />
+<svelte:window onkeydown={(event) => {
+	if (event.key === 'Escape' && draft?.board === boardId && !draft.saving) {
+		event.preventDefault()
+		discardDraft(true)
+	} else if (event.key === 'Escape' && arrangementsOpen) {
+		event.preventDefault()
+		closeArrangements()
+	} else handleUndoKey(event)
+}} />
 
 <span class="sr-only" role="status" aria-atomic="true" data-testid="board-note-announcement">{noteAnnouncement}</span>
 
+<main class="flex min-h-0 flex-1 flex-col">
 <!-- Loading state: notes stream hasn't returned data yet -->
 {#if $notesStore === undefined}
 	<div class="flex justify-center items-center h-[80vh]">
@@ -280,7 +347,7 @@
 		background={$settingsStore?.background ?? '#f5f5f4'}
 		ondblclick={handleCanvasDoubleClick}
 		topic={boardTopic}
-		noteCount={$notesStore?.length ?? 0}
+		noteCount={($notesStore?.length ?? 0) + (draft ? 1 : 0)}
 	>
 		{#each $notesStore ?? [] as note (note.note_id)}
 			<StickyNote
@@ -293,6 +360,38 @@
 			/>
 		{/each}
 
+		{#if draft?.board === boardId}
+			{#key draft.id}
+				<form
+					class="absolute z-[1000] w-52 rounded-lg border border-black/15 p-3 text-black shadow-lg"
+					style:left="{draft.x}px"
+					style:top="{draft.y}px"
+					style:background={draft.color}
+					aria-label="New note draft"
+					onsubmit={(event) => { event.preventDefault(); void saveDraft(true) }}
+					onfocusout={(event) => {
+						const next = event.relatedTarget
+						if (!(next instanceof Node) || !event.currentTarget.contains(next)) void saveDraft()
+					}}
+				>
+					<textarea
+						class="w-full min-h-20 max-h-36 resize-none break-words bg-transparent text-sm outline-offset-2 [field-sizing:content]"
+						aria-label="New note text"
+						placeholder="Write a note…"
+						maxlength="2000"
+						bind:value={draft.text}
+						readonly={draft.saving}
+						onkeydown={onDraftKey}
+						use:focusDraft
+					></textarea>
+					<div class="mt-1 flex justify-end gap-1">
+						<button type="button" class="btn btn-ghost btn-xs pointer-coarse:min-h-11" disabled={draft.saving} onclick={() => discardDraft(true)}>Cancel</button>
+						<button type="submit" class="btn btn-neutral btn-xs pointer-coarse:min-h-11" disabled={draft.saving}>{draft.saving ? 'Saving…' : 'Save note'}</button>
+					</div>
+				</form>
+			{/key}
+		{/if}
+
 		<CursorOverlay topic={boardTopic} userId={visitor.confirmed ? visitor.current.id : null} />
 	</Canvas>
 
@@ -301,40 +400,53 @@
 
 	<!--
 		FAB (Floating Action Button) menu for board arrangement actions.
-		Uses DaisyUI's fab-flower pattern: focus the trigger button to
-		reveal the action buttons. Blur (or click close) to hide them.
+		The trigger opens the actions, then confirmation protects the shared board.
 	-->
-	<div class="fab fab-flower">
-		<div tabindex="0" role="button" class="btn btn-lg btn-circle btn-primary fab-trigger tooltip tooltip-left" data-tip="Arrange board" aria-label="Arrange board">
-			<Sparkles size={22} />
-		</div>
-		<div class="fab-close">
-			<button class="btn btn-circle btn-lg btn-error" onclick={() => document.activeElement?.blur()}>
-				<X size={20} />
-			</button>
-		</div>
+	<div class="fab fab-flower" onfocusout={(event) => {
+		const next = event.relatedTarget
+		if (!(next instanceof Node) || !event.currentTarget.contains(next)) arrangementsOpen = false
+	}}>
+		<button
+			type="button"
+			bind:this={arrangementTrigger}
+			class="btn btn-lg btn-circle btn-primary fab-trigger tooltip tooltip-left"
+			data-tip={arrangementsOpen ? 'Close arrangement actions' : 'Arrange board'}
+			aria-label={arrangementsOpen ? 'Close arrangement actions' : 'Arrange board'}
+			aria-expanded={arrangementsOpen}
+			aria-disabled={arranging}
+			onclick={(event) => {
+				if (arranging) return
+				arrangementsOpen = !arrangementsOpen
+				event.currentTarget.focus()
+			}}
+		>
+			{#if arrangementsOpen}<X size={20} />{:else}<Sparkles size={22} />{/if}
+		</button>
+		{#if arrangementsOpen}
 		<div class="tooltip tooltip-left" data-tip="Tidy z-order">
-			<button class="btn btn-lg btn-circle btn-secondary" onclick={() => arrange(tidyNotes)}>
+			<button type="button" class="btn btn-lg btn-circle btn-secondary" aria-label="Tidy z-order" onclick={() => arrange('Tidy z-order', tidyNotes)}>
 				<Layers size={20} />
 			</button>
 		</div>
 		<div class="tooltip tooltip-left" data-tip="Re-arrange by color">
-			<button class="btn btn-lg btn-circle btn-accent" onclick={() => arrange(rearrangeNotes)}>
+			<button type="button" class="btn btn-lg btn-circle btn-accent" aria-label="Re-arrange by color" onclick={() => arrange('Re-arrange by color', rearrangeNotes)}>
 				<LayoutGrid size={20} />
 			</button>
 		</div>
 		<div class="tooltip" data-tip="Shuffle notes">
-			<button class="btn btn-lg btn-circle btn-neutral" onclick={() => arrange(shuffleNotes)}>
+			<button type="button" class="btn btn-lg btn-circle btn-neutral" aria-label="Shuffle notes" onclick={() => arrange('Shuffle notes', shuffleNotes)}>
 				<Shuffle size={20} />
 			</button>
 		</div>
 		<div class="tooltip tooltip-top" data-tip="Group by author">
-			<button class="btn btn-lg btn-circle btn-info" onclick={() => arrange(groupByAuthor)}>
+			<button type="button" class="btn btn-lg btn-circle btn-info" aria-label="Group by author" onclick={() => arrange('Group by author', groupByAuthor)}>
 				<Users size={20} />
 			</button>
 		</div>
+		{/if}
 	</div>
 {/if}
+</main>
 
 <style>
 	/* FAB hover/press animations */
@@ -347,16 +459,6 @@
 	}
 	.fab-trigger:active {
 		transform: scale(0.92) rotate(-10deg);
-	}
-	/* Action buttons are hidden by default, shown when FAB has focus */
-	.fab .fab-close button {
-		transition: opacity 0.3s ease, scale 0.3s ease;
-		opacity: 0;
-		scale: 0.6;
-	}
-	.fab:focus-within .fab-close button {
-		opacity: 1;
-		scale: 1;
 	}
 </style>
 

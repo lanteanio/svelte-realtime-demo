@@ -28,8 +28,28 @@ const CASCADE_Y = 35
 // A note's minimum height (min-h-36), and the gap between rows of columns.
 const NOTE_HEIGHT = 144
 const ROW_GAP = 60
+const SHUFFLE_CELL_WIDTH = 240
+const SHUFFLE_CELL_HEIGHT = 264
 
 const clamp = (value) => Math.max(LIMITS.COORD_MIN, Math.min(LIMITS.COORD_MAX, value))
+
+/** Place randomly ordered notes in separate cells, keeping each card visible. */
+export function shuffleGrid(notes) {
+	const order = [...notes]
+	for (let i = order.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1))
+		const picked = order[j]
+		order[j] = order[i]
+		order[i] = picked
+	}
+	const columns = Math.min(20, Math.max(3, Math.ceil(Math.sqrt(order.length))))
+	return order.map(({ note_id }, i) => ({
+		note_id,
+		x: START_X + (i % columns) * SHUFFLE_CELL_WIDTH,
+		y: START_Y + Math.floor(i / columns) * SHUFFLE_CELL_HEIGHT,
+		z_index: i
+	}))
+}
 
 /**
  * Lay out groups of notes in cascading columns, in the order given.

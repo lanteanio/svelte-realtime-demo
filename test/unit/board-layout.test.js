@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cascadeColumns, PER_COLUMN } from '../../src/lib/server/board-layout.js'
+import { BOARD_LIMITS } from '../../src/lib/server/board-capacity.js'
+import { cascadeColumns, PER_COLUMN, shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { LIMITS } from '../../src/lib/server/validate.js'
 
 const notes = (count, tag = 'n') => Array.from({ length: count }, (_, i) => ({ note_id: `${tag}${i}` }))
 const at = (updates) => updates.map(({ x, y }) => [x, y])
+
+test('shuffling a full board leaves a distinct, non-overlapping cell for every note', () => {
+	const input = notes(BOARD_LIMITS.board.notes)
+	const arranged = shuffleGrid(input)
+	assert.deepEqual(new Set(arranged.map(note => note.note_id)), new Set(input.map(note => note.note_id)))
+	for (const [i, a] of arranged.entries()) {
+		assert.ok(a.x > 0 && a.x + 208 <= LIMITS.COORD_MAX)
+		assert.ok(a.y > 0 && a.y + 240 <= LIMITS.COORD_MAX)
+		assert.equal(a.z_index, i)
+		for (const b of arranged.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) >= 208 || Math.abs(a.y - b.y) >= 240)
+	}
+})
 
 test('a group that fits one column lands where the single-column layout put it', () => {
 	const updates = cascadeColumns([notes(3, 'a'), notes(2, 'b')])

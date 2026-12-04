@@ -4,6 +4,7 @@ import {
 	validateBoardFields,
 	validateBoardTitle,
 	validateCoord,
+	validateNoteContent,
 	validateNoteFields,
 	validateZIndex
 } from '../../src/lib/server/validate.js'
@@ -19,6 +20,11 @@ test('coordinates are finite, rounded, and clamped', () => {
 	assert.equal(validateCoord(50_000, 'x'), 10_000)
 	assert.equal(validateCoord(-50_000, 'y'), -10_000)
 	assert.throws(() => validateCoord('not-a-number', 'x'), /must be a number/)
+})
+
+test('notes need visible content but retain deliberate whitespace', () => {
+	assert.throws(() => validateNoteContent(' \t\n'), /Write something before saving the note/)
+	assert.equal(validateNoteContent('  first\nsecond'), '  first\nsecond')
 })
 
 test('field validators allowlist known properties', () => {

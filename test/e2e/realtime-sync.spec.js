@@ -31,7 +31,9 @@ test.describe('Multi-User Realtime Sync', () => {
 		const canvas = getCanvas(pageA);
 		const box = await canvas.boundingBox();
 		await pageA.mouse.dblclick(box.x + 300, box.y + 300);
-		await pageA.waitForTimeout(2000);
+		const draft = pageA.getByRole('textbox', { name: 'New note text' });
+		await draft.fill('Sync test note');
+		await draft.press('Control+Enter');
 
 		// User B should see the note
 		await pageB.waitForTimeout(2000);
@@ -108,7 +110,7 @@ test.describe('Multi-User Realtime Sync', () => {
 		await waitForBoardReady(pageB);
 
 		// User A changes background color
-		await pageA.getByLabel('Set background to #ecfdf5').click();
+		await pageA.getByRole('button', { name: 'Set background to Mint' }).click();
 		await pageA.waitForTimeout(2000);
 
 		// User B should see the new background

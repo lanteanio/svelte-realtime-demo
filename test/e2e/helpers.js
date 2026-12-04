@@ -850,18 +850,24 @@ export function getCanvas(page) {
  * Double-click on the canvas at a given offset to create a note.
  * Uses absolute page coordinates offset from canvas top-left.
  */
-export async function createNote(page, offsetX = 300, offsetY = 300) {
+export async function createNote(page, offsetX = 300, offsetY = 300, content = 'Note') {
 	const canvas = getCanvas(page);
 	const box = await canvas.boundingBox();
+	const before = await getNotes(page).count();
 	await page.mouse.dblclick(box.x + offsetX, box.y + offsetY);
-	await page.waitForTimeout(2000);
+	const draft = page.getByRole('textbox', { name: 'New note text' });
+	await expect(draft).toBeFocused();
+	await draft.fill(content);
+	await draft.press('Control+Enter');
+	await expect(draft).toHaveCount(0);
+	await expect(getNotes(page)).toHaveCount(before + 1);
 }
 
 /**
  * Get all sticky note locators (the absolute-positioned cards).
  */
 export function getNotes(page) {
-	return page.locator('.absolute.w-52');
+	return page.getByTestId('board-note');
 }
 
 /**

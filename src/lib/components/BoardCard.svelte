@@ -12,6 +12,7 @@
 	import { empty } from 'svelte-realtime/client'
 	import { observeBoard } from '$live/boards/cursors'
 	import CountdownTimer from './CountdownTimer.svelte'
+	import { boardTitle } from '$lib/board-title'
 
 	let { board, onpresence } = $props()
 	// maxAge matches the server-side per-field TTL (90s). Without this,
@@ -45,7 +46,7 @@
 		<!-- Titles are server-capped at 100 chars but may be one unbroken
 		     token; without min-w-0 + truncate a single hostile title sets
 		     the row's min-content width and widens the whole page. -->
-		<span class="font-medium min-w-0 truncate" title={board.title}>{board.title}</span>
+		<span class="font-medium min-w-0 truncate" title={boardTitle(board)}>{boardTitle(board)}</span>
 		<div class="flex items-center gap-2 shrink-0">
 			{#if isProtected}
 				<span class="badge badge-sm badge-ghost whitespace-nowrap" data-testid="shared-example-board">Shared example</span>

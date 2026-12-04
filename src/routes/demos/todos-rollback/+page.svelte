@@ -285,7 +285,7 @@
 			     supposed to be reporting to. Clamped to the viewport with the
 			     toast's own gutter subtracted. -->
 			{#each toasts as toast (toast.id)}
-				<div class="alert alert-error shadow-lg max-w-[calc(100vw-2rem)] @md:max-w-md" data-testid="todo-toast">
+			<div class="alert alert-error shadow-lg max-w-[calc(100vw-2rem)] @md:max-w-md" role="alert" data-testid="todo-toast">
 					<span class="text-xs" data-testid="todo-toast-text">
 						{toast.count > 1 ? `${toast.count}x ` : `${toast.label}: `}{toast.cause}
 					</span>

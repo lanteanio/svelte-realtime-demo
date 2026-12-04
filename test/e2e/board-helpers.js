@@ -1,12 +1,12 @@
 import { expect } from '@playwright/test'
-import { waitForData, waitForWS, watchWire } from './helpers.js'
+import { confirmAndClick, createNote, waitForData, waitForWS, watchWire } from './helpers.js'
 
 export function boardCanvas(page) {
 	return page.locator('div.relative.w-full.overflow-auto')
 }
 
 export function boardNotes(page) {
-	return page.locator('.absolute.w-52')
+	return page.getByTestId('board-note')
 }
 
 export function noteWithText(page, text) {
@@ -47,24 +47,19 @@ export async function expectOnline(page, count) {
 	await expect(page.locator('.text-xs.opacity-50').filter({ hasText: new RegExp(`^${count} on this board$`) })).toHaveCount(1, { timeout: 15_000 })
 }
 
-export async function createNoteAt(page, x, y) {
+export async function createNoteAt(page, x, y, content) {
 	const notes = boardNotes(page)
 	const before = await notes.count()
-	const canvas = boardCanvas(page)
-	const box = await canvas.boundingBox()
-	if (!box) throw new Error('board canvas has no bounding box')
-	await page.mouse.dblclick(box.x + x, box.y + y)
-	await expect(notes).toHaveCount(before + 1, { timeout: 15_000 })
+	await createNote(page, x, y, content)
 	return notes.nth(before)
 }
 
-export async function editNote(note, text, exit = 'blur') {
+export async function editNote(note, text) {
 	await note.dblclick({ force: true })
 	const textarea = note.locator('textarea')
 	await expect(textarea).toBeVisible()
 	await textarea.fill(text)
-	if (exit === 'escape') await textarea.press('Escape')
-	else await textarea.blur()
+	await textarea.blur()
 	await expect(note.locator('p')).toHaveText(text, { timeout: 10_000 })
 }
 
@@ -117,10 +112,10 @@ export async function positions(page) {
 }
 
 export async function clickFabAction(page, label) {
-	await page.locator('.fab-trigger').focus()
-	const button = page.locator(`[data-tip="${label}"] button`)
+	await page.getByRole('button', { name: 'Arrange board' }).click()
+	const button = page.getByRole('button', { name: label, exact: true })
 	await expect(button).toBeVisible()
-	await button.click()
+	await confirmAndClick(button)
 }
 
 export function activityTicker(page) {

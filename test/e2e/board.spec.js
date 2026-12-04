@@ -19,7 +19,7 @@ import {
 	positions,
 	setNoteColor
 } from './board-helpers.js'
-import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { dismissConfirmation, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 
 test.describe.configure({ mode: 'serial' })
@@ -27,21 +27,28 @@ test.describe.configure({ mode: 'serial' })
 test.describe('/board/[slug]', () => {
 	test('fresh board renders every header, canvas, presence, activity, and FAB control', async ({ page }) => {
 		const title = `Board surface ${Date.now()}`
-		await createFreshBoard(page, title)
+		const path = await createFreshBoard(page, title)
+		expect(path).toBe('/board/' + title.toLowerCase().replaceAll(' ', '-'))
+		await expect(page.getByRole('main')).toHaveCount(1)
+		await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible()
 		await expect(page.locator('h1')).toHaveText(title)
 		await expectOnline(page, 1)
 		await expect(boardNotes(page)).toHaveCount(0)
 		await expect(page.getByText(/Double-(click|tap) anywhere to add a note/)).toBeVisible()
 		await expect(activityTicker(page)).toContainText('No recent edits')
-		await expect(page.getByLabel(/Set background to #/)).toHaveCount(6)
-		await expect(page.locator('.fab-trigger')).toBeVisible()
+		await expect(page.getByRole('group', { name: 'Shared board background' }).getByRole('button')).toHaveCount(6)
+		await expect(page.getByText('Board background', { exact: true })).toBeVisible()
+		await expect(page.getByText('Default note color', { exact: true }).filter({ visible: true })).toBeVisible()
+		const fab = page.getByRole('button', { name: 'Arrange board' })
+		await expect(fab).toBeVisible()
 
-		await page.locator('.fab-trigger').focus()
+		await fab.press('Enter')
 		for (const label of ['Tidy z-order', 'Re-arrange by color', 'Shuffle notes', 'Group by author']) {
-			await expect(page.locator(`[data-tip="${label}"] button`)).toBeVisible()
+			await expect(page.getByRole('button', { name: label })).toBeVisible()
 		}
-		await page.locator('.fab-close button').click()
-		await expect.poll(() => page.locator('.fab-close button').evaluate((element) => Number.parseFloat(getComputedStyle(element).opacity))).toBeLessThan(1)
+		await page.getByRole('button', { name: 'Close arrangement actions' }).click()
+		await expect(fab).toHaveAttribute('aria-expanded', 'false')
+		await expect(fab).toBeFocused()
 
 		await page.locator('a[href="/"]').first().click()
 		await page.waitForURL(/\/$/)
@@ -49,39 +56,52 @@ test.describe('/board/[slug]', () => {
 
 	test('a double-click leaves the caret in the note, so the next keystroke lands', async ({ page }) => {
 		await createFreshBoard(page, `Board focus ${Date.now()}`)
-		const note = await createNoteAt(page, 200, 200)
-		await note.dblclick({ force: true })
-		const textarea = note.locator('textarea')
-		await expect(textarea).toBeVisible()
-
-		// Asserted rather than assumed, because every other edit in this suite
-		// goes through editNote -> textarea.fill(), and fill() focuses the field
-		// itself. That made the whole suite pass while a real visitor had to
-		// click a second time before they could type a single character.
-		await expect(textarea).toBeFocused()
-
-		// The visitor-facing half: type WITHOUT touching the note again. Using
-		// fill() or clicking here would restore exactly the blind spot above.
+		const box = await boardCanvas(page).boundingBox()
+		await page.mouse.dblclick(box.x + 200, box.y + 200)
+		const editor = page.getByRole('textbox', { name: 'New note text' })
+		await expect(editor).toBeFocused()
+		await expect(boardNotes(page)).toHaveCount(0)
 		await page.keyboard.type('straight after the double-click')
-		await expect(textarea).toHaveValue('straight after the double-click')
-
-		// Opening on existing content must not select it, or the first
-		// keystroke would destroy what is already there.
-		await textarea.blur()
+		await expect(editor).toHaveValue('straight after the double-click')
+		await editor.blur()
+		const note = boardNotes(page).first()
 		await expect(note.locator('p')).toHaveText('straight after the double-click')
 		await note.dblclick({ force: true })
+		const textarea = note.getByRole('textbox', { name: 'Edit note text' })
 		await expect(textarea).toBeFocused()
 		await page.keyboard.type('!')
 		await expect(textarea).toHaveValue('straight after the double-click!')
+		await textarea.press('Escape')
+		await expect(note.locator('p')).toHaveText('straight after the double-click')
+		await expect(note).toBeFocused()
+	})
+
+	test('blank and cancelled drafts never become shared notes', async ({ page }) => {
+		await createFreshBoard(page, `Board drafts ${Date.now()}`)
+		const add = page.getByRole('button', { name: 'Add note' })
+		const draft = page.getByRole('textbox', { name: 'New note text' })
+		await add.click()
+		await expect(draft).toBeFocused()
+		await draft.fill('   ')
+		await draft.blur()
+		await expect(draft).toHaveCount(0)
+		await add.click()
+		await draft.fill('private draft')
+		await draft.press('Escape')
+		await expect(add).toBeFocused()
+		await expect(boardNotes(page)).toHaveCount(0)
+		await page.reload()
+		await expect(boardCanvas(page)).toBeVisible()
+		await expect(boardNotes(page)).toHaveCount(0)
 	})
 
 	test('note CRUD, color, focus z-order, drag, activity, and persistence have real outcomes', async ({ page }) => {
 		await createFreshBoard(page, `Board CRUD ${Date.now()}`)
 		const alpha = await createNoteAt(page, 120, 150)
-		await expect(alpha).toContainText('Double-click to edit')
-		await expect(alpha.locator('.text-xs.opacity-40')).not.toHaveText('')
+		await expect(alpha.locator('p')).toHaveText('Note')
+		await expect(alpha.locator('span.truncate')).not.toHaveText('')
 		await expect(activityTicker(page)).toContainText('added a note')
-		await editNote(alpha, 'Alpha note', 'escape')
+		await editNote(alpha, 'Alpha note')
 		await expect(activityTicker(page)).toContainText('edited a note')
 		await setNoteColor(alpha, '#bbf7d0')
 		await expect(activityTicker(page)).toContainText('recolored a note')
@@ -186,15 +206,28 @@ test.describe('/board/[slug]', () => {
 		await expect(activityTicker(page)).toContainText('tidied the board')
 
 		const beforeShuffle = await positions(page)
+		const fab = page.getByRole('button', { name: 'Arrange board' })
+		await fab.click()
+		await dismissConfirmation(page.getByRole('button', { name: 'Shuffle notes' }))
+		await expect.poll(() => positions(page)).toEqual(beforeShuffle)
+		await expect(activityTicker(page)).not.toContainText('shuffled the board')
+		await page.keyboard.press('Escape')
 		await clickFabAction(page, 'Shuffle notes')
 		await expect.poll(async () => JSON.stringify(await positions(page))).not.toBe(JSON.stringify(beforeShuffle))
 		const shuffled = await positions(page)
-		for (const [index, position] of shuffled.entries()) {
+		for (const position of shuffled) {
 			expect(position.left).toBeGreaterThanOrEqual(40)
 			expect(position.left).toBeLessThan(760)
 			expect(position.top).toBeGreaterThanOrEqual(40)
 			expect(position.top).toBeLessThan(560)
-			expect(position.z).toBe(index)
+		}
+		expect(shuffled.map(({ z }) => z).sort()).toEqual([0, 1, 2])
+		const bounds = await boardNotes(page).evaluateAll(nodes => nodes.map(node => {
+			const { left, right, top, bottom } = node.getBoundingClientRect()
+			return { left, right, top, bottom }
+		}))
+		for (const [i, a] of bounds.entries()) {
+			for (const b of bounds.slice(i + 1)) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true)
 		}
 		await expect(activityTicker(page)).toContainText('shuffled the board')
 
@@ -205,9 +238,9 @@ test.describe('/board/[slug]', () => {
 			{ left: 48, top: 110, z: 2 }
 		])
 		await expect(activityTicker(page)).toContainText('grouped notes by author')
-		await page.locator('.fab-trigger').focus()
-		await page.locator('.fab-close button').click()
-		await expect.poll(() => page.locator('.fab-close button').evaluate((element) => Number.parseFloat(getComputedStyle(element).opacity))).toBeLessThan(1)
+		await fab.click()
+		await page.getByRole('button', { name: 'Close arrangement actions' }).click()
+		await expect(fab).toHaveAttribute('aria-expanded', 'false')
 	})
 
 	test('two tabs sync notes/settings/cursors and home presence returns exactly to zero', async ({ browser }) => {
@@ -246,7 +279,7 @@ test.describe('/board/[slug]', () => {
 				expect(a.locator('h1')).toHaveText(renamed),
 				expect(b.locator('h1')).toHaveText(renamed, { timeout: 15_000 })
 			])
-			await b.getByLabel('Set background to #eff6ff').click()
+			await b.getByRole('button', { name: 'Set background to Sky' }).click()
 			for (const page of [a, b]) {
 				await expect.poll(() => boardCanvas(page).evaluate((element) => element.style.background)).toMatch(/eff6ff|rgb\(239,\s*246,\s*255\)/i)
 			}
@@ -281,7 +314,7 @@ test.describe('/board/[slug]', () => {
 			// The background swatches only exist from the sm breakpoint up: re-rung
 			// as a coarse-pointer tablet and measure all six.
 			await page.setViewportSize({ width: 834, height: 1194 })
-			const swatches = page.getByLabel(/Set background to #/)
+			const swatches = page.getByRole('button', { name: /^Set background to / })
 			await expect(swatches).toHaveCount(6)
 			for (const swatch of await swatches.all()) await expectTouchTarget(swatch)
 		} finally {

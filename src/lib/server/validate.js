@@ -57,6 +57,7 @@ export function validateBackground(bg) {
 export function validateNoteContent(content) {
 	if (typeof content !== 'string') throw new LiveError('VALIDATION', 'Content must be a string')
 	if (content.length > LIMITS.CONTENT_MAX) throw new LiveError('VALIDATION', `Content must be ${LIMITS.CONTENT_MAX} characters or less`)
+	if (!content.trim()) throw new LiveError('VALIDATION', 'Write something before saving the note')
 	return content
 }
 

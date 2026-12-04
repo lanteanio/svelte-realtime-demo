@@ -30,4 +30,4 @@ export const FORCED_FAIL_DELAY_MS = 400
  * and 'eventually' was ten seconds against a declared three and a half, which
  * accepts a toast outliving its contract by a factor of three.
  */
-export const TOAST_MS = 3500
+export const TOAST_MS = 6000

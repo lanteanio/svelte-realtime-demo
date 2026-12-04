@@ -16,7 +16,7 @@ export function cardTitle(page, id) {
 
 export async function findCardId(page, title) {
 	return page.locator('[data-testid^="kb-card-"]').evaluateAll((nodes, expected) => {
-		const found = nodes.find((node) => node.querySelector('input')?.value === expected)
+		const found = nodes.find((node) => node.querySelector('[data-testid^="kb-title-"]')?.textContent === expected)
 		return found?.getAttribute('data-testid')?.slice('kb-card-'.length) ?? ''
 	}, title)
 }
@@ -111,10 +111,14 @@ export async function waitInColumn(page, id, column) {
 }
 
 export async function renameCard(page, id, title) {
-	await cardTitle(page, id).fill(title)
+	await cardTitle(page, id).click()
+	const input = page.getByTestId(`kb-title-input-${id}`)
+	await expect(input).toBeFocused()
+	await input.fill(title)
 	// Renames commit on blur/Enter so remote edits cannot clobber the caret.
-	await cardTitle(page, id).press('Enter')
-	await expect(cardTitle(page, id)).toHaveValue(title)
+	await input.press('Enter')
+	await expect(cardTitle(page, id)).toHaveText(title)
+	await expect(cardTitle(page, id)).toBeFocused()
 }
 
 export async function moveCard(page, id, direction, destination) {

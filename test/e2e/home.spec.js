@@ -27,7 +27,7 @@ test.describe('home + gallery', () => {
 		await expect(page.locator('.navbar')).toBeVisible()
 		await expect(page.locator('.navbar img[alt="Svelte"]')).toHaveAttribute('src', '/svelte_orange_logo_only.png')
 		await expect(page.locator('.navbar a[href="/"]')).toContainText('Svelte Realtime Demo')
-		await expect(page.locator('.navbar .tooltip[data-tip="open"]')).toHaveCount(1)
+		await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible()
 
 		const { text, token, cookie } = await navbarIdentity(page)
 		expect(text.trim().split(/\s+/)).toHaveLength(2)
