@@ -81,7 +81,7 @@ test.describe('cluster: /demos/auctions', () => {
 				await expect(recent.getByTestId('recent-status')).toHaveText('no-sale', { timeout: 10_000 })
 				await expect(recent).toContainText('0 bids')
 			}
-			await expect(card.getByTestId('inbox-card-outcome')).toHaveText('No-sale (reserve not met).')
+			await expect(card.getByTestId('inbox-card-outcome')).toHaveText('No sale. No bids were received.')
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
 		}

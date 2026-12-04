@@ -118,7 +118,9 @@ test.describe('cluster: /demos/kanban', () => {
 
 			await Promise.all([
 				moveCard(a, idA, 'right', 'doing'),
-				moveCard(b, idB, 'right', 'doing'),
+				moveCard(b, idB, 'right', 'doing')
+			])
+			await Promise.all([
 				renameCard(a, idA, `e2e-cluster-a-renamed-${stamp}`),
 				renameCard(b, idB, `e2e-cluster-b-renamed-${stamp}`)
 			])

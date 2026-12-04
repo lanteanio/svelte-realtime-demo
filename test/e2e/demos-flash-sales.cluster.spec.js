@@ -74,7 +74,7 @@ test.describe('cluster: /demos/flash-sales', () => {
 			expect(outcomesB).toBe(8)
 			for (const page of [a, b]) {
 				await expect(page.getByTestId('product-soldout-phone')).toBeVisible()
-				await expect(page.getByTestId('product-stock-phone')).toHaveText('0 / 5 left')
+				await expect(page.getByTestId('product-stock-phone')).toHaveCount(0)
 				await expect(page.getByTestId('product-sold-phone')).toHaveText('sold: 5')
 				await expect(page.getByTestId('sales-row')).toHaveCount(5)
 			}
