@@ -212,6 +212,8 @@ retained per source) and extend to their 30-day sliding lifetime once a second
 request or WebSocket upgrade presents the cookie back; reads and profile updates
 extend the corresponding capacity reservation atomically. A full or unavailable
 session store leaves a new page visitor ephemeral and issues no unusable cookie.
+The session hash contains the keyed address digest. A sorted set per digest
+holds the session IDs and their deadlines for up to 30 days.
 Capacity reservations expire with their sessions, and session admission never
 scans profile keys. Sessions created by older versions acquire a reservation
 before their next refresh; when capacity is full their original expiry is left
@@ -1223,10 +1225,12 @@ records applied checksums in `schema_migration`.
 
 No login. Every visitor gets a random two-word name (like "Cosmic Penguin")
 and a random color. An opaque 128-bit session id is held in a `Secure`,
-`SameSite=Lax`, `HttpOnly` cookie; the identity itself lives in Redis with a
-30-day sliding TTL. Browsers attach the cookie to HTTP and WebSocket upgrades
-without exposing the bearer token to client JavaScript. If Redis is down, a
-request gets a bounded ephemeral identity fallback rather than hanging.
+`SameSite=Lax`, `HttpOnly` cookie. The Redis record starts with a five-minute
+expiry and gets a 30-day sliding expiry on the first returning cookie request
+or WebSocket upgrade. Browsers attach the cookie without exposing the bearer
+token to client JavaScript. When a session cannot be stored, the page identifies
+the visitor as temporary. Cookie-less board and chat connections share allowances
+with other visitors on their network.
 
 900 possible name combinations (30 adjectives x 30 nouns). Collisions are harmless -- names are for display only, the UUID is what matters.
 

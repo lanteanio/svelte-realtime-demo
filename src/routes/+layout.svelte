@@ -218,5 +218,11 @@
 		</div>
 	{/if}
 
+	{#if data.temporaryIdentity}
+		<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" role="status" data-testid="temporary-identity">
+			<span class="text-sm">You're using a temporary identity. Your visitor-specific data may be unavailable after a reload or reconnect.</span>
+		</div>
+	{/if}
+
 	{@render children()}
 </div>

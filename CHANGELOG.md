@@ -204,6 +204,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Forget me confirmation links the erasure decision to the retention disclosure. The disclosure lists the board activity feed and the network-address allowances that stay after erasure on connections without a session cookie. Erasure failures log the failing app family or framework scope with the visitor ID redacted.
 
 - Anonymous connections share their source budget across replicas. New cookie issuance now has a per-source limit alongside the deployment limits, with separate metrics for each refusal. Existing sessions keep their own budgets.
+- The gallery tells visitors when their identity is temporary. A newly issued identity expires after five minutes if the server never receives the cookie back.
 
 - Auction listings and seller reservations share a Redis-clock deadline. Bid updates retain that deadline, failed or abandoned runs release capacity, and already-open auction feeds receive expiry notices.
 

@@ -36,10 +36,10 @@ export async function load({ cookies, getClientAddress }) {
 	// Fast path: cookie holds a valid session-id and the session exists.
 	try {
 		const existing = await lookupSession(raw)
-		if (existing) return { identity: existing, fieldPerformance }
+		if (existing) return { identity: existing, temporaryIdentity: false, fieldPerformance }
 	} catch {
 		// Render during a store outage without overwriting a visitor's bearer.
-		return { identity: createEphemeralIdentity(), fieldPerformance }
+		return { identity: createEphemeralIdentity(), temporaryIdentity: true, fieldPerformance }
 	}
 
 	// Legacy cookies supply display-profile hints only. Mint a fresh
@@ -49,5 +49,5 @@ export async function load({ cookies, getClientAddress }) {
 	try { address = getClientAddress() } catch { /* use the shared unknown-source allowance */ }
 	const { sessionId, identity } = await createSession(legacy, address)
 	if (sessionId) cookies.set('identity', sessionId, COOKIE_OPTS)
-	return { identity, fieldPerformance }
+	return { identity, temporaryIdentity: !sessionId, fieldPerformance }
 }
