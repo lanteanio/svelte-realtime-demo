@@ -1066,6 +1066,32 @@ test('a branch that moves after the commit was read does not change what is copi
 	assert.equal(readFileSync(join(copy, 'marker.txt'), 'utf8'), 'first')
 })
 
+test('invalid command-line arguments preserve existing reports', (t) => {
+	const dir = mkdtempSync(join(tmpdir(), 'qualify-arguments-'))
+	t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+	const script = join(root, 'scripts', 'qualify-candidates.mjs')
+	const defaultReport = join(dir, 'qualification-report.json')
+	const customReport = join(dir, 'custom-report.json')
+	const previous = JSON.stringify({ ok: true })
+	writeFileSync(defaultReport, previous)
+	writeFileSync(customReport, previous)
+
+	for (const args of [
+		['candidates.json', '--unknown'],
+		['candidates.json', '--report', customReport, '--unknown']
+	]) {
+		const result = spawnSync(process.execPath, [script, ...args], {
+			cwd: dir,
+			encoding: 'utf8',
+			timeout: 30_000
+		})
+		assert.equal(result.status, 2, result.stderr)
+		assert.match(result.stderr, /Usage:/)
+		assert.equal(readFileSync(defaultReport, 'utf8'), previous)
+		assert.equal(readFileSync(customReport, 'utf8'), previous)
+	}
+})
+
 test('a refused run removes a previous report at the target path', (t) => {
 	const dir = mkdtempSync(join(tmpdir(), 'qualify-refusal-'))
 	t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
