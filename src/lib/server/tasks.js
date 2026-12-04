@@ -63,6 +63,7 @@ export { TASKS_IDEMPOTENCY_TABLE, TASKS_RECEIPTS_TABLE, TASKS_TABLE }
  */
 export let pgClient = null
 export let tasks = null
+export let taskFenceEnabled = false
 let idempotency = null
 let activationPromise = null
 let schemaWatch = null
@@ -153,12 +154,14 @@ function startTasks() {
 			backoff: (attempt) => 250 * attempt
 		}
 	})
+	taskFenceEnabled = fence !== null
 }
 
 function stopTasks() {
 	tasks?.destroy()
 	idempotency?.destroy()
 	tasks = null
+	taskFenceEnabled = false
 	idempotency = null
 }
 

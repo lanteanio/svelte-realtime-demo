@@ -218,7 +218,7 @@ test.describe('/demos/jobs', () => {
 		expect(await mode.locator('option').allTextContents()).toEqual(['succeed', 'fail-once', 'fail-always'])
 		await expect(page.getByTestId('jobs-enqueue-button')).toBeEnabled()
 		await expect(page.getByTestId('jobs-clear-button')).toBeEnabled()
-		await expect(page.getByTestId('fence-status')).toHaveText(/^(enabled|disabled \(no REDIS_URL\))$/)
+		await expect(page.getByTestId('fence-status')).toHaveText('enabled')
 	})
 
 	test('succeed commits on attempt 1 with exact list and stats accounting', async ({ page }) => {

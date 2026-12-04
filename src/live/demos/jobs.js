@@ -48,7 +48,7 @@
 import { createHash } from 'node:crypto'
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
-import { tasks, pgClient, TASKS_TABLE, jobsStatus } from '$lib/server/tasks'
+import { tasks, pgClient, TASKS_TABLE, jobsStatus, taskFenceEnabled } from '$lib/server/tasks'
 import { purgeExpiredTaskReceipts } from '$lib/server/task-schema'
 import { admitJobReceipt, purgeExpiredJobAdmissions, RECEIPT_MS, RECEIPT_PERMIT_REJECTION } from '$lib/server/job-receipt-admission'
 import { sourceDigestOf } from '$lib/server/rpc-budget-key'
@@ -115,7 +115,7 @@ export const myJobsState = live(async (ctx) => ({
 	temporaryIdentity: !sessionOf(ctx.ws.getUserData()),
 	available: postgresAvailable(),
 	unavailable: unavailable(),
-	fenceEnabled: postgresAvailable() && Boolean(process.env.REDIS_URL),
+	fenceEnabled: taskFenceEnabled,
 	modes: Array.from(VALID_MODES),
 	listLimit: LIST_LIMIT
 }))

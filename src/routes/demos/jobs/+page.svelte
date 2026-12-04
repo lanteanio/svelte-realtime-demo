@@ -33,7 +33,7 @@
 	// Why the job runner is stopped when Postgres itself is there: the server
 	// names the job table that does not match its task runner.
 	let stoppedReason = $state('')
-	let fenceEnabled = $state(false)
+	let fenceEnabled = $state(null)
 	let modes = $state(['succeed', 'fail-once', 'fail-always'])
 
 	let list = $state([])
@@ -328,7 +328,7 @@
 					</button>
 				</div>
 				<p class="text-xs opacity-60">
-					Fence mirror in Redis: <span data-testid="fence-status">{fenceEnabled ? 'enabled' : 'disabled (no REDIS_URL)'}</span>.
+				Fence mirror in Redis: <span data-testid="fence-status">{fenceEnabled === null ? 'checking' : fenceEnabled ? 'enabled' : 'not configured'}</span>.
 					Retry policy: 3 attempts with linear backoff (250ms x attempt).
 				</p>
 				{#if temporaryIdentity}
