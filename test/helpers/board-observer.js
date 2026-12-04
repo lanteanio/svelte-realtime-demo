@@ -75,12 +75,13 @@ export function boardHooks(presence, cursor, tenant, sessionRevocation = localRe
 		&& node.declaration?.declarations?.[0]?.id.name === 'close')?.declaration
 	assert.ok(closeDeclaration, 'the app exports its close lifecycle')
 	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
-		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose',
+		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity',
 		`${bodies}; ${source.slice(closeDeclaration.start, closeDeclaration.end)}; return { subscribeGate, subscribeBatchGate, unsubscribe, close }`)(
 		presence, cursor, usesExplicitBoardPresenceLifecycle, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
 			const result = operation()
 			if (result?.catch) result.catch(() => {})
-		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {})
+		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {},
+		{ close: () => true }) // These fixtures exercise sockets that passed admission.
 	const hooks = requireSubscribeHooks(realtime({ tenant, subscribe: app.subscribeGate, subscribeBatch: app.subscribeBatchGate }))
 	return { subscribe: hooks.subscribe, subscribeBatch: hooks.subscribeBatch, unsubscribe: app.unsubscribe, close: app.close }
 }
