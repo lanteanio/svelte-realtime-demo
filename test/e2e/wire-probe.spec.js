@@ -198,8 +198,6 @@ test.describe('The stream probe', () => {
 			.poll(() => (record.deliveries.get(mark.topic)?.count ?? 0) - mark.count, { timeout: 10_000 })
 			.toBeGreaterThan(0)
 		const report = formatDeliverySince(record, mark)
-		// startsWith, not a substring: NEVER PUBLISHED contains PUBLISHED, and a
-		// substring check would read every silence as a delivery.
 		expect(report.startsWith('PUBLISHED:')).toBe(true)
 		// The payload is the half that separates a reducer that missed a
 		// submission from a page that failed to apply one it was given.

@@ -267,15 +267,8 @@ test('a control frame that names a topic is not counted as traffic on it', () =>
 	assert.equal(built.refusals.length, 1)
 })
 
-// The delivery report, for the other failure this evidence answers: a write the
-// server ACCEPTED whose live view never moved. Acceptance is already proven by
-// the time it is asked, so the two owners left are a publish that never
-// happened and a published value that did not contain the change - and only the
-// frames tell those apart. The verdicts lead the report, so they are asserted
-// from the start of the string: "NEVER PUBLISHED" contains "PUBLISHED", and a
-// substring check would call every silence a delivery.
-
-const DELIVERY_VERDICTS = ['SOCKET ROUTED', 'NO EVIDENCE', 'TOPIC UNKNOWN', 'NEVER PUBLISHED', 'PUBLISHED']
+// The delivery verdict describes what one browser observed after the mark.
+const DELIVERY_VERDICTS = ['SOCKET ROUTED', 'NO EVIDENCE', 'TOPIC UNKNOWN', 'NO DELIVERY OBSERVED', 'PUBLISHED']
 
 function onlyDeliveryVerdict(report, expected) {
 	assert.ok(report.startsWith(expected + ':'), `expected ${expected} to lead:\n${report}`)
@@ -306,22 +299,25 @@ test('a mark captures the count standing at the moment the action begins', () =>
 	assert.deepEqual(markDelivery(built, 'nothingLikeThis'), { stream: 'nothingLikeThis', topic: null, count: null })
 })
 
-test('silence after the mark is reported as a publish that never happened', () => {
+test('silence after the mark is scoped to the observing browser', () => {
 	const built = record({
 		rpcs: [stream('demos/privacy/rawMood/__window/round', bound)],
 		deliveries: new Map([['demos:privacy:agg-raw:round', { count: 1, first: 10, last: 90 }]])
 	})
 	const mark = markDelivery(built, 'rawMood')
-	onlyDeliveryVerdict(formatDeliverySince(built, mark), 'NEVER PUBLISHED')
+	const report = formatDeliverySince(built, mark)
+	onlyDeliveryVerdict(report, 'NO DELIVERY OBSERVED')
+	assert.ok(report.includes('this browser received no frame'))
+	assert.ok(report.includes('publication, relay, and subscription'))
 	// The frame that arrived BEFORE the mark is named, because "one frame, at
 	// boot" and "no frame at all" are different states of the same topic.
-	assert.ok(formatDeliverySince(built, mark).includes('1 frame(s) arrived before the mark'))
+	assert.ok(report.includes('1 frame(s) arrived before the mark'))
 })
 
 test('a topic that never delivered at all says so in its own words', () => {
 	const built = record({ rpcs: [stream('demos/privacy/rawMood/__window/round', bound)] })
 	const report = formatDeliverySince(built, markDelivery(built, 'rawMood'))
-	onlyDeliveryVerdict(report, 'NEVER PUBLISHED')
+	onlyDeliveryVerdict(report, 'NO DELIVERY OBSERVED')
 	assert.ok(report.includes('nothing has ever arrived on it'), report)
 })
 

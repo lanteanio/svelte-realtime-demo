@@ -385,17 +385,10 @@ function framesSince(seen, delta) {
  * Say whether a topic delivered anything since the mark, and what every one of
  * those frames carried.
  *
- * This is the report for the failure where a write was ACCEPTED and the live
- * view never moved. The acceptance is already proven by the time it is called,
- * so the two remaining owners are the publish that never happened and the value
- * that did arrive and did not contain the change - and those are told apart by
- * whether a frame exists at all, not by anything the page displays.
- *
- * Naming only the newest payload collapsed a third question into those two. A
- * value that never moved and a value that moved and was replaced by a later
- * publish present the SAME last frame, and they are a reducer fault and an
- * ordering fault respectively. The sequence is what separates them, so the
- * sequence is what this prints.
+ * This report compares a browser's deliveries with its rendered state after
+ * an accepted write. Each record observes one browser. Missing deliveries
+ * leave publication, relay, and subscription unresolved. The payload sequence
+ * shows whether the value changed before the final frame arrived.
  */
 export function formatDeliverySince(record, mark) {
 	if (!record || !mark) return 'no wire record was installed for this page';
@@ -415,7 +408,7 @@ export function formatDeliverySince(record, mark) {
 	const delta = now - mark.count;
 	if (delta <= 0) {
 		const ever = now ? `${now} frame(s) arrived before the mark, the last at ${seen.last}ms` : 'nothing has ever arrived on it';
-		return `NEVER PUBLISHED: no frame arrived on ${mark.topic} after the mark (${ever}). The write was accepted, so the gap is between accepting it and publishing the result, not in the client.`;
+		return `NO DELIVERY OBSERVED: this browser received no frame on ${mark.topic} after the mark (${ever}). Check publication, relay, and subscription for this observer.`;
 	}
 	const frames = framesSince(seen, delta);
 	const arrived = `PUBLISHED: ${delta} frame(s) arrived on ${mark.topic} after the mark, the last at ${seen.last}ms`;
@@ -430,7 +423,7 @@ export function formatDeliverySince(record, mark) {
 	const reading = delta === 1
 		? 'One frame arrived carrying the value listed below; whether it contained the change and whether the page applied it still need to be checked.'
 		: frames.varied
-			? 'The payload CHANGED across them, so the page ends on the LAST value listed rather than on an update that never came: what needs explaining is why that value is the one that won, not why nothing arrived.'
+			? 'The payload CHANGED across these frames. Compare the last payload with what the page rendered.'
 			: lost > 0
 				? `The ${frames.shown} still held all carry the SAME payload, and the older ones are gone, so this cannot say the value never moved - only that it did not move across this tail.`
 				: 'Every frame since the mark carried the SAME payload, so the topic republished a value that never moved and the page was never given anything new to apply.';

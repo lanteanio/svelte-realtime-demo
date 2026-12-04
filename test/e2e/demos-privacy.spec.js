@@ -777,10 +777,7 @@ test.describe('/demos/privacy', () => {
 			expect(failure.message).toContain(`newest frame since the mark: n ${Number(frozen) + 1}\n`)
 			expect(failure.message, 'the baseline is this window\'s count').toContain(`the baseline was ${frozen}\n`)
 
-			// The verdict, and the three readings it must not reach, each excluded
-			// by name. Matched with startsWith rather than a substring test,
-			// because 'NEVER PUBLISHED:' CONTAINS 'PUBLISHED:' - the cheap check is
-			// satisfied by the exact opposite answer.
+			// The observed delivery is the report's opening verdict.
 			const verdict = (failure.message.split('--- aggregate probe ---')[1] ?? '').trim()
 			expect(verdict.startsWith('PUBLISHED:'), `the verdict must be the published one, got: ${verdict.slice(0, 40)}`).toBe(true)
 			expect(verdict, 'the published verdict names how many frames arrived').toContain('frame(s) arrived on')
@@ -788,8 +785,8 @@ test.describe('/demos/privacy', () => {
 			expect(Number(verdict.slice('PUBLISHED: '.length).split(' ')[0]), 'at least one frame must be counted').toBeGreaterThan(0)
 			expect(
 				failure.message,
-				'frames did arrive, so the never-published reading would be false'
-			).not.toContain('NEVER PUBLISHED')
+				'the browser observed frames after the mark'
+			).not.toContain('NO DELIVERY OBSERVED')
 			expect(failure.message, 'this spec does not intercept the socket').not.toContain('SOCKET ROUTED')
 			expect(failure.message, 'the record was armed before the navigation').not.toContain('NO EVIDENCE')
 		} finally {
