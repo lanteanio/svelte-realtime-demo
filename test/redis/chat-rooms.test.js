@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { afterEach, after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { CHAT_ROOM_LIMITS, CHAT_OFFERED_ROOMS, ChatIdentityRevokedError, chatRoomKey, createChatRooms } from '../../src/lib/server/chat-rooms.js'
+import { CHAT_WARM } from '../../src/lib/server/chat-accounting.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 const a = createRedisClient({ url: process.env.REDIS_TEST_URL }).redis
@@ -46,6 +48,158 @@ test('one identity cannot take all rooms; other identities can use its existing 
 	assert.equal(rooms, 3)
 	assert.equal(rejections.owner_rooms, 1)
 	assert.equal(rejections.fleet_rooms, 1)
+})
+
+const network = (digit) => ({ sourceDigest: digit.repeat(64) })
+
+test('anonymous and session visitors share custom-room capacity across two connections', async () => {
+	const limits = { rooms: 5, roomsPerIdentity: 1, roomsPerSource: 2 }
+	const store = createChatRooms(a, limits)
+	const peer = createChatRooms(b, limits)
+	const home = network('1')
+	const office = network('2')
+	const sessionKey = 'demos:chat:test-session'
+	await a.hset(sessionKey, 'id', 'alex')
+	assert.equal(await peer.admit('general', 'alex', { ...home, sessionKey }), true)
+	const outcomes = await Promise.all([
+		store.admit('first', `anon:${home.sourceDigest}`, home),
+		peer.admit('second', 'alex', { ...home, sessionKey }),
+		store.admit('third', 'sam', home)
+	])
+	assert.equal(outcomes.filter(Boolean).length, 2)
+	const existing = ['first', 'second', 'third'][outcomes.indexOf(true)]
+	assert.equal(await peer.admit(existing, 'another', home), true)
+	assert.equal(await peer.admit('independent', 'casey', office), true)
+	assert.equal((await store.stats()).rejections.source_rooms, 1)
+	assert.equal((await store.stats()).rooms, 3)
+})
+
+test('network byte accounting refunds the displaced network and survives identity detachment', async () => {
+	const limits = { bytes: 32, bytesPerIdentity: 8, bytesPerSource: 8, messagesPerRoom: 1 }
+	const store = createChatRooms(a, limits)
+	const peer = createChatRooms(b, limits)
+	const home = network('1')
+	const office = network('2')
+	const text = String.fromCodePoint(0x1f642)
+	assert.equal((await store.push('general', text, 'alex', home)).admitted, true)
+	assert.equal((await peer.push('random', 'abcd', `anon:${home.sourceDigest}`, home)).admitted, true)
+	assert.deepEqual(await peer.push('general', 'efgh', 'sam', home), { admitted: true, evicted: [text] })
+	assert.equal((await store.push('unopened', 'x', 'alex', home)).admitted, false)
+	assert.equal(await a.exists(chatRoomKey('unopened')), 0)
+	assert.equal(await a.zscore('demos:chat:leases', 'unopened'), null)
+	assert.equal(await store.detach('sam'), 1)
+	assert.equal((await peer.push('unopened', 'x', 'chris', home)).admitted, false)
+	assert.equal((await peer.push('independent', '12345678', 'casey', office)).admitted, true)
+	assert.equal((await store.push('general', 'x', 'robin', office)).admitted, false)
+	assert.deepEqual(await peer.empty('general'), ['efgh'])
+	assert.equal((await store.push('unopened', '1234', 'chris', home)).admitted, true)
+	assert.equal((await peer.stats()).rejections.source_bytes, 3)
+})
+
+test('expired messages and leases return each network reservation', async () => {
+	const store = createChatRooms(a, { roomsPerSource: 1, bytesPerSource: 3 })
+	const home = network('1')
+	assert.equal((await store.push('first', 'abc', 'alex', home)).admitted, true)
+	assert.equal(await store.admit('second', 'sam', home), false)
+	assert.equal((await store.push('general', 'x', 'sam', home)).admitted, false)
+	await a.pexpire(chatRoomKey('first'), 1)
+	for (let i = 0; i < 40 && await a.exists(chatRoomKey('first')); i++) await sleep(5)
+	await a.zadd('demos:chat:leases', 1, 'first')
+	await a.zadd('demos:chat:rooms', 1, 'first')
+	assert.equal((await store.push('second', 'xyz', 'sam', home)).admitted, true)
+	assert.equal(await a.hget('demos:chat:source-bytes', home.sourceDigest), '3')
+	assert.equal(await a.hget('demos:chat:source-rooms', home.sourceDigest), '1')
+	assert.equal(await a.hexists('demos:chat:room-sources', 'first'), 0)
+	assert.equal((await store.stats()).ready, true)
+})
+
+test('a post-drain recount restores live network totals from retained charges', async () => {
+	const limits = { roomsPerSource: 2, bytesPerSource: 8, purgeRooms: 1 }
+	const store = createChatRooms(a, limits)
+	const peer = createChatRooms(b, limits)
+	const home = network('1')
+	const office = network('2')
+	assert.equal((await store.push('first', 'abc', 'alex', home)).admitted, true)
+	assert.equal((await store.push('second', 'xy', 'sam', office)).admitted, true)
+	await a.hset('demos:chat:source-rooms', home.sourceDigest, 12, office.sourceDigest, 15)
+	await a.hset('demos:chat:source-bytes', home.sourceDigest, 100, office.sourceDigest, 200)
+	assert.equal(await peer.reconcile({ restart: true }), true)
+	assert.equal(await a.hget('demos:chat:source-rooms', home.sourceDigest), '1')
+	assert.equal(await a.hget('demos:chat:source-rooms', office.sourceDigest), '1')
+	assert.equal(await a.hget('demos:chat:source-bytes', home.sourceDigest), '3')
+	assert.equal(await a.hget('demos:chat:source-bytes', office.sourceDigest), '2')
+	assert.equal(await a.exists('demos:chat:source-recount', 'demos:chat:room-sources-recount'), 0)
+	assert.equal((await peer.push('general', '123456', 'alex', home)).admitted, false)
+	assert.equal((await peer.push('general', '12345', 'alex', home)).admitted, true)
+	assert.equal(await store.admit('third', 'alex', home), true)
+	assert.equal(await store.admit('fourth', 'chris', home), false)
+})
+
+test('a post-drain restart recounts pages already processed before a rollback', async () => {
+	const limits = { purgeRooms: 1 }
+	const store = createChatRooms(a, limits)
+	const peers = new Map([
+		['first', { owner: 'alex', source: network('1') }],
+		['second', { owner: 'sam', source: network('2') }],
+		['third', { owner: 'casey', source: network('3') }]
+	])
+	const payload = 'retained'
+	for (const [room, { owner, source }] of peers) {
+		assert.equal((await store.push(room, payload, owner, source)).admitted, true)
+	}
+
+	const warmHash = createHash('sha1').update(CHAT_WARM).digest('hex')
+	const interrupted = Object.create(a)
+	let pages = 0
+	interrupted.evalsha = async (hash, ...args) => {
+		const result = await a.evalsha(hash, ...args)
+		if (hash === warmHash && ++pages === 2) throw new Error('deployment worker stopped')
+		return result
+	}
+	await assert.rejects(createChatRooms(interrupted, limits).reconcile({ restart: true }), /deployment worker stopped/)
+	const counted = await b.hkeys('demos:chat:room-sources')
+	const pending = await b.smembers('demos:chat:source-recount')
+	assert.equal(counted.length, 2)
+	assert.equal(pending.length, 1)
+	const [removed, repaired] = counted
+	const [waiting] = pending
+	const chargeKey = (room) => `demos:chat:charges:${room}`
+	const allocation = await b.hget('demos:chat:creators', removed)
+	const digest = await b.hget('demos:chat:identity-reverse', allocation)
+	const repairedCharge = JSON.parse(await b.lindex(chargeKey(repaired), 0))
+	assert.equal(repairedCharge[3], peers.get(repaired).source.sourceDigest)
+
+	// The previous image releases a lease and repairs a surviving charge
+	// using its three-field format. It leaves network bookkeeping untouched.
+	await b.multi()
+		.del(chatRoomKey(removed), chargeKey(removed))
+		.zrem('demos:chat:leases', removed)
+		.zrem('demos:chat:rooms', removed)
+		.zrem('demos:chat:dirty', removed)
+		.zrem('demos:chat:payload-expiry', removed)
+		.hdel('demos:chat:anchors', removed)
+		.hdel('demos:chat:creators', removed)
+		.hdel('demos:chat:owner-rooms', allocation)
+		.hdel('demos:chat:owner-bytes', allocation)
+		.hdel('demos:chat:identity-reverse', allocation)
+		.hdel('demos:chat:identities', digest)
+		.hincrby('demos:chat:totals', 'bytes', -Buffer.byteLength(payload))
+		.lset(chargeKey(repaired), 0, JSON.stringify(repairedCharge.slice(0, 3)))
+		.exec()
+
+	const restarted = createChatRooms(b, limits)
+	assert.equal(await restarted.reconcile({ restart: true }), true)
+	assert.deepEqual(await a.hgetall('demos:chat:source-rooms'), {
+		[peers.get(repaired).source.sourceDigest]: '1',
+		[peers.get(waiting).source.sourceDigest]: '1'
+	})
+	assert.deepEqual(await a.hgetall('demos:chat:source-bytes'), {
+		[peers.get(waiting).source.sourceDigest]: String(Buffer.byteLength(payload))
+	})
+	assert.equal(await a.hget('demos:chat:owner-bytes', repairedCharge[0]), String(Buffer.byteLength(payload)))
+	assert.deepEqual(await a.lrange(chatRoomKey(repaired), 0, -1), [payload])
+	assert.equal((await restarted.stats()).bytes, 2 * Buffer.byteLength(payload))
+	assert.equal(await a.exists('demos:chat:source-recount', 'demos:chat:room-sources-recount'), 0)
 })
 
 test('sender and fleet byte allowances use exact UTF-8 bytes and a byte refusal cannot reserve a room', async () => {

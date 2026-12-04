@@ -16,7 +16,7 @@ const bytes = shared.gauge('demo_chat_retained_bytes', 'Serialized chat message 
 const backlog = shared.gauge('demo_chat_purge_backlog_rooms', 'Rooms awaiting a bounded message purge.')
 const reconciled = shared.gauge('demo_chat_reconciliation_ready', 'One after a complete clean pass over chat lists and the old index.')
 const verified = shared.gauge('demo_chat_last_reconciled_timestamp_seconds', 'Redis time of the last complete clean chat inventory pass.')
-const reasons = ['owner_rooms', 'fleet_rooms', 'owner_bytes', 'fleet_bytes', 'legacy_pending']
+const reasons = ['owner_rooms', 'fleet_rooms', 'owner_bytes', 'fleet_bytes', 'legacy_pending', 'source_rooms', 'source_bytes']
 let store
 
 export const chatMetrics = createCachedScrape(async () => {

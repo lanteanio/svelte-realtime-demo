@@ -54,7 +54,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 |---|---|
 | `checkout` | Idempotency under a retry storm |
 | `counter-resume` | Reconnect-resume with no flicker |
-| `chat` | Shared chat rooms with presence. Retained messages share an 8 MiB cluster budget and a 64 KiB budget per sender after rollout and reconciliation. |
+| `chat` | Shared chat rooms with presence and retained-message limits per visitor, network and cluster. |
 | `todos-rollback` | Optimistic mutate with rollback |
 | `denials` | Subscribe denials with org switcher |
 | `pressure` | Admission-shedding control panel |
@@ -95,9 +95,13 @@ The deployment script verifies that every old trace writer has drained, then rec
 
 A rollback to an image without per-source trace accounting can leave stale charges when that image erases or expires logs. After rolling forward, the after-drain reconciliation clears those charges once every old writer has stopped. Use the same `--after-drain` step when rolling forward manually.
 
-Chat admits up to eight new custom rooms per creator and 200 across the cluster. Active subscribers renew their room's lease. Message data expires two hours after the last post, including in occupied rooms. Each purge tick visits up to four rooms and removes up to eight messages per room.
+Chat reserves up to eight custom rooms and 64 KiB of retained messages per visitor. Visitors without a session cookie share those limits with other anonymous visitors on the same network. All visitors on one IPv4 address or IPv6 /64 share a ceiling of 16 custom rooms and 256 KiB. The cluster ceilings are 200 custom rooms and 8 MiB.
 
-During a rolling upgrade, older writers can append before the shared byte accounting sees their changes. After all replicas use the new image, the deploy script requests a fresh inventory. At `/metrics`, `demo_chat_reconciliation_ready` and `demo_chat_last_reconciled_timestamp_seconds` identify a completed inventory and its Redis timestamp. An over-budget historic fleet can replace rows only when the replacement reduces or preserves its retained bytes. Historic custom rooms without a recorded creator retain their fleet slot. Their next visitor can join without assuming ownership. Unattributed historic bytes count toward the fleet total and reserve headroom against every sender until reclaimed. The `demo_chat_legacy_unattributed_rooms` and `demo_chat_legacy_unattributed_bytes` gauges report these balances.
+The network that opens a room keeps its reservation until the lease ends. The sender's network keeps its byte charge until the message is removed. Active subscribers renew their room's lease. Rooms retain up to their newest 100 messages. Messages expire two hours after the last post, including in occupied rooms. Each purge tick visits up to four rooms and removes up to eight messages per room.
+
+During an upgrade, older writers can append before the shared byte accounting sees their changes. After all replicas use the new image, the deploy script starts a fresh inventory and rebuilds network totals from current leases and message charges. After rollback, a charge rebuilt by an older image can lose its network stamp. If an older image releases and reopens the same room with the same creator reservation, that room can retain its previous network stamp until the lease ends. Unstamped records still count toward visitor or fleet limits until reclaimed.
+
+The `demo_chat_reconciliation_ready` and `demo_chat_last_reconciled_timestamp_seconds` metrics identify a completed inventory and its Redis timestamp. An over-budget historic fleet can replace rows if the replacement preserves or reduces its byte count. Historic rooms without a recorded creator retain their fleet slot, and their next visitor can join without assuming ownership. Unattributed historic bytes reserve headroom against every sender until reclaimed. The `demo_chat_legacy_unattributed_rooms` and `demo_chat_legacy_unattributed_bytes` gauges report these balances.
 
 For `/demos/pagination`, during a rolling upgrade older workers keep appending without the 200-row visitor cap and run the previous unbounded, non-atomic purge of entries past index 200; newer workers pin the legacy `demos:pagination:seeded` boot guard (`TTL -1`) so restarting older workers do not wipe the list, serve only the newest 200 visitor rows, drain up to 25 overflow rows on every append whenever the visitor count is at or above 200 (refusing with `FULL` while the post-trim backlog stays at or above 200), and clear all visitor rows on the next scheduled purge (unlinking an oversized legacy list while returning at most the 200 visible tail IDs).
 

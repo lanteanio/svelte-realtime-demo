@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto'
-import { CHAT_WRITE, CHAT_EMPTY, CHAT_PURGE_ROOMS, CHAT_TRACKED, CHAT_RENEW, CHAT_STATS, CHAT_WARM, CHAT_DETACH } from './chat-accounting.js'
+import { CHAT_WRITE, CHAT_EMPTY, CHAT_PURGE_ROOMS, CHAT_TRACKED, CHAT_RENEW, CHAT_STATS, CHAT_WARM, CHAT_DETACH, CHAT_RECONCILE } from './chat-accounting.js'
 
-const scriptHashes = new Map([CHAT_WRITE, CHAT_EMPTY, CHAT_PURGE_ROOMS, CHAT_TRACKED, CHAT_RENEW, CHAT_STATS, CHAT_WARM, CHAT_DETACH]
+const scriptHashes = new Map([CHAT_WRITE, CHAT_EMPTY, CHAT_PURGE_ROOMS, CHAT_TRACKED, CHAT_RENEW, CHAT_STATS, CHAT_WARM, CHAT_DETACH, CHAT_RECONCILE]
 	.map(script => [script, createHash('sha1').update(script).digest('hex')]))
 
 export const CHAT_ROOM_LIMITS = Object.freeze({
 	rooms: 200,
 	roomsPerIdentity: 8,
+	roomsPerSource: 16,
 	bytes: 8 * 1024 * 1024,
 	bytesPerIdentity: 64 * 1024,
+	bytesPerSource: 256 * 1024,
 	messagesPerRoom: 100,
 	idleSeconds: 2 * 60 * 60,
 	purgeRooms: 4,
@@ -18,13 +20,20 @@ export const CHAT_OFFERED_ROOMS = Object.freeze(['general', 'random', 'private']
 export class ChatIdentityRevokedError extends Error {
 	constructor() { super('The chat visitor session has ended') }
 }
-/** @typedef {{sessionKey?: string | null, isCurrent?: () => boolean}} ChatAuthorization */
+/** @typedef {{sessionKey?: string | null, sourceDigest?: string | null, isCurrent?: () => boolean}} ChatAuthorization */
 export const chatRoomKey = (roomId) => `demos:chat:room:${roomId}`
 export function validRoomId(roomId) {
 	return typeof roomId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(roomId)
 }
 function validOwner(ownerId) {
 	return typeof ownerId === 'string' && ownerId.length > 0 && Buffer.byteLength(ownerId) <= 128
+}
+/** @param {ChatAuthorization} [authorization] */
+function peerSource(authorization) {
+	const source = authorization?.sourceDigest
+	if (source == null) return ''
+	if (!/^[0-9a-f]{64}$/.test(source)) throw new TypeError('Invalid chat network digest')
+	return source
 }
 
 /** @param {import('ioredis').Redis} client @param {Partial<Record<keyof typeof CHAT_ROOM_LIMITS, number>>} [overrides] */
@@ -35,7 +44,7 @@ export function createChatRooms(client, overrides = {}) {
 	}
 	if (limits.messagesPerRoom > 100) throw new RangeError('Chat keeps at most 100 messages per room')
 	const args = [limits.idleSeconds, limits.rooms, limits.roomsPerIdentity, limits.bytes, limits.bytesPerIdentity,
-		limits.messagesPerRoom, limits.purgeRooms, limits.purgeMessages]
+		limits.messagesPerRoom, limits.purgeRooms, limits.purgeMessages, limits.roomsPerSource, limits.bytesPerSource]
 	/** @param {string} script @param {Array<string | number>} extra @param {ChatAuthorization} [authorization] */
 	async function execute(script, extra, authorization) {
 		const keys = authorization?.sessionKey ? [authorization.sessionKey] : []
@@ -82,16 +91,18 @@ export function createChatRooms(client, overrides = {}) {
 		/** @param {string} roomId @param {string} ownerId @param {ChatAuthorization} [authorization] */
 		async admit(roomId, ownerId, authorization) {
 			if (!validRoomId(roomId) || !validOwner(ownerId)) return false
+			const source = peerSource(authorization)
 			await prepare()
-			const [ok] = /** @type {[number]} */ (await execute(CHAT_WRITE, [roomId, ownerId], authorization))
+			const [ok] = /** @type {[number]} */ (await execute(CHAT_WRITE, [roomId, ownerId, '', source], authorization))
 			if (ok === -1) throw new ChatIdentityRevokedError()
 			return ok === 1
 		},
 		/** @param {string} roomId @param {string} serialized @param {string} ownerId @param {ChatAuthorization} [authorization] */
 		async push(roomId, serialized, ownerId, authorization) {
 			if (!validRoomId(roomId) || !validOwner(ownerId) || typeof serialized !== 'string' || !serialized.length) return { admitted: false, evicted: [] }
+			const source = peerSource(authorization)
 			await prepare()
-			const [ok, evicted] = /** @type {[number, string[]]} */ (await execute(CHAT_WRITE, [roomId, ownerId, serialized], authorization))
+			const [ok, evicted] = /** @type {[number, string[]]} */ (await execute(CHAT_WRITE, [roomId, ownerId, serialized, source], authorization))
 			if (ok === -1) throw new ChatIdentityRevokedError()
 			return { admitted: ok === 1, evicted }
 		},
@@ -112,10 +123,11 @@ export function createChatRooms(client, overrides = {}) {
 			if (ids.length > 0) await run(CHAT_RENEW, ...ids)
 		},
 		async stats() {
-			const [rooms, bytes, backlog, ownerRooms, fleetRooms, ownerBytes, fleetBytes, legacy, ready, lastVerified, liveRooms, legacyRooms, legacyBytes] =
+			const [rooms, bytes, backlog, ownerRooms, fleetRooms, ownerBytes, fleetBytes, legacy, ready, lastVerified, liveRooms, legacyRooms, legacyBytes,
+				sourceRooms, sourceBytes] =
 				/** @type {number[]} */ (await run(CHAT_STATS))
 			return { rooms, liveRooms, bytes, backlog, legacyRooms, legacyBytes, ready: ready === 1, lastVerified, rejections: { owner_rooms: ownerRooms, fleet_rooms: fleetRooms,
-				owner_bytes: ownerBytes, fleet_bytes: fleetBytes, legacy_pending: legacy } }
+				owner_bytes: ownerBytes, fleet_bytes: fleetBytes, legacy_pending: legacy, source_rooms: sourceRooms, source_bytes: sourceBytes } }
 		},
 		async detach(ownerId) {
 			if (!validOwner(ownerId)) return 0
@@ -127,10 +139,7 @@ export function createChatRooms(client, overrides = {}) {
 			// and index at that time. A later old write is discovered on
 			// subsequent access/maintenance and makes the inventory incomplete
 			// until the pass following its repair is clean.
-			await client.eval(
-				"if ARGV[1] == '1' or redis.call('HGET', KEYS[1], 'ready') == '1' then redis.call('HSET', KEYS[1], 'ready', 0, 'cursor', 0, 'phase', 'rooms') end",
-				1, 'demos:chat:reconcile', restart ? 1 : 0
-			)
+			await run(CHAT_RECONCILE, restart ? 'restart' : '')
 			return prepare()
 		}
 	}

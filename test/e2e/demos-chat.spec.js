@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { WebSocket } from 'ws'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { CHAT_ROOM_LIMITS } from '../../src/lib/server/chat-rooms.js'
 import { waitForWS } from './helpers.js'
 import { connect } from './visitor-sockets.js'
@@ -162,6 +163,44 @@ test.describe('/demos/chat/[roomId]', () => {
 		await expect(page.getByTestId('messages').locator('li', { hasText: text })).toHaveCount(1, { timeout: 10_000 })
 	})
 
+	test('a network-full send in an open room can be retried after capacity returns', async ({ page }) => {
+		const raw = process.env.REDIS_URL
+		const isolated = raw && new URL(raw).hostname === '127.0.0.1' &&
+			/^srd-test-redis-\d+-\d+$/.test(process.env.TEST_REDIS_CONTAINER ?? '')
+		test.skip(!isolated, 'network budget fixture requires disposable loopback Redis')
+		const { redis } = createRedisClient({ url: raw, autoShutdown: false })
+		try {
+			await openRoom(page, 'random')
+			const input = page.getByTestId('message-input')
+			const send = page.getByTestId('send-button')
+			const text = `chat-network-${Date.now()}`
+			await input.fill(`${text}-first`)
+			await send.click()
+			await expect(page.getByTestId('messages')).toContainText(`${text}-first`)
+			const charge = JSON.parse(await redis.lindex('demos:chat:charges:random', -1))
+			const source = charge[3]
+			expect(source).toMatch(/^[a-f0-9]{64}$/)
+			const key = 'demos:chat:source-bytes'
+			const retained = await redis.hget(key, source)
+			expect(Number(retained)).toBeGreaterThan(0)
+			await redis.hset(key, source, CHAT_ROOM_LIMITS.bytesPerSource)
+			try {
+				await input.fill(`${text}-retry`)
+				await send.click()
+				await expect(page.getByTestId('room-full-banner')).toContainText('You can retry this message here.')
+				await expect(send).toBeEnabled()
+				await expect(input).toHaveValue(`${text}-retry`)
+			} finally {
+				await redis.hset(key, source, retained)
+			}
+			await send.click()
+			await expect(page.getByTestId('messages')).toContainText(`${text}-retry`)
+			await expect(page.getByTestId('room-full-banner')).toHaveCount(0)
+		} finally {
+			await redis.quit()
+		}
+	})
+
 	test('two tabs in one room see each other messages and presence, both directions', async ({ browser }) => {
 		test.setTimeout(60_000)
 		const room = freshRoom('duplex')
@@ -305,8 +344,8 @@ test.describe('/demos/chat room names', () => {
 			await page.goto(`/demos/chat/${freshRoom('full')}`)
 			const banner = page.getByTestId('room-full-banner')
 			await expect(banner).toBeVisible({ timeout: 10_000 })
-			await expect(banner).toContainText('storage is full or being checked')
-			await expect(banner).toContainText('Reload to try again')
+			await expect(banner).toContainText('Chat limits apply to each visitor, each network and the whole demo.')
+			await expect(banner).toContainText('Capacity returns as rooms close and messages expire or are cleared.')
 			await expect(banner.getByRole('link', { name: 'room list' })).toHaveAttribute('href', '/demos/chat')
 			await expect(page.getByTestId('message-input')).toBeDisabled()
 			await expect(page.getByTestId('message-input')).toHaveAttribute('placeholder', 'This room is not available')

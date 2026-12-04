@@ -1,6 +1,6 @@
 // All operations that admit, charge or release storage execute in one Redis script.
-// The persistent charge list mirrors the expiring wire list and contains only sender
-// and byte count. It lets us refund the correct identity after native expiry.
+// The persistent charge list mirrors the expiring wire list. It keeps the
+// allocation token, byte count, fingerprint and optional keyed network digest.
 export const CHAT_ACCOUNTING = `
 local original = 'demos:chat:rooms'
 local legacy = 'demos:chat:reconcile-pending'
@@ -10,6 +10,11 @@ local leases = 'demos:chat:leases'
 local creators = 'demos:chat:creators'
 local ownerRooms = 'demos:chat:owner-rooms'
 local ownerBytes = 'demos:chat:owner-bytes'
+local sourceRooms = 'demos:chat:source-rooms'
+local sourceBytes = 'demos:chat:source-bytes'
+local roomSources = 'demos:chat:room-sources'
+local oldRoomSources = 'demos:chat:room-sources-recount'
+local sourceRecount = 'demos:chat:source-recount'
 local identities = 'demos:chat:identities'
 local reverse = 'demos:chat:identity-reverse'
 local totals = 'demos:chat:totals'
@@ -21,7 +26,8 @@ local idle = tonumber(ARGV[1])
 local fleetRooms, identityRooms = tonumber(ARGV[2]), tonumber(ARGV[3])
 local fleetBytes, identityBytes = tonumber(ARGV[4]), tonumber(ARGV[5])
 local keep, roomBatch, rowBatch = tonumber(ARGV[6]), tonumber(ARGV[7]), tonumber(ARGV[8])
-local room, owner = ARGV[9], ARGV[10]
+local roomsPerSource, bytesPerSource = tonumber(ARGV[9]), tonumber(ARGV[10])
+local room, owner = ARGV[11], ARGV[12]
 local offered = {general=true, random=true, private=true}
 
 local function data(id) return 'demos:chat:room:' .. id end
@@ -56,20 +62,25 @@ local function adjustBytes(sender, delta)
   adjustment(ownerBytes, sender, delta)
   adjustment(totals, 'bytes', delta)
 end
-local function appendCharge(id, sender, bytes, fingerprint)
-  redis.call('RPUSH', charges(id), cjson.encode({sender, bytes, fingerprint}))
-  adjustBytes(sender, bytes)
+local function adjustSourceBytes(id, source, delta)
+  if source and redis.call('SISMEMBER', sourceRecount, id) == 0 then adjustment(sourceBytes, source, delta) end
 end
-local function refund(record)
+local function appendCharge(id, sender, bytes, fingerprint, source)
+  redis.call('RPUSH', charges(id), cjson.encode({sender, bytes, fingerprint, source}))
+  adjustBytes(sender, bytes)
+  adjustSourceBytes(id, source, bytes)
+end
+local function refund(id, record)
   if record then
     local entry = cjson.decode(record)
     adjustBytes(entry[1], -entry[2])
+    adjustSourceBytes(id, entry[4], -entry[2])
     forgetUnusedToken(entry[1])
   end
 end
 local function resetCharges(id)
   -- A current writer keeps at most 100 records in the ledger.
-  for _, record in ipairs(redis.call('LRANGE', charges(id), 0, 99)) do refund(record) end
+  for _, record in ipairs(redis.call('LRANGE', charges(id), 0, 99)) do refund(id, record) end
   redis.call('DEL', charges(id))
 end
 local function clearExpiredPayload(id)
@@ -83,9 +94,21 @@ local function markDirty(id)
     redis.call('ZADD', dirty, redis.call('HINCRBY', totals, 'sequence', 1), id)
   end
 end
-local function track(id, sender, timestamp)
+local function releaseSourceRoom(id)
+  local binding = redis.call('HGET', roomSources, id)
+  if binding then
+    adjustment(sourceRooms, string.sub(binding, 1, 64), -1)
+    redis.call('HDEL', roomSources, id)
+  end
+end
+local function track(id, sender, timestamp, source)
   if not offered[id] and redis.call('HSETNX', creators, id, sender) == 1 then
     adjustment(ownerRooms, sender, 1)
+    releaseSourceRoom(id)
+    if source then
+      redis.call('HSET', roomSources, id, source .. ':' .. sender)
+      adjustment(sourceRooms, source, 1)
+    end
   end
   redis.call('ZADD', leases, timestamp, id)
   -- The old writer consults this index too. Sharing its custom-room slots
@@ -97,6 +120,7 @@ local function track(id, sender, timestamp)
 end
 local function release(id)
   resetCharges(id)
+  releaseSourceRoom(id)
   local creator = redis.call('HGET', creators, id)
   if creator then
     adjustment(ownerRooms, creator, -1)
@@ -147,22 +171,22 @@ local function adopt(id, timestamp)
     local entry = cjson.decode(encoded)
     if entry[3] then
       local bucket = priorCharges[entry[3]] or {next=1}
-      bucket[#bucket + 1] = entry[1]
+      bucket[#bucket + 1] = entry
       priorCharges[entry[3]] = bucket
     end
     adjustBytes(entry[1], -entry[2])
+    adjustSourceBytes(id, entry[4], -entry[2])
     priorSenders[entry[1]] = true
   end
   redis.call('DEL', charges(id))
   for _, raw in ipairs(records) do
     local fingerprint = redis.sha1hex(raw)
     local bucket = priorCharges[fingerprint]
-    local sender = bucket and bucket[bucket.next]
-    if sender then bucket.next = bucket.next + 1
+    local prior = bucket and bucket[bucket.next]
+    if prior then bucket.next = bucket.next + 1 end
     -- Unindexed wire history can predate a completed erasure. Never
     -- reconstruct a visitor association from the contents of an old row.
-    else sender = '<legacy>' end
-    appendCharge(id, sender, #raw, fingerprint)
+    appendCharge(id, prior and prior[1] or '<legacy>', #raw, fingerprint, prior and prior[4])
   end
   for id, _ in pairs(priorSenders) do forgetUnusedToken(id) end
   local prior = tonumber(redis.call('ZSCORE', leases, id) or 0)
@@ -275,6 +299,39 @@ local function maintenance()
   if #pending > 0 then adopt(pending[1], tonumber(pending[2])) end
   reap()
 end
+
+local function recountSourceRoom(id)
+  local binding = redis.call('HGET', oldRoomSources, id)
+  if binding and redis.call('HGET', creators, id) == string.sub(binding, 66) then
+    redis.call('HSET', roomSources, id, binding)
+    adjustment(sourceRooms, string.sub(binding, 1, 64), 1)
+  end
+  redis.call('HDEL', oldRoomSources, id)
+  for _, encoded in ipairs(redis.call('LRANGE', charges(id), 0, 99)) do
+    local entry = cjson.decode(encoded)
+    if entry[4] then adjustment(sourceBytes, entry[4], entry[2]) end
+  end
+end
+`
+
+export const CHAT_RECONCILE = CHAT_ACCOUNTING + `
+if room == 'restart' then
+  -- The previous release ignores source stamps when it refunds a row or
+  -- releases a room, including rooms counted before an interrupted pass.
+  -- Preserve both sides of that pass, then regroup from current leases.
+  local tracked = redis.call('ZRANGE', leases, 0, -1)
+  for _, id in ipairs(tracked) do
+    local binding = redis.call('HGET', roomSources, id)
+    if binding then redis.call('HSET', oldRoomSources, id, binding) end
+  end
+  redis.call('UNLINK', sourceRooms, sourceBytes, roomSources, sourceRecount)
+  if #tracked > 0 then redis.call('SADD', sourceRecount, unpack(tracked))
+  else redis.call('UNLINK', oldRoomSources) end
+end
+if room == 'restart' or count(scan, 'ready') == 1 then
+  redis.call('HSET', scan, 'ready', 0, 'cursor', 0, 'phase', 'rooms')
+end
+return 1
 `
 
 export const CHAT_WARM = CHAT_ACCOUNTING + `
@@ -285,6 +342,11 @@ if count(scan, 'ready') == 1 then
 end
 redis.call('HSET', scan, 'next-page', now + 250)
 reap()
+if redis.call('EXISTS', sourceRecount) == 1 then
+  for _, id in ipairs(redis.call('SPOP', sourceRecount, roomBatch)) do recountSourceRoom(id) end
+  if redis.call('EXISTS', sourceRecount) == 0 then redis.call('UNLINK', oldRoomSources) end
+  return 0
+end
 discover()
 local pending = redis.call('ZRANGE', legacy, 0, 0, 'WITHSCORES')
 if #pending > 0 and not adopt(pending[1], tonumber(pending[2])) then return -1 end
@@ -309,16 +371,23 @@ if not old and not redis.call('ZSCORE', leases, room) and redis.call('EXISTS', d
   adopt(room, now)
 end
 active = redis.call('ZSCORE', leases, room)
-local raw = ARGV[11]
-if (redis.call('ZCARD', legacy) > 0 or count(scan, 'ready') == 0) and (raw or (not active and not offered[room])) then return reject('legacy_pending') end
+local raw = ARGV[13]
+if raw == '' then raw = nil end
+local source = ARGV[14]
+if source == '' then source = nil end
+if (raw or (not active and not offered[room])) and
+    (redis.call('ZCARD', legacy) > 0 or count(scan, 'ready') == 0 or redis.call('EXISTS', sourceRecount) == 1) then
+  return reject('legacy_pending')
+end
 if not active and not offered[room] then
   if redis.call('HLEN', creators) >= fleetRooms or (not redis.call('ZSCORE', original, room) and roomCount() >= fleetRooms) then return reject('fleet_rooms') end
   local current = lookup(owner)
   if current and count(ownerRooms, current) >= identityRooms then return reject('owner_rooms') end
+  if source and count(sourceRooms, source) >= roomsPerSource then return reject('source_rooms') end
 end
 if not raw then
   if active or offered[room] then track(room, '<legacy>', now)
-  else track(room, token(owner), now) end
+  else track(room, token(owner), now, source) end
   return {1, {}}
 end
 
@@ -327,7 +396,7 @@ if n == 0 and (redis.call('EXISTS', charges(room)) == 1 or redis.call('HEXISTS',
   clearExpiredPayload(room)
 end
 local current = lookup(owner)
-local oldBytes, selfBytes, legacyCredit = 0, 0, 0
+local oldBytes, selfBytes, legacyCredit, sourceCredit = 0, 0, 0, 0
 if n >= keep then
   local charge = redis.call('LINDEX', charges(room), 0)
   if charge then
@@ -335,6 +404,7 @@ if n >= keep then
     oldBytes = entry[2]
     if entry[1] == current then selfBytes = oldBytes end
     if entry[1] == '<legacy>' then legacyCredit = oldBytes end
+    if source and entry[4] == source then sourceCredit = oldBytes end
   end
 end
 local before = count(totals, 'bytes')
@@ -348,17 +418,18 @@ local nextKnown = known + #raw - selfBytes
 if nextKnown > identityBytes or nextKnown + unknown - legacyCredit > math.max(identityBytes, known + unknown) then
   return reject('owner_bytes')
 end
+if source and count(sourceBytes, source) + #raw - sourceCredit > bytesPerSource then return reject('source_bytes') end
 local evicted = {}
 if n >= keep then
   evicted[1] = redis.call('LPOP', data(room))
-  refund(redis.call('LPOP', charges(room)))
+  refund(room, redis.call('LPOP', charges(room)))
 end
 local sender = token(owner)
-track(room, sender, now)
+track(room, sender, now, source)
 redis.call('RPUSH', data(room), raw)
 local fingerprint = redis.sha1hex(raw)
 redis.call('HSET', anchors, room, fingerprint)
-appendCharge(room, sender, #raw, fingerprint)
+appendCharge(room, sender, #raw, fingerprint, source)
 redis.call('EXPIRE', data(room), idle)
 redis.call('ZADD', payloadExpiry, now + idle * 1000, room)
 markDirty(room)
@@ -397,7 +468,7 @@ if old then adopt(room, tonumber(old)) end
 for i = 1, rowBatch do
   local raw = redis.call('LPOP', data(room))
   if not raw then break end
-  refund(redis.call('LPOP', charges(room)))
+  refund(room, redis.call('LPOP', charges(room)))
   result[i] = raw
 end
 if redis.call('LLEN', data(room)) == 0 then
@@ -422,7 +493,7 @@ return redis.call('ZREVRANGE', leases, 0, fleetRooms + 2)
 `
 
 export const CHAT_RENEW = CHAT_ACCOUNTING + `
-for i = 9, #ARGV do
+for i = 11, #ARGV do
   local last = redis.call('ZSCORE', leases, ARGV[i])
   if last and tonumber(last) > now - idle * 1000 then track(ARGV[i], '<legacy>', now) end
 end
@@ -439,7 +510,8 @@ end
 return {actual, count(totals, 'bytes'), redis.call('ZCARD', dirty),
   count(totals, 'reject:owner_rooms'), count(totals, 'reject:fleet_rooms'),
   count(totals, 'reject:owner_bytes'), count(totals, 'reject:fleet_bytes'), count(totals, 'reject:legacy_pending'),
-  count(scan, 'ready'), count(scan, 'verified'), liveRooms, count(ownerRooms, '<legacy>'), count(ownerBytes, '<legacy>')}
+  count(scan, 'ready'), count(scan, 'verified'), liveRooms, count(ownerRooms, '<legacy>'), count(ownerBytes, '<legacy>'),
+  count(totals, 'reject:source_rooms'), count(totals, 'reject:source_bytes')}
 `
 
 export const CHAT_DETACH = CHAT_ACCOUNTING + `

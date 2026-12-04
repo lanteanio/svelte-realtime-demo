@@ -38,7 +38,8 @@
 	// room names; either refusal arrives on the join or on a send.
 	const refusalCodes = ['FULL', 'VALIDATION', 'UNAVAILABLE', 'UNAUTHENTICATED']
 	const unavailable = $derived([error, sendError].find((e) => refusalCodes.includes(e?.code))?.code ?? null)
-	const blocked = $derived(denied || unavailable !== null)
+	const blocked = $derived(denied || refusalCodes.includes(error?.code) ||
+		(unavailable !== null && unavailable !== 'FULL'))
 
 	// Explicit .subscribe() in $effect: lets the same code handle a
 	// reactive roomId (re-runs and cleans up on change) without relying
@@ -46,6 +47,7 @@
 	$effect(() => {
 		const data = chat.data(roomId)
 		const pres = chat.presence(roomId)
+		sendError = null
 		const offMessages = data.subscribe((v) => { messages = v ?? [] })
 		const offPresence = pres.subscribe((v) => { presence = v ?? [] })
 		const offError = data.error.subscribe((v) => { error = v })
@@ -65,6 +67,7 @@
 		try {
 			await sendMessage.with({ idempotencyKey })(roomId, draft)
 			draft = ''
+			sendError = null
 		} catch (err) {
 			if (!refusalCodes.includes(err?.code)) throw err
 			sendError = err
@@ -85,6 +88,7 @@
 			)
 			await Promise.all(calls)
 			draft = ''
+			sendError = null
 		} catch (err) {
 			if (!refusalCodes.includes(err?.code)) throw err
 			sendError = err
@@ -122,9 +126,14 @@
 			<div>
 				<div class="font-semibold">Chat capacity reached</div>
 				<div class="text-xs opacity-80">
-					Room or message capacity is unavailable while storage is full or being checked. Reload to try again.
-					The <a href="/demos/chat" class="link">room list</a> includes General and Random,
-					which are always available to join when chat storage is online.
+					Chat limits apply to each visitor, each network and the whole demo.
+					Capacity returns as rooms close and messages expire or are cleared.
+					{#if error?.code === 'FULL'}
+						Open General or Random from the <a href="/demos/chat" class="link">room list</a>,
+						or return to this room later.
+					{:else}
+						You can retry this message here.
+					{/if}
 				</div>
 			</div>
 		</div>

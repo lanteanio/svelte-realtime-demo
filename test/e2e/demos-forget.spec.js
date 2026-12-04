@@ -61,6 +61,8 @@ test.describe('/demos/forget', () => {
 		const networkAllowances = page.getByTestId('fg-kept-row').filter({ hasText: 'connections without a session cookie' })
 		await expect(networkAllowances).toContainText('a keyed digest of the network address')
 		await expect(networkAllowances).toContainText('the RPC counter follows its normal 10-second window')
+		const chatAllowance = page.getByTestId('fg-kept-row').filter({ hasText: 'Shared chat network allowances' })
+		await expect(chatAllowance).toContainText('room slots stay until their lease ends and bytes stay until the messages are removed')
 		await expect(page.getByRole('link', { name: 'forget.js' })).toHaveAttribute('href', /src\/live\/demos\/forget\.js$/)
 	})
 

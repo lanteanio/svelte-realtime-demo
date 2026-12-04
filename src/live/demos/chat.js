@@ -62,20 +62,22 @@ function requireRoomId(roomId) {
 }
 
 function requireRoomCapacity(admitted) {
-	if (!admitted) throw new LiveError('FULL', 'The chat room or message allowance is full')
+	if (!admitted) throw new LiveError('FULL', 'The chat room or message allowance is full or being checked')
 }
 
 function chatPrincipal(ctx) {
 	const visitor = ctx.ws?.getUserData?.()
 	const session = sessionOf(visitor)
-	const source = session ? null : sourceDigestOf(visitor)
+	const source = sourceDigestOf(visitor)
 	if (!ctx.user?.id || (!session && (visitor?.anonymous !== true || !source))) {
 		throw new ChatIdentityRevokedError()
 	}
+	if (!source) throw new Error('Chat network credential unavailable')
 	return {
 		ownerId: session ? ctx.user.id : `anon:${source}`,
 		authorization: {
 			sessionKey: session && identitySessionKey(session),
+			sourceDigest: source,
 			isCurrent: () => !sessionRevocation.refuses(ctx.ws)
 		}
 	}

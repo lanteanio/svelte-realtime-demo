@@ -4,7 +4,7 @@ import test from 'node:test'
 import { parseAst } from 'vite'
 import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
 import { ChatIdentityRevokedError, chatRoomKey, validRoomId } from '../../src/lib/server/chat-rooms.js'
-import { anonymousRpcIdentity, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
+import { anonymousRpcIdentity, attachSourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 
 // Evaluate the real module with its imports replaced. The room index itself
 // runs against real Redis in test/redis/chat-rooms.test.js; here it records
@@ -70,7 +70,7 @@ async function chatModule({ admitted = true, unavailable = false, tenantId = nul
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${sourceCode}`).toString('base64'))
 	} finally { delete globalThis[key] }
 	const userData = session
-		? { id: 'a1111111-1111-4111-8111-111111111111', anonymous: false }
+		? attachSourceDigest({ id: 'a1111111-1111-4111-8111-111111111111', anonymous: false }, source)
 		: (source ? anonymousRpcIdentity({ id: 'a1111111-1111-4111-8111-111111111111' }, source) : { id: 'a1111111-1111-4111-8111-111111111111', anonymous: true })
 	const ctx = { ws: { getUserData: () => userData }, user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, tenantId, publish: publishFor(tenantId), tenant: id => ({ publish: publishFor(id) }) }
 	return { module, calls, ctx }
@@ -172,8 +172,10 @@ test('anonymous sockets key chat budgets by source digest while cookie-backed se
 	await module.sendMessage({ ...ctx, user: { ...ctx.user, id: 'b2222222-2222-4222-8222-222222222222' } }, 'room-a', 'hi')
 	assert.equal(calls.admits[0][1], `anon:${sourceA}`)
 	assert.equal(calls.admits[0][2].sessionKey, null)
+	assert.equal(calls.admits[0][2].sourceDigest, sourceA)
 	assert.equal(calls.pushes[0][2], `anon:${sourceA}`)
 	assert.equal(calls.pushes[0][3].sessionKey, null)
+	assert.equal(calls.pushes[0][3].sourceDigest, sourceA)
 
 	const other = await chatModule({ source: sourceB })
 	await other.module.chat.guard(other.ctx, 'room-b')
@@ -185,11 +187,18 @@ test('anonymous sockets key chat budgets by source digest while cookie-backed se
 	await assert.rejects(missingSource.module.sendMessage(missingSource.ctx, 'room-c', 'hi'), { code: 'UNAUTHENTICATED' })
 	assert.deepEqual([missingSource.calls.admits, missingSource.calls.pushes], [[], []])
 
-	const identified = await chatModule({ session: 'sess-123' })
+	const identified = await chatModule({ session: 'sess-123', source: sourceA })
 	await identified.module.chat.guard(identified.ctx, 'room-d')
 	await identified.module.sendMessage(identified.ctx, 'room-d', 'hello')
 	assert.equal(identified.calls.admits[0][1], identified.ctx.user.id)
 	assert.equal(identified.calls.admits[0][2].sessionKey, 'sess-123')
+	assert.equal(identified.calls.admits[0][2].sourceDigest, sourceA)
 	assert.equal(identified.calls.pushes[0][2], identified.ctx.user.id)
 	assert.equal(identified.calls.pushes[0][3].sessionKey, 'sess-123')
+	assert.equal(identified.calls.pushes[0][3].sourceDigest, sourceA)
+
+	const unresolved = await chatModule({ session: 'sess-456', source: null })
+	await assert.rejects(unresolved.module.chat.guard(unresolved.ctx, 'room-e'), { code: 'UNAVAILABLE' })
+	await assert.rejects(unresolved.module.sendMessage(unresolved.ctx, 'room-e', 'hi'), { code: 'UNAVAILABLE' })
+	assert.deepEqual([unresolved.calls.admits, unresolved.calls.pushes], [[], []])
 })
