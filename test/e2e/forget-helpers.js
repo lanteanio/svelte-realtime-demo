@@ -54,9 +54,9 @@ async function clickThroughBusy(button, timeout = 10_000) {
 export async function leaveTraces(page) {
 	const container = page.getByTestId('fg-traces-result')
 	await clickThroughBusy(page.getByTestId('fg-leave-traces'))
-	await expect(container).toBeVisible({ timeout: 5_000 })
-	const error = page.getByTestId('fg-error')
+	const error = page.getByTestId('fg-error-traces')
 	if ((await error.count()) > 0) throw new Error(`leave traces failed: ${await error.textContent()}`)
+	await expect(container).toBeVisible({ timeout: 5_000 })
 	return traceResult(page)
 }
 

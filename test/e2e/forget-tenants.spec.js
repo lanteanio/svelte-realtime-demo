@@ -62,7 +62,7 @@ async function stateOf(redis, id) {
 	}
 }
 
-test('cookie-backed and cookie-less sockets charge the same peer source in the trace ledger', async ({ playwright, baseURL }) => {
+test('trace charges follow the socket network for saved and temporary visitors', async ({ playwright, baseURL }) => {
 	const redis = harnessRedis()
 	const store = createTraceLog(redis)
 	const sockets = []
@@ -70,17 +70,18 @@ test('cookie-backed and cookie-less sockets charge the same peer source in the t
 	try {
 		const cookie = await visitor(playwright, baseURL)
 		const digests = []
-		for (const credential of [cookie, '']) {
-			const socket = await connect(baseURL, credential, sockets)
+		for (const [credential, localAddress] of [[cookie, '127.0.0.1'], ['', '127.0.0.1'], ['', '127.0.0.2']]) {
+			const socket = await connect(baseURL, credential, sockets, { localAddress })
 			const { id } = await callRpc(socket.ws, 'demos/forget/erasureSubject', [])
 			ids.push(id)
 			expect(await callRpc(socket.ws, 'demos/forget/leaveTraces', [])).toMatchObject({ added: 3, total: 3 })
 			digests.push(await redis.hget('demos:forget:trace-index:owners', traceLogKey(id)))
 		}
 		expect(ids[0]).toBe(await identityOf(redis, cookie))
-		expect(ids[1]).not.toBe(ids[0])
-		expect(digests[0]).toMatch(/^[a-f0-9]{64}$/)
+		expect(new Set(ids).size).toBe(3)
+		for (const digest of digests) expect(digest).toMatch(/^[a-f0-9]{64}$/)
 		expect(digests[1]).toBe(digests[0])
+		expect(digests[2]).not.toBe(digests[0])
 	} finally {
 		for (const ws of sockets) ws.terminate()
 		try { await Promise.all(ids.map(id => store.erase(id))) }
