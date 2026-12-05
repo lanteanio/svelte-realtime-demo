@@ -44,12 +44,14 @@ test.describe('cluster: /board/[slug]', () => {
 		}
 	})
 
-	test('Acme and Globex share notes, settings, cursors, and roster cleanup across replicas', async ({ browser }) => {
+	test('Acme, Globex, and public visitors share board changes across replicas', async ({ browser }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const ctxPublic = await browser.newContext({ baseURL: INSTANCE_B })
 		const ctxHome = await browser.newContext({ baseURL: INSTANCE_A })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const publicVisitor = await ctxPublic.newPage()
 		const home = await ctxHome.newPage()
 		const title = `Board cluster ${Date.now()}`
 		let path
@@ -58,14 +60,19 @@ test.describe('cluster: /board/[slug]', () => {
 			path = await createFreshBoard(a, title, INSTANCE_A)
 			await Promise.all([
 				openBoard(b, `${INSTANCE_B}${path}`),
+				openBoard(publicVisitor, `${INSTANCE_B}${path}`),
 				home.goto(`${INSTANCE_A}/`)
 			])
 			await waitForWS(home)
-			await Promise.all([expectOnline(a, 2), expectOnline(b, 2), expectCardPresence(home, path, 2)])
+			await Promise.all([
+				...[a, b, publicVisitor].map(page => expectOnline(page, 3)),
+				expectCardPresence(home, path, 3)
+			])
 
 			const note = await createNoteAt(a, 200, 190)
 			await editNote(note, 'Cluster board note')
 			await expect(noteWithText(b, 'Cluster board note')).toHaveCount(1, { timeout: 15_000 })
+			await expect(noteWithText(publicVisitor, 'Cluster board note')).toHaveCount(1, { timeout: 15_000 })
 			await setNoteColor(noteWithText(b, 'Cluster board note'), '#e9d5ff')
 			await expect.poll(async () => (await notePosition(noteWithText(a, 'Cluster board note'))).background).toMatch(/e9d5ff|rgb\(233,\s*213,\s*255\)/i)
 			const before = await notePosition(noteWithText(a, 'Cluster board note'))
@@ -79,7 +86,7 @@ test.describe('cluster: /board/[slug]', () => {
 			await input.press('Enter')
 			await expect(a.locator('h1')).toHaveText(renamed, { timeout: 15_000 })
 			await a.getByRole('button', { name: 'Set background to Lavender' }).click()
-			for (const page of [a, b]) {
+			for (const page of [a, b, publicVisitor]) {
 				await expect.poll(() => boardCanvas(page).evaluate((element) => element.style.background)).toMatch(/fdf4ff|rgb\(253,\s*244,\s*255\)/i)
 			}
 
@@ -87,14 +94,17 @@ test.describe('cluster: /board/[slug]', () => {
 			await expect.poll(() => overlayHasInk(b, 260, 210), { timeout: 10_000 }).toBe(true)
 			await deleteNote(noteWithText(a, 'Cluster board note'))
 			await expect(boardNotes(b)).toHaveCount(0, { timeout: 15_000 })
+			await expect(boardNotes(publicVisitor)).toHaveCount(0, { timeout: 15_000 })
 			await expect(activityTicker(b)).toContainText('removed a note')
 
 			await ctxB.close()
+			await Promise.all([expectOnline(a, 2), expectCardPresence(home, path, 2)])
+			await ctxPublic.close()
 			await Promise.all([expectOnline(a, 1), expectCardPresence(home, path, 1)])
 			await ctxA.close()
 			await expectCardPresence(home, path, 0)
 		} finally {
-			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxHome.close()])
+			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxPublic.close(), ctxHome.close()])
 		}
 	})
 })

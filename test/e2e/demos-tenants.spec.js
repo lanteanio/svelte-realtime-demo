@@ -32,7 +32,7 @@ async function postNote(page, text) {
 test.describe('/demos/tenants', () => {
 	test('fresh visitor renders the exact public controls, constraints, warning, and pressed active choice', async ({ page }) => {
 		await open(page)
-		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Multi-tenancy: strict per-connection isolation')
+		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Multi-tenancy: isolated scratchpads')
 		await expect(page.getByTestId('tn-active-tenant')).toHaveText('none')
 		await expect(page.getByTestId('tn-wire-topic')).toHaveText('demos:tenants:pad')
 		await expect(page.getByLabel('Effective wire topic')).toBeVisible()

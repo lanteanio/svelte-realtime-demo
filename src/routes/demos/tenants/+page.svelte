@@ -86,7 +86,7 @@
 
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
-		<h1 class="page-title mt-2">Multi-tenancy: strict per-connection isolation</h1>
+		<h1 class="page-title mt-2">Multi-tenancy: isolated scratchpads</h1>
 		<p class="text-sm opacity-70 mt-1" data-testid="tn-lede">
 			One scratchpad stream on one literal topic.
 			{#if activeTenant}
