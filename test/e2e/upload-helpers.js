@@ -31,6 +31,43 @@ export async function uploadSyntheticFile(page, { seed, sizeBytes, filename }) {
 	}, { seed, sizeBytes, filename })
 }
 
+export async function withPausedUpload(page, file, check) {
+	const pause = await page.evaluateHandle((filename) => {
+		const slice = Blob.prototype.slice
+		const { promise, resolve } = Promise.withResolvers()
+		let waiting = false
+		// Let one real chunk reach the server, then hold the next file read until the check ends.
+		Blob.prototype.slice = function (start, ...args) {
+			const chunk = slice.call(this, start, ...args)
+			if (this instanceof File && this.name === filename && start > 0) {
+				const read = chunk.arrayBuffer.bind(chunk)
+				chunk.arrayBuffer = async () => {
+					waiting = true
+					await promise
+					return read()
+				}
+			}
+			return chunk
+		}
+		return {
+			get waiting() { return waiting },
+			release() {
+				Blob.prototype.slice = slice
+				resolve()
+			}
+		}
+	}, file.filename)
+	try {
+		await uploadSyntheticFile(page, file)
+		await expect.poll(() => pause.evaluate((gate) => gate.waiting)).toBe(true)
+		await expect(page.getByTestId('progress-chunks')).toHaveText('1')
+		await check()
+	} finally {
+		if (!page.isClosed()) await pause.evaluate((gate) => gate.release())
+		await pause.dispose()
+	}
+}
+
 export async function selectOversizeFile(page, filename) {
 	await page.evaluate((name) => {
 		const file = new File([new Uint8Array(1)], name, { type: 'application/octet-stream' })

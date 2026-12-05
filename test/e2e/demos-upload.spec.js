@@ -7,7 +7,8 @@ import {
 	selectOversizeFile,
 	uploadSyntheticFile,
 	waitForFile,
-	waitForUpload
+	waitForUpload,
+	withPausedUpload
 } from './upload-helpers.js'
 
 const RUN = `e2e-upload-${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -113,12 +114,12 @@ test.describe('/demos/upload', () => {
 		await openUpload(page)
 		await clearUploads(page)
 		const filename = `${RUN}-cancel.bin`
-		await uploadSyntheticFile(page, { seed: `${RUN}-cancel`, sizeBytes: 8 * 1024 * 1024, filename })
-		await expect(page.getByTestId('cancel-button')).toBeVisible({ timeout: 5_000 })
-		await expect(page.getByTestId('file-input')).toBeDisabled()
-		await expect(page.getByTestId('clear-button')).toBeDisabled()
-		await page.getByTestId('cancel-button').click()
-		await expect(page.getByTestId('upload-error')).toContainText(/cancel/i, { timeout: 15_000 })
+		await withPausedUpload(page, { seed: `${RUN}-cancel`, sizeBytes: 1024 * 1024, filename }, async () => {
+			await expect(page.getByTestId('file-input')).toBeDisabled()
+			await expect(page.getByTestId('clear-button')).toBeDisabled()
+			await page.getByTestId('cancel-button').click()
+			await expect(page.getByTestId('upload-error')).toContainText(/cancel/i, { timeout: 15_000 })
+		})
 		await expect(page.getByTestId('file-input')).toBeEnabled()
 		await expect(fileRow(page, filename)).toHaveCount(0)
 		await clearUploads(page)
@@ -153,14 +154,13 @@ test.describe('/demos/upload', () => {
 			await openUpload(page)
 			await expectTouchTarget(page.getByTestId('choose-files'))
 			await expectTouchTarget(page.getByTestId('clear-button'))
-			// The smallest control only exists mid-flight: start a real upload
-			// large enough to keep it on screen, then measure it live.
 			await clearUploads(page)
 			const filename = `${RUN}-touch-cancel.bin`
-			await uploadSyntheticFile(page, { seed: `${RUN}-touch-cancel`, sizeBytes: 8 * 1024 * 1024, filename })
-			await expect(page.getByTestId('cancel-button')).toBeVisible({ timeout: 5_000 })
-			await expectTouchTarget(page.getByTestId('cancel-button'))
-			await page.getByTestId('cancel-button').click()
+			await withPausedUpload(page, { seed: `${RUN}-touch-cancel`, sizeBytes: 1024 * 1024, filename }, async () => {
+				await expectTouchTarget(page.getByTestId('cancel-button'))
+				await page.getByTestId('cancel-button').click()
+				await expect(page.getByTestId('upload-error')).toContainText(/cancel/i)
+			})
 			await expect(page.getByTestId('file-input')).toBeEnabled({ timeout: 15_000 })
 			await clearUploads(page)
 		} finally {
