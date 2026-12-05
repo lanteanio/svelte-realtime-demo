@@ -222,7 +222,9 @@ sessions across the deployment, 120 unconfirmed per source, and 1,000 total
 retained per source). Returning the cookie earns a one-hour sliding expiry.
 A return at least 30 minutes after confirmation earns one day. A return at
 least 12 hours after the one-day promotion earns 30 days. HTTP reads, WebSocket
-upgrades and profile updates follow the same stages and extend the corresponding
+upgrades, and profile updates follow the same stages. Each worker also refreshes
+each session with an open WebSocket every 20 minutes, including when a visitor
+navigates without a new page request. Refreshes extend the corresponding
 capacity reservation atomically. A full or unavailable
 session store leaves a new page visitor ephemeral and issues no unusable cookie.
 The session hash contains the keyed address digest. A sorted set per digest
@@ -1147,7 +1149,7 @@ The RPC limiter checks the visitor's 100-action budget before spending from the 
 
 During a rolling deploy, an upgraded cron leader reads watcher counts from upgraded workers. Leaderboard tabs on older workers may wait for a view update until those workers drain. A leader can also pause a firehose when a remote count expires while its Redis subscription reconnects. A worker that loses the cron lease stops producing events.
 
-HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded visitors share one source bucket and a worker can admit only 80 live sockets total. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime. During a rolling deploy, older replicas can still renew sessions under their previous expiry rules until replaced.
+HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded visitors share one source bucket and a worker can admit only 80 live sockets total. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime, including sessions that older replicas confirm during a rolling deploy.
 
 ## Environment variables
 

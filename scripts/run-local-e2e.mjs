@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { selectOrphans } from './orphan-sweep.mjs'
 import { startProjectReplicas } from './e2e-topology.mjs'
+import { SESSION_SOURCE_CAPACITY } from '../src/lib/server/session-admission.js'
 
 const tier = process.argv[2]
 const playwrightArgs = process.argv.slice(3)
@@ -106,13 +107,18 @@ try {
 				...commonEnvironment(),
 				...targets,
 				...tierEnv,
+				...(project === 'main' ? { LOCAL_E2E_SESSION_RENEWAL: '1' } : {}),
 				...(project === 'resilience' ? { LOCAL_E2E_RESILIENCE: '1' } : {}),
 				// The named destroyer and complete commands are themselves the
 				// explicit authorization. Direct run-e2e calls retain their guard.
 				...(project === 'destroyer' ? { ALLOW_DESTRUCTIVE_E2E: '1' } : {})
 			}
 			const status = await runProject(project, env)
-			results.push({ name: project, status, detail: status === 0 ? 'passed' : `exit ${status}` })
+			const identityEvidence = project === 'main' && playwrightArgs.length === 0
+				? await mainIdentityEvidence(targets.BASE_URL, env.METRICS_SCRAPE_TOKEN)
+				: ''
+			const detail = (status === 0 ? 'passed' : `exit ${status}`) + identityEvidence
+			results.push({ name: project, status, detail })
 		} catch (error) {
 			console.error(error)
 			results.push({ name: project, status: 1, detail: error.message })
@@ -178,6 +184,19 @@ function commonEnvironment() {
 	}
 }
 
+async function mainIdentityEvidence(baseURL, token) {
+	const response = await fetch(baseURL + '/metrics', {
+		headers: { 'x-scrape-token': token },
+		signal: AbortSignal.timeout(10_000)
+	})
+	if (!response.ok) throw new Error(`main identity metrics returned HTTP ${response.status}`)
+	const metrics = await response.text()
+	const created = metrics.match(/^demo_identity_session_issuance_total\{result="created"\} (\d+)$/m)
+	const refused = metrics.match(/^demo_identity_session_issuance_total\{result="source_capacity"\} (\d+)$/m)
+	if (!created || !refused) throw new Error('main identity issuance metrics are missing')
+	return ` (${created[1]} identities issued across all sources, retained cap ${SESSION_SOURCE_CAPACITY} per source, ${refused[1]} source capacity refusals)`
+}
+
 async function ensureProductionBuild() {
 	/** @type {NodeJS.ProcessEnv} */
 	const buildEnv = {
@@ -188,9 +207,10 @@ async function ensureProductionBuild() {
 	// The admission tier validates the exact shipped WebSocket limits, so it
 	// must strip any inherited SRD_LOCAL_LOAD_TEST regardless of env key casing.
 	for (const key of Object.keys(buildEnv)) {
-		if (key.toUpperCase() === 'SRD_LOCAL_LOAD_TEST') delete buildEnv[key]
+		if (['SRD_LOCAL_LOAD_TEST', 'SRD_LOCAL_E2E_SESSION_RENEWAL'].includes(key.toUpperCase())) delete buildEnv[key]
 	}
 	if (tier !== 'admission') buildEnv.SRD_LOCAL_LOAD_TEST = '1'
+	if (selectedProjects.includes('main')) buildEnv.SRD_LOCAL_E2E_SESSION_RENEWAL = '1'
 	await runChecked('production build', process.execPath, ['scripts/build.mjs'], buildEnv)
 }
 

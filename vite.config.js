@@ -12,11 +12,12 @@ import tailwindcss from '@tailwindcss/vite'
 import uws from 'svelte-adapter-uws/vite'
 import realtime from 'svelte-realtime/vite'
 import { defineConfig } from 'vite'
-import { websocketSourceLimit } from './scripts/websocket-admission.mjs'
+import { sessionRenewalInterval, websocketSourceLimit } from './scripts/websocket-admission.mjs'
 
 export default defineConfig({
 	define: {
-		'import.meta.env.DEMO_WS_SOURCE_CONNECTIONS': JSON.stringify(websocketSourceLimit())
+		'import.meta.env.DEMO_WS_SOURCE_CONNECTIONS': JSON.stringify(websocketSourceLimit()),
+		'import.meta.env.DEMO_SESSION_RENEWAL_MS': JSON.stringify(sessionRenewalInterval())
 	},
 	// Local Playwright writes traces/reports under the project root. Those
 	// artifacts are not application inputs and must not trigger a full browser

@@ -40,7 +40,8 @@ import { chatIdempotency, checkoutIdempotency, flashIdempotency, offlineIdempote
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { startLocalHealthServer, stopLocalHealthServer } from '$lib/server/local-health'
 import { lookupSession, attachPeerSource, createAnonymousSocket, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
-import { attachSession } from '$lib/server/session-revocation'
+import { attachSession, sessionOf } from '$lib/server/session-revocation'
+import { createSessionRenewal } from '$lib/server/session-renewal'
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
 import { usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
@@ -73,6 +74,17 @@ process.on('SIGUSR2', () => {
 
 let stopPressureTicker = () => {}
 let stopChatRoomRenewal = () => {}
+
+const sessionRenewal = createSessionRenewal({
+	lookup: lookupSession,
+	intervalMs: import.meta.env.DEMO_SESSION_RENEWAL_MS,
+	expire(ws) {
+		// Let an in-flight erasure send its reply and its own terminal close.
+		bestEffort('expired identity close', () => {
+			if (!sessionRevocation.refuses(ws)) ws.end(1012, 'session_expired')
+		}, ws)
+	}
+})
 
 /**
  * Run an extension hook from an adapter hook that is synchronous. Hooks that
@@ -373,6 +385,7 @@ export async function init({ platform }) {
 	// Revoking an identity closes its sockets on every replica; each one
 	// follows the revocation stream from here on.
 	sessionRevocation.start()
+	sessionRenewal.start()
 	configureWebhooks({
 		budget: webhookControls.budget,
 		breaker: webhookControls.breaker,
@@ -442,6 +455,7 @@ export async function init({ platform }) {
 export async function shutdown() {
 	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
 	destroyTaskInfrastructure()
+	sessionRenewal.stop()
 	stopChatRoomRenewal()
 	stopChatRoomRenewal = () => {}
 	stopPressureTicker()
@@ -473,6 +487,7 @@ export function open(ws, ctx) {
 	// A socket whose identity was revoked while it was being upgraded is
 	// closed here and joins nothing.
 	if (!sessionRevocation.track(ws)) return
+	sessionRenewal.track(sessionOf(data), ws)
 	const { platform } = ctx
 	registerDiagnosticSocket(ws, platform)
 	// Put the connection into the pub/sub bus's `systemChannel`
@@ -612,6 +627,7 @@ export const close = connectionMetricsHook(metrics, (ws, ctx) => {
 	// Open acquires its permit before adding memberships or tracking the
 	// session. A socket refused before that point has nothing to tear down.
 	if (!sourceCapacity.close(ws)) return
+	sessionRenewal.untrack(sessionOf(ws.getUserData()), ws)
 	sessionRevocation.untrack(ws)
 	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx), ws)
 	bestEffort('cursor close hook', () => cursor.hooks.close(ws, ctx), ws)

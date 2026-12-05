@@ -80,11 +80,44 @@ test('session capacity and the temporary identity notice follow the production R
 		await reserve(probation, 120)
 		await page.goto('/')
 		await expect(page.getByTestId('temporary-identity')).toBeVisible()
+		await expect(page.getByTestId('temporary-identity')).toContainText('You share board and chat limits with other visitors on your network.')
 		expect((await page.context().cookies()).some(value => value.name === 'identity')).toBe(false)
 	} finally {
 		for (const socket of sockets) socket.terminate()
 		try {
 			for (const [key, ids] of reservations) await redis.zrem(key, ...ids)
 		} finally { await redis.quit() }
+	}
+})
+
+test('one connected visitor keeps its session while navigating between pages', async ({ page }) => {
+	test.skip(process.env.LOCAL_E2E_SESSION_RENEWAL !== '1', 'uses the local main harness renewal interval')
+	const url = new URL(process.env.REDIS_URL)
+	expect(url.hostname).toBe('127.0.0.1')
+	const store = createRedisClient({ url: url.href, autoShutdown: false })
+	const { redis } = store
+	const sockets = []
+	page.on('websocket', socket => sockets.push(socket))
+	try {
+		await page.goto('/demos/chat')
+		await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible()
+		const cookie = (await page.context().cookies()).find(value => value.name === 'identity')
+		expect(cookie).toBeDefined()
+		const session = store.key('identity-session:' + cookie.value)
+		const expiry = async () => Number(await redis.call('PEXPIRETIME', session))
+		await expect.poll(() => redis.hget(session, 'expiry_stage')).toBe('1')
+		await expect(page.getByTestId('temporary-identity')).toHaveCount(0)
+		const name = await page.getByTestId('visitor-name').innerText()
+		expect(sockets).toHaveLength(1)
+
+		await page.getByTestId('room-link-general').click()
+		await expect(page).toHaveURL(/\/demos\/chat\/general$/)
+		const before = await expiry()
+		await expect.poll(expiry, { timeout: 12_000 }).toBeGreaterThan(before + 1_000)
+		await expect(page.getByTestId('visitor-name')).toHaveText(name)
+		expect(sockets).toHaveLength(1)
+		expect(sockets[0].isClosed()).toBe(false)
+	} finally {
+		await redis.quit()
 	}
 })
