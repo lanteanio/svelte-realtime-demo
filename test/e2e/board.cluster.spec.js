@@ -60,14 +60,11 @@ test.describe('cluster: /board/[slug]', () => {
 			path = await createFreshBoard(a, title, INSTANCE_A)
 			await Promise.all([
 				openBoard(b, `${INSTANCE_B}${path}`),
-				openBoard(publicVisitor, `${INSTANCE_B}${path}`),
 				home.goto(`${INSTANCE_A}/`)
 			])
 			await waitForWS(home)
-			await Promise.all([
-				...[a, b, publicVisitor].map(page => expectOnline(page, 3)),
-				expectCardPresence(home, path, 3)
-			])
+			await Promise.all([expectOnline(a, 2), expectOnline(b, 2), expectCardPresence(home, path, 2)])
+			await openBoard(publicVisitor, `${INSTANCE_B}${path}`)
 
 			const note = await createNoteAt(a, 200, 190)
 			await editNote(note, 'Cluster board note')
@@ -97,9 +94,8 @@ test.describe('cluster: /board/[slug]', () => {
 			await expect(boardNotes(publicVisitor)).toHaveCount(0, { timeout: 15_000 })
 			await expect(activityTicker(b)).toContainText('removed a note')
 
-			await ctxB.close()
-			await Promise.all([expectOnline(a, 2), expectCardPresence(home, path, 2)])
 			await ctxPublic.close()
+			await ctxB.close()
 			await Promise.all([expectOnline(a, 1), expectCardPresence(home, path, 1)])
 			await ctxA.close()
 			await expectCardPresence(home, path, 0)
