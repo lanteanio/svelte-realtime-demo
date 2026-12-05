@@ -51,15 +51,22 @@ test.describe('WebSocket Connection', () => {
 	});
 
 	test('the connection probe re-arms per wait instead of replaying the first', async ({ page }) => {
-		// 'commit' returns before the client bundle runs, so the probe is
-		// installed in time to wrap the app's own WebSocket constructor. Without
-		// that the socket can be built before the wrapper exists, the first
-		// wait's socket list is empty, and the re-arm assertion below would pass
-		// against a stale probe just as happily.
+		// Hold the client bundle until the first wait has wrapped WebSocket.
+		// The navigation commit alone does not order those two operations.
+		let firstProbeInstalled;
+		await page.route('**/_app/immutable/entry/*.js', async (route) => {
+			// Share the resolved barrier across requests and any recovery reload.
+			firstProbeInstalled ??= page.waitForFunction(() => '__wsProbe' in window);
+			await firstProbeInstalled;
+			await route.continue();
+		});
 		await page.goto('/', { waitUntil: 'commit' });
 		const first = await waitForWS(page);
 		expect(first, 'probe must install or this test discriminates nothing').not.toBeNull();
-		expect(first.sockets.length, 'first wait must have observed the app socket open').toBeGreaterThan(0);
+		const observedOpen = first.sockets.some(({ url, opened }) =>
+			new URL(url).pathname === '/ws' && opened !== undefined
+		);
+		expect(observedOpen, 'first wait must have observed the app socket open').toBe(true);
 
 		const second = await waitForWS(page);
 
