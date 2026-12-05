@@ -158,6 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Build the demo with SvelteKit 3 and Vite 8. Configure Kit through the Vite plugin and check the emitted browser hydration modules against the server build.
+- Note drags retain full-rate live delivery in public, Acme, and Globex while replaying transient frames only in the writer's scope. Once movement stops, the latest position is replayed into the other scopes so reconnecting observers settle on the same final position with fewer Redis writes.
 - The public Compose deployment explicitly binds to IPv4. Revisit source prefix grouping before adding IPv6 ingress.
 - Links to demo source open in a new tab so the live page stays open.
 - Schema evolution labels live updates separately from loader and migrated rows, and its registration sample shows the string key.

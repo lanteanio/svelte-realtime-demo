@@ -35,7 +35,7 @@ import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
-import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
+import { DEMO_TENANTS, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope } from '$lib/server/tenants'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
 import { cascadeColumns, shuffleGrid } from '$lib/server/board-layout'
 import { activityEvent } from './activity'
@@ -118,6 +118,11 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  * on a 100ms timer regardless of inbound rate. 120Hz client drag
  * collapses to ~10 UPDATEs/sec per active note.
  *
+ * The writer's scope replays every movement frame. The other shared scopes
+ * receive unsequenced live frames, then one replayed copy of the latest
+ * position after 100ms without movement. Reconnects therefore settle on the
+ * final position without three replay writes for every display frame.
+ *
  * Entries are LOCAL to this replica. Cross-replica edits (editNote /
  * recolor / etc) invalidate locally via _invalidateNoteCache(noteId);
  * the next moveNote on this replica re-fetches the fresh row. Inflight
@@ -125,7 +130,7 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  * lands, but the window is bounded by the time-to-next-moveNote on the
  * dragging replica (<16ms at 120Hz drag).
  */
-const _noteCache = new Map() // noteId -> { boardId, note, dirty, version, flushPromise, lastTouch }
+const _noteCache = new Map() // noteId -> { boardId, note, dirty, version, flushPromise, lastTouch, ctx }
 const _FLUSH_INTERVAL_MS = 100
 const _CACHE_TTL_MS = 10_000
 let _flushTimer = null
@@ -137,8 +142,17 @@ function _ensureFlushTimer() {
 	if (_flushTimer.unref) _flushTimer.unref()
 }
 
+function _settleNoteReplay(entries, now) {
+	for (const entry of entries.values()) {
+		if (!entry.ctx || now - entry.lastTouch < _FLUSH_INTERVAL_MS) continue
+		publishToOtherScopes(entry.ctx, TOPICS.notes(entry.boardId), 'updated', entry.note)
+		entry.ctx = null
+	}
+}
+
 async function _flushNoteCache(entries = _noteCache) {
 	const now = Date.now()
+	_settleNoteReplay(entries, now)
 	const dirtyEntries = []
 	for (const [id, entry] of entries) {
 		if (entry.dirty && !entry.flushPromise) dirtyEntries.push([id, entry])
@@ -256,16 +270,17 @@ export const moveNote = live(async (ctx, boardId, noteId, x, y) => {
 		await verifyNoteOwnership(noteId, boardId)
 		const fresh = await dbGetNote(noteId)
 		if (!fresh) throw new LiveError('NOT_FOUND', 'Note not found')
-		entry = { boardId, note: fresh, dirty: false, version: 0, flushPromise: null, lastTouch: now }
+		entry = { boardId, note: fresh, dirty: false, version: 0, flushPromise: null, lastTouch: now, ctx: null }
 		_noteCache.set(noteId, entry)
 		_ensureFlushTimer()
 	}
 
+	entry.ctx = ctx
 	entry.note = { ...entry.note, x: cx, y: cy }
 	entry.dirty = true
 	entry.version++
 	entry.lastTouch = now
-	publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', entry.note)
+	publishTransientToEveryScope(ctx, TOPICS.notes(boardId), 'updated', entry.note)
 })
 
 /**

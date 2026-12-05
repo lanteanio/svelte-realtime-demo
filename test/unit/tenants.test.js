@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getPlatform, setCronPlatform } from 'svelte-realtime/server'
-import { DEMO_TENANTS, isDemoTenant, publishToEveryScope } from '../../src/lib/server/tenants.js'
+import { DEMO_TENANTS, isDemoTenant, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 function recordingCtx(tenantId = null) {
 	const calls = []
+	const wireCalls = []
 	return {
 		calls,
+		wireCalls,
 		tenantId,
 		publish: (...args) => { calls.push({ scope: tenantId, args }) },
+		platform: { publish: (...args) => { wireCalls.push(args) } },
 		tenant: (id) => ({ publish: (...args) => { calls.push({ scope: id, args }) } })
 	}
 }
@@ -46,6 +49,51 @@ test('a tenant writer reaches the public scope and both tenants exactly once', (
 			args: ['demos:ticker', 'created', data, options]
 		})))
 	}
+})
+
+test('transient movement replays only the public writer and sends unsequenced tenant copies', () => {
+	const ctx = recordingCtx()
+	const data = { id: 'note', x: 40, y: 50 }
+	const options = { compress: false }
+	publishTransientToEveryScope(ctx, 'board:notes', 'updated', data, options)
+	assert.deepEqual(ctx.calls, [{ scope: null, args: ['board:notes', 'updated', data, options] }])
+	assert.deepEqual(ctx.wireCalls, ['acme', 'globex'].map(tenant => [
+		`@t/${tenant}/board:notes`, 'updated', data, { compress: false, seq: false }
+	]))
+	assert.equal(options.seq, undefined, 'the writer options are not mutated')
+})
+
+test('transient movement from a tenant replays only that tenant and bypasses replay elsewhere', () => {
+	const ctx = recordingCtx('acme')
+	const data = { id: 'note', x: 40, y: 50 }
+	publishTransientToEveryScope(ctx, 'board:notes', 'updated', data)
+	assert.deepEqual(ctx.calls, [{ scope: 'acme', args: ['board:notes', 'updated', data, undefined] }])
+	assert.deepEqual(ctx.wireCalls, [
+		['board:notes', 'updated', data, { seq: false }],
+		['@t/globex/board:notes', 'updated', data, { seq: false }]
+	])
+})
+
+test('settling a public drag replays the latest value into both tenant scopes only', () => {
+	const ctx = recordingCtx()
+	const data = { id: 'note', x: 400, y: 500 }
+	publishToOtherScopes(ctx, 'board:notes', 'updated', data)
+	assert.deepEqual(ctx.calls, ['acme', 'globex'].map(scope => ({
+		scope, args: ['board:notes', 'updated', data, undefined]
+	})))
+	assert.deepEqual(ctx.wireCalls, [])
+})
+
+test('settling a tenant drag replays public and the other tenant without duplicating the writer', (t) => {
+	const previousPlatform = getPlatform()
+	t.after(() => setCronPlatform(/** @type {any} */ (previousPlatform)))
+	const ctx = recordingCtx('acme')
+	const data = { id: 'note', x: 400, y: 500 }
+	setCronPlatform(/** @type {any} */ ({ publish: (...args) => { ctx.calls.push({ scope: null, args }) } }))
+	publishToOtherScopes(ctx, 'board:notes', 'updated', data)
+	assert.deepEqual(ctx.calls, [null, 'globex'].map(scope => ({
+		scope, args: ['board:notes', 'updated', data, undefined]
+	})))
 })
 
 test('the tenant list is fixed and only its members are tenants', () => {

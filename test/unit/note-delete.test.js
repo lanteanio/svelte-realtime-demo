@@ -4,11 +4,11 @@ import test from 'node:test'
 import { parseAst } from 'vite'
 import { BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
-import { DEMO_TENANTS, publishToEveryScope } from '../../src/lib/server/tenants.js'
+import { DEMO_TENANTS, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers(overrides = {}) {
 	let row = { note_id: 'note', board_id: 'board', content: 'Saved', x: 10, y: 20, color: '#fef08a', creator_name: 'Visitor', z_index: 0 }
-	const calls = { reads: 0, writes: [], snapshots: [], published: [] }
+	const calls = { reads: 0, writes: [], snapshots: [], published: [], deliveries: [] }
 	let flush
 	let removalFails = false
 	let updateBehavior
@@ -21,7 +21,7 @@ async function handlers(overrides = {}) {
 	})
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const deps = {
-		live, LiveError, BOARD_WINDOW_EVENTS, DEMO_TENANTS, publishToEveryScope,
+		live, LiveError, BOARD_WINDOW_EVENTS, DEMO_TENANTS, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope,
 		boardWrite: async write => await write(), boardOwnerBinding: ctx => ({ ownerId: ctx.user.id }),
 		listNotes: async () => row ? [row] : [],
 		dbGetNote: async () => { calls.reads++; return row ? { ...row } : null },
@@ -67,8 +67,19 @@ async function handlers(overrides = {}) {
 		ctx: {
 			user: { id: 'actor', name: 'Visitor' },
 			shed: () => false,
-			publish: (topic, event, data) => calls.published.push([topic, event, data]),
-			tenant: () => ({ publish() {} })
+			publish: (topic, event, data, options) => {
+				calls.published.push([topic, event, data])
+				calls.deliveries.push({ scope: null, topic, event, data, options })
+			},
+			platform: {
+				publish: (topic, event, data, options) => {
+					const scope = topic.match(/^@t\/([^/]+)\//)?.[1] ?? null
+					calls.deliveries.push({ scope, topic, event, data, options })
+				}
+			},
+			tenant: (scope) => ({ publish: (topic, event, data, options) => {
+				calls.deliveries.push({ scope, topic, event, data, options })
+			} })
 		}
 	}
 }
@@ -97,6 +108,30 @@ test('a failed deletion leaves the buffered entry available for subsequent movem
 	assert.equal(h.calls.reads, reads, 'failed deletion must restore the detached cache entry')
 	await h.flush()
 	assert.deepEqual(h.calls.writes.at(-1), { x: 500, y: 360 })
+})
+
+test('movement sends full-rate transient copies and replays the final position once into the other scopes', async (t) => {
+	let now = 1000
+	t.mock.method(Date, 'now', () => now)
+	const h = await handlers()
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	await h.module.moveNote(h.ctx, 'board', 'note', 420, 330)
+	assert.equal(h.calls.deliveries.length, 6)
+	assert.deepEqual(h.calls.deliveries.filter(call => call.scope === null).map(call => call.options), [undefined, undefined])
+	assert.equal(h.calls.deliveries.filter(call => call.scope !== null).every(call => call.options?.seq === false), true)
+
+	await h.flush()
+	assert.equal(h.calls.deliveries.length, 6, 'an active drag adds no periodic publishes')
+	now += 100
+	await h.flush()
+	assert.deepEqual(h.calls.deliveries.slice(-2).map(call => ({
+		scope: call.scope, x: call.data.x, y: call.data.y, options: call.options
+	})), [
+		{ scope: 'acme', x: 420, y: 330, options: undefined },
+		{ scope: 'globex', x: 420, y: 330, options: undefined }
+	])
+	await h.flush()
+	assert.equal(h.calls.deliveries.length, 8, 'a settled drag does not publish again')
 })
 
 test('deletion waits for an in-flight position write before snapshotting', async () => {
@@ -134,7 +169,7 @@ test('hydration and each arrangement publish only visible notes and flush only t
 		cascadeColumns: groups => [...groups].flat().map(note => ({ note_id: note.note_id, x: 0, y: 0 })),
 		reconcileBatchPosition: (_entry, _version, fresh) => fresh
 	})
-	const ctx = { ...h.ctx, platform: { publishBatched: batch => messages.push(batch) } }
+	const ctx = { ...h.ctx, platform: { ...h.ctx.platform, publishBatched: batch => messages.push(batch) } }
 	assert.deepEqual((await h.module.notes(ctx, 'a')).map(note => note.note_id), ['n0', 'n1'])
 	for (const arrange of [h.module.tidyNotes, h.module.rearrangeNotes, h.module.shuffleNotes, h.module.groupByAuthor]) {
 		await h.module.moveNote(ctx, 'b', 'n2', 30, 40)
