@@ -98,7 +98,10 @@ try {
 
 			const tierEnv = project === 'field' ? { FIELD_PERFORMANCE_COLLECTION: '1' } : {}
 			const targets = await startProjectReplicas(project, Number(clusterReplicas), {
-				freePort, startApp: (port) => startApp(port, tierEnv)
+				freePort, startApp: (port) => startApp(port, {
+					...tierEnv,
+					SRD_LOCAL_E2E_SESSION_RENEWAL: project === 'main' ? '1' : '0'
+				})
 			})
 
 			await waitForCronWarmup()

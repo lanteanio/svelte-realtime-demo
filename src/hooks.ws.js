@@ -77,7 +77,9 @@ let stopChatRoomRenewal = () => {}
 
 const sessionRenewal = createSessionRenewal({
 	lookup: lookupSession,
-	intervalMs: import.meta.env.DEMO_SESSION_RENEWAL_MS,
+	intervalMs: import.meta.env.DEMO_LOCAL_SESSION_RENEWAL && process.env.SRD_LOCAL_E2E_SESSION_RENEWAL === '1'
+		? 5_000
+		: undefined,
 	expire(ws) {
 		// Let an in-flight erasure send its reply and its own terminal close.
 		bestEffort('expired identity close', () => {

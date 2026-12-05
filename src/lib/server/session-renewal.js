@@ -9,10 +9,10 @@ const MAX_PER_TICK = 32
  * @param {{
  *   lookup: (sessionId: string) => Promise<object | null>,
  *   expire: (ws: any) => void,
- *   intervalMs: number
+ *   intervalMs?: number
  * }} options
  */
-export function createSessionRenewal({ lookup, expire, intervalMs }) {
+export function createSessionRenewal({ lookup, expire, intervalMs = 20 * 60 * 1000 }) {
 	/** @type {Map<string, { sockets: Set<any>, due: number }>} */
 	const sessions = new Map()
 	/** @type {ReturnType<typeof setInterval> | undefined} */

@@ -22,9 +22,8 @@ export function websocketSourceLimit(env = process.env) {
 	return localLoadBuild(env) ? LOCAL_CONNECTIONS : 80
 }
 
-export function sessionRenewalInterval(env = process.env) {
-	if (localLoadBuild(env) && env.SRD_LOCAL_E2E_SESSION_RENEWAL === '1') return 5_000
-	return 20 * 60 * 1000
+export function localSessionRenewalBuild(env = process.env) {
+	return localLoadBuild(env) && env.SRD_LOCAL_E2E_SESSION_RENEWAL === '1'
 }
 
 export function websocketAdmission(env = process.env) {

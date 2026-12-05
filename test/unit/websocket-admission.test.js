@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sessionRenewalInterval, websocketAdmission, websocketSourceLimit } from '../../scripts/websocket-admission.mjs'
+import { localSessionRenewalBuild, websocketAdmission, websocketSourceLimit } from '../../scripts/websocket-admission.mjs'
 import { createUpgradeAdmission } from '../../node_modules/svelte-adapter-uws/src/runtime/utils/upgrade-admission.js'
 import { createSourceCapacity } from '../../src/lib/server/ws-source-capacity.js'
 import { sourceAddressBucket } from '../../src/lib/server/rpc-budget-key.js'
@@ -21,10 +21,10 @@ test('local load tests have a separate finite socket budget', () => {
 	assert.equal(config.upgradeRateLimit, 0)
 	assert.equal(config.upgradeAdmission.maxConnections, 12000)
 	assert.equal(websocketSourceLimit(env), 12000)
-	assert.equal(sessionRenewalInterval(env), 20 * 60 * 1000)
+	assert.equal(localSessionRenewalBuild(env), false)
 	const shortcut = { ...env, SRD_LOCAL_E2E_SESSION_RENEWAL: '1' }
-	assert.equal(sessionRenewalInterval(shortcut), 5_000)
-	assert.equal(sessionRenewalInterval({ ...shortcut, BUILD_OUT_DIR: 'build' }), 20 * 60 * 1000)
+	assert.equal(localSessionRenewalBuild(shortcut), true)
+	assert.equal(localSessionRenewalBuild({ ...shortcut, BUILD_OUT_DIR: 'build' }), false)
 })
 
 test('sequential completed handshakes still hold the deployment connection ceiling', () => {
