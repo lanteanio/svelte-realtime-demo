@@ -1,11 +1,12 @@
 import { expect } from '@playwright/test'
-import { waitForWS } from './helpers.js'
+import { waitForWS, watchWire } from './helpers.js'
 
 export function freshTableId() {
 	return String(1_000_000 + Math.floor(Math.random() * 8_000_000))
 }
 
 export async function openLobbies(page, target = '/demos/lobbies') {
+	watchWire(page)
 	await page.goto(target)
 	await waitForWS(page)
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Lobbies: browse, own, share')

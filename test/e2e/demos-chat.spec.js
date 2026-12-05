@@ -81,17 +81,21 @@ test.describe('/demos/chat picker', () => {
 		const member = await ctxB.newPage()
 		const otherMember = await ctxC.newPage()
 		try {
+			// The separate navigation case uses General. Start from an untouched room.
 			await lobby.goto('/demos/chat')
 			await waitForWS(lobby)
-			await expect(lobby.getByTestId('room-count-general')).toHaveText('0 in the room')
-			await member.goto('/demos/chat/general')
+			const count = lobby.getByTestId('room-count-random')
+			await expect(count).toHaveText('0 in the room')
+			await member.goto('/demos/chat/random')
 			await waitForWS(member)
-			await expect(lobby.getByTestId('room-count-general')).toHaveText('1 in the room')
-			await otherMember.goto('/demos/chat/general')
+			await expect(count).toHaveText('1 in the room')
+			await otherMember.goto('/demos/chat/random')
 			await waitForWS(otherMember)
-			await expect(lobby.getByTestId('room-count-general')).toHaveText('2 in the room')
+			await expect(count).toHaveText('2 in the room')
 			await ctxB.close()
-			await expect(lobby.getByTestId('room-count-general')).toHaveText('1 in the room')
+			await expect(count).toHaveText('1 in the room')
+			await ctxC.close()
+			await expect(count).toHaveText('0 in the room')
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxC.close()])
 		}

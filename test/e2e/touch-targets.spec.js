@@ -326,7 +326,7 @@ test('controls rendered after hydration meet the touch floor and drawn sizes', a
 				).toBe(true)
 				const refused = wire.rpcs
 					.filter((call) => call.id !== undefined && call.ok === false && !(route === '/demos/denials' && call.code === 'FORBIDDEN'))
-					.map((call) => `${call.rpc}:${call.code ?? 'ERROR'}`)
+					.map(({ rpc, code, error }) => ({ rpc, code, error }))
 				expect(refused, `${route}: hydrated pass must not hit unexpected RPC refusals`).toEqual([])
 
 				const found = await measureControls(page)
