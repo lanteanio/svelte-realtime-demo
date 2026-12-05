@@ -80,6 +80,11 @@
 		}
 	}
 
+	function onPointerCancel() {
+		dragging = false
+		pendingMove = null
+	}
+
 	// --- Edit handling ---
 
 	function startEditing() {
@@ -177,6 +182,7 @@
 	onpointerdown={onPointerDown}
 	onpointermove={onPointerMove}
 	onpointerup={onPointerUp}
+	onpointercancel={onPointerCancel}
 	onkeydown={onNoteKeyDown}
 	ondblclick={(e) => { e.stopPropagation(); startEditing() }}
 >
@@ -193,7 +199,8 @@
 				onkeydown={onEditorKey}
 			></textarea>
 		{:else}
-			<p class="text-sm whitespace-pre-wrap break-words min-h-8 max-h-36 overflow-y-auto"
+			<!-- Text can scroll vertically while horizontal touch movement drags the note. -->
+			<p class="text-sm whitespace-pre-wrap break-words min-h-8 max-h-36 overflow-y-auto touch-pan-y"
 			>{note.content || 'Double-click to edit'}</p>
 		{/if}
 	</div>

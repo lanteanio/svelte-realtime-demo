@@ -1,163 +1,86 @@
-// @ts-check
-import { test, expect, devices } from '@playwright/test';
-import { waitForWS } from './helpers.js';
+import { devices, expect, test } from '@playwright/test';
+import { getNotes, waitForBoardReady, waitForWS } from './helpers.js';
 
-// Use iPhone 13 profile for realistic mobile viewport + touch
-const iPhone = devices['iPhone 13'];
+test.use({ ...devices['iPhone 13'] });
 
-test.use({
-	...iPhone,
-});
+async function openTouchBoard(page, name) {
+	await page.goto('/');
+	await waitForWS(page);
+	await page.getByPlaceholder('New board name...').fill(`${name} ${Date.now()}`);
+	await page.getByRole('button', { name: 'Create', exact: true }).tap();
+	await page.waitForURL(/\/board\//, { timeout: 15_000 });
+	await waitForBoardReady(page);
+}
+
+async function createTouchNote(page) {
+	const canvas = await page.getByTestId('board-canvas').boundingBox();
+	if (!canvas) throw new Error('Canvas not found');
+	const x = canvas.x + 100;
+	const y = canvas.y + 110;
+	await page.touchscreen.tap(x, y);
+	await page.touchscreen.tap(x, y);
+	const draft = page.getByRole('form', { name: 'New note draft' });
+	const text = draft.getByRole('textbox', { name: 'New note text' });
+	await expect(text).toBeFocused();
+	await text.fill('Written by touch');
+	await draft.getByRole('button', { name: 'Save note' }).tap();
+	await expect(draft).toHaveCount(0);
+	const notes = getNotes(page);
+	await expect(notes).toHaveCount(1);
+	await expect(notes.getByText('Written by touch', { exact: true })).toBeVisible();
+	return notes;
+}
 
 test.describe('Mobile Touch', () => {
 	test('can create a board and navigate to it', async ({ page }) => {
-		await page.goto('/');
-		await waitForWS(page);
-		await page.getByPlaceholder('New board name...').fill(`Mobile ${Date.now()}`);
-		await page.getByRole('button', { name: 'Create' }).tap();
-		await page.waitForURL(/\/board\//, { timeout: 15000 });
-		expect(page.url()).toContain('/board/');
+		await openTouchBoard(page, 'Mobile');
+		await expect(page.getByRole('heading', { name: /^Mobile /, level: 1 })).toBeVisible();
 	});
 
 	test('navbar shows "Demo" on mobile width', async ({ page }) => {
 		await page.goto('/');
-		// On mobile, the short title should be visible
-		const shortTitle = page.locator('.sm\\:hidden', { hasText: 'Demo' });
-		await expect(shortTitle).toBeVisible();
+		await expect(page.locator('.sm\\:hidden', { hasText: 'Demo' })).toBeVisible();
 	});
 
 	test('can create a note with double-tap', async ({ page }) => {
-		await page.goto('/');
-		await waitForWS(page);
-		await page.getByPlaceholder('New board name...').fill(`Touch ${Date.now()}`);
-		await page.getByRole('button', { name: 'Create' }).tap();
-		await page.waitForURL(/\/board\//, { timeout: 15000 });
-		await page.waitForTimeout(1000);
-
-		// Double-tap the canvas to create a note
-		const canvas = page.getByTestId('board-canvas');
-		const box = await canvas.boundingBox();
-		if (!box) throw new Error('Canvas not found');
-
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.waitForTimeout(1000);
-
-		const notes = page.locator('.absolute.w-52');
-		expect(await notes.count()).toBeGreaterThanOrEqual(1);
+		await openTouchBoard(page, 'Touch');
+		await createTouchNote(page);
 	});
 
 	test('can drag a note with touch', async ({ page }) => {
-		await page.goto('/');
-		await waitForWS(page);
-		await page.getByPlaceholder('New board name...').fill(`Drag ${Date.now()}`);
-		await page.getByRole('button', { name: 'Create' }).tap();
-		await page.waitForURL(/\/board\//, { timeout: 15000 });
-		await page.waitForTimeout(1000);
+		await openTouchBoard(page, 'Drag');
+		const note = await createTouchNote(page);
+		const box = await note.boundingBox();
+		if (!box) throw new Error('Note not found');
+		const left = () => note.evaluate((element) => Number.parseFloat(element.style.left));
+		const before = await left();
+		const x = box.x + 24;
+		const y = box.y + 24;
 
-		// Create a note first
-		const canvas = page.getByTestId('board-canvas');
-		const box = await canvas.boundingBox();
-		if (!box) throw new Error('Canvas not found');
-
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.waitForTimeout(1000);
-
-		const note = page.locator('.absolute.w-52').first();
-		const noteBefore = await note.boundingBox();
-		if (!noteBefore) throw new Error('Note not found');
-
-		// Drag the note 100px to the right using touch
-		const startX = noteBefore.x + noteBefore.width / 2;
-		const startY = noteBefore.y + noteBefore.height / 2;
-
-		await page.touchscreen.tap(startX, startY);
-		await page.waitForTimeout(200);
-
-		// Simulate a touch drag
-		await page.evaluate(async ({ sx, sy, ex, ey }) => {
-			const el = document.elementFromPoint(sx, sy);
-			if (!el) return;
-
-			el.dispatchEvent(new PointerEvent('pointerdown', {
-				clientX: sx, clientY: sy, pointerId: 1, pointerType: 'touch',
-				bubbles: true, cancelable: true
-			}));
-
-			// Move in steps for smooth dragging
-			const steps = 10;
-			for (let i = 1; i <= steps; i++) {
-				const x = sx + (ex - sx) * (i / steps);
-				const y = sy + (ey - sy) * (i / steps);
-				el.dispatchEvent(new PointerEvent('pointermove', {
-					clientX: x, clientY: y, pointerId: 1, pointerType: 'touch',
-					bubbles: true, cancelable: true
-				}));
-				await new Promise(r => setTimeout(r, 16));
+		// Chromium creates an active pointer from touch input, so the note can capture it.
+		const touch = await page.context().newCDPSession(page);
+		try {
+			await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+			for (let offset = 10; offset <= 100; offset += 10) {
+				await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + offset, y }] });
 			}
-
-			el.dispatchEvent(new PointerEvent('pointerup', {
-				clientX: ex, clientY: ey, pointerId: 1, pointerType: 'touch',
-				bubbles: true, cancelable: true
-			}));
-		}, { sx: startX, sy: startY, ex: startX + 100, ey: startY });
-
-		await page.waitForTimeout(500);
-
-		const noteAfter = await note.boundingBox();
-		if (!noteAfter) throw new Error('Note disappeared after drag');
-
-		// The note should have moved at least 50px to the right
-		expect(noteAfter.x).toBeGreaterThan(noteBefore.x + 50);
+			await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		} finally {
+			await touch.detach();
+		}
+		await expect.poll(left).toBeGreaterThanOrEqual(before + 90);
 	});
 
 	test('note controls are visible on mobile without hover', async ({ page }) => {
-		await page.goto('/');
-		await waitForWS(page);
-		await page.getByPlaceholder('New board name...').fill(`Controls ${Date.now()}`);
-		await page.getByRole('button', { name: 'Create' }).tap();
-		await page.waitForURL(/\/board\//, { timeout: 15000 });
-		await page.waitForTimeout(1000);
-
-		// Create a note
-		const canvas = page.getByTestId('board-canvas');
-		const box = await canvas.boundingBox();
-		if (!box) throw new Error('Canvas not found');
-
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.waitForTimeout(1000);
-
-		// On mobile, the delete button should be visible without hover
-		const deleteBtn = page.locator('[aria-label="Delete note"]').first();
-		await expect(deleteBtn).toBeVisible();
+		await openTouchBoard(page, 'Controls');
+		const note = await createTouchNote(page);
+		await expect(note.getByRole('button', { name: 'Delete note' })).toBeVisible();
 	});
 
 	test('can delete a note on mobile', async ({ page }) => {
-		await page.goto('/');
-		await waitForWS(page);
-		await page.getByPlaceholder('New board name...').fill(`Delete ${Date.now()}`);
-		await page.getByRole('button', { name: 'Create' }).tap();
-		await page.waitForURL(/\/board\//, { timeout: 15000 });
-		await page.waitForTimeout(1000);
-
-		// Create a note
-		const canvas = page.getByTestId('board-canvas');
-		const box = await canvas.boundingBox();
-		if (!box) throw new Error('Canvas not found');
-
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.touchscreen.tap(box.x + 150, box.y + 150);
-		await page.waitForTimeout(1000);
-
-		const notes = page.locator('.absolute.w-52');
-		expect(await notes.count()).toBe(1);
-
-		// Tap the delete button (visible on mobile)
-		await page.locator('[aria-label="Delete note"]').first().tap();
-		await page.waitForTimeout(500);
-
-		expect(await notes.count()).toBe(0);
+		await openTouchBoard(page, 'Delete');
+		const note = await createTouchNote(page);
+		await note.getByRole('button', { name: 'Delete note' }).tap();
+		await expect(note).toHaveCount(0);
 	});
 });
