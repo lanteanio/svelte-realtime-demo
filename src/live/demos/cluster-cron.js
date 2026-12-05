@@ -48,6 +48,18 @@ const TICK_CAP = 30
 const TICKS_KEY = 'demos:cluster-cron:ticks'
 const TICK_COUNT_KEY = 'demos:cluster-cron:count'
 
+// Allocate the sequence and persist the tick in one Redis operation. A
+// disconnect after a standalone INCR would leave a hole in the recent log.
+const RECORD_TICK = `
+local cap = tonumber(ARGV[2])
+local entry = cjson.decode(ARGV[1])
+entry.seq = redis.call('INCR', KEYS[1])
+redis.call('RPUSH', KEYS[2], cjson.encode(entry))
+local evicted = redis.call('LRANGE', KEYS[2], 0, -(cap + 1))
+redis.call('LTRIM', KEYS[2], -cap, -1)
+return {entry.seq, evicted}
+`
+
 async function readTickCount() {
 	const v = await redis.redis.get(TICK_COUNT_KEY)
 	if (v === null) return 0
@@ -105,7 +117,7 @@ export const clusterTicks = live.stream(
  * the latest entry's instanceId to highlight which worker is currently
  * the leader.
  *
- * INCR + RPUSH are atomic across replicas, so a leader handover (lease
+ * Sequence allocation and append are atomic across replicas, so a leader handover (lease
  * expiry on the old leader, acquisition by a sibling) produces a
  * continuous sequence rather than rebasing the count to zero. Eviction
  * via LTRIM bounds the list at TICK_CAP and publishes 'deleted' for
@@ -115,29 +127,19 @@ export const clusterTicks = live.stream(
  * in src/hooks.ws.js init.
  */
 export const cronTick = live.cron('* * * * * *', TOPICS.demoClusterCronTick, async (ctx) => {
-	const tickCount = await redis.redis.incr(TICK_COUNT_KEY)
-	const entry = {
+	const stamp = {
 		id: crypto.randomUUID(),
 		instanceId: leader.instanceId,
-		ts: Date.now(),
-		seq: tickCount
+		ts: Date.now()
 	}
-	const raw = JSON.stringify(entry)
-	// RPUSH adds at the end (newest last); LRANGE 0 -(TICK_CAP+1)
-	// captures the front entries that the subsequent LTRIM -TICK_CAP -1
-	// will drop. When length <= TICK_CAP the LRANGE returns empty and
-	// the LTRIM is a no-op.
-	const pipeline = redis.redis.multi()
-	pipeline.rpush(TICKS_KEY, raw)
-	pipeline.lrange(TICKS_KEY, 0, -(TICK_CAP + 1))
-	pipeline.ltrim(TICKS_KEY, -TICK_CAP, -1)
-	const results = await pipeline.exec()
-	const evicted = /** @type {string[]} */ (results?.[1]?.[1] ?? [])
+	const [seq, evicted] = /** @type {[number, string[]]} */ (await redis.redis.eval(
+		RECORD_TICK, 2, TICK_COUNT_KEY, TICKS_KEY, JSON.stringify(stamp), TICK_CAP
+	))
 	for (const evictedRaw of evicted) {
 		try {
 			const dropped = JSON.parse(evictedRaw)
 			publishToEveryScope(ctx, TOPICS.demoClusterCronTick, 'deleted', { id: dropped.id })
 		} catch { /* corrupt entry already evicted */ }
 	}
-	publishToEveryScope(ctx, TOPICS.demoClusterCronTick, 'created', entry)
+	publishToEveryScope(ctx, TOPICS.demoClusterCronTick, 'created', { ...stamp, seq })
 })
