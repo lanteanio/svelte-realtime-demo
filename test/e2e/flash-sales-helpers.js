@@ -1,10 +1,13 @@
+import { expect } from '@playwright/test'
 import { waitForData, waitForWS, watchWire } from './helpers.js'
 
 export const PRODUCT_STREAM = 'demos/flash-sales/productList'
 
 export async function confirmSaleReset(page) {
 	await page.getByTestId('reset').click()
-	await page.getByTestId('reset-confirm').click()
+	const confirm = page.getByTestId('reset-confirm')
+	await confirm.click()
+	await expect(confirm).toBeHidden()
 }
 
 export async function openSale(page) {

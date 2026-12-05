@@ -198,6 +198,28 @@ test.describe('/demos/flash-sales', () => {
 		await expect(page.getByTestId('sales-empty')).toBeVisible()
 	})
 
+	test('a pending reset disables the stress control until the server answers', async ({ page }) => {
+		let releaseReset
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			const server = socket.connectToServer()
+			socket.onMessage((frame) => {
+				if (!releaseReset && String(frame).includes('"demos/flash-sales/resetSale"')) {
+					releaseReset = () => server.send(frame)
+					return
+				}
+				server.send(frame)
+			})
+		})
+		await openSale(page)
+		await page.getByTestId('reset').click()
+		await page.getByTestId('reset-confirm').click()
+		await expect.poll(() => typeof releaseReset).toBe('function')
+		await expect(page.getByTestId('stress-go')).toBeDisabled()
+		releaseReset()
+		await expect(page.getByTestId('reset-confirm')).toBeHidden()
+		await expect(page.getByTestId('stress-go')).toBeEnabled()
+	})
+
 	test('stress tally conserves all 25 calls, surfaces lock timeouts, and never oversells', async ({ page }) => {
 		test.setTimeout(35_000)
 		await reset(page)

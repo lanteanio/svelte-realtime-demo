@@ -158,7 +158,7 @@
 	let stressResult = $state(/** @type {{ ok: number, soldOut: number, lockTimeout: number, other: number } | null} */ (null))
 
 	async function handleStress() {
-		if (stressBusy) return
+		if (stressBusy || confirmReset || resetting) return
 		stressBusy = true
 		const target = stressTarget
 		const n = Math.max(1, Math.min(200, Math.floor(stressCount)))
@@ -226,7 +226,7 @@
 	let confirmReset = $state(false)
 	let resetError = $state('')
 	async function handleReset() {
-		if (resetting) return
+		if (resetting || stressBusy) return
 		resetting = true
 		resetError = ''
 		try {
@@ -413,11 +413,11 @@
 					<span class="opacity-70 text-xs">Count ({stressCount})</span>
 					<input type="range" class="range range-sm" min="1" max="50" step="1" bind:value={stressCount} disabled={stressBusy} data-testid="stress-count" />
 				</label>
-				<button class="btn btn-sm btn-warning" onclick={handleStress} disabled={stressBusy || productsList.length === 0} data-testid="stress-go">
+				<button class="btn btn-sm btn-warning" onclick={handleStress} disabled={stressBusy || confirmReset || resetting || productsList.length === 0} data-testid="stress-go">
 					{stressBusy ? 'Running...' : `Spam ${stressCount} buys`}
 				</button>
 				<!-- Page-scoped reset, so its label owns its real blast radius. -->
-				<button class="btn btn-sm btn-outline btn-error ml-auto" onclick={() => { confirmReset = true; resetError = '' }} disabled={confirmReset} data-testid="reset">
+				<button class="btn btn-sm btn-outline btn-error ml-auto" onclick={() => { confirmReset = true; resetError = '' }} disabled={confirmReset || stressBusy} data-testid="reset">
 					Reset demo (stock + coupons)
 				</button>
 			</div>
