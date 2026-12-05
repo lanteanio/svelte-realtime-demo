@@ -15,7 +15,7 @@
  */
 
 import pg from 'pg'
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { runWithAdvisoryLock } from '$lib/server/advisory-lock'
 import { boundedIntEnv } from '$lib/server/env-int'
 import { assertNoteCoords } from '$lib/server/note-bounds'

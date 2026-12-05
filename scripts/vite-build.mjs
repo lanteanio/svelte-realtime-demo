@@ -12,7 +12,7 @@ export function buildEnvironment(base) {
 		// has not provided the real runtime secret. Production startup still
 		// reads its own environment.
 		DEMO_NEWS_WEBHOOK_SECRET: base.DEMO_NEWS_WEBHOOK_SECRET || 'build-analysis-only',
-		// Pinned HERE, once per build invocation, because svelte.config.js may be
+		// Pinned HERE, once per build invocation, because kit.config.js may be
 		// evaluated more than once inside a single vite build - and kit's default
 		// for version.name is Date.now() at config evaluation. The client bundle
 		// compiles its payload access to globalThis.__sveltekit_<hash(version.name)>

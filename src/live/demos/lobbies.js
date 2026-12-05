@@ -21,7 +21,7 @@
  */
 
 import { live, shortCodes, LiveError } from 'svelte-realtime/server'
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { TOPICS } from '$lib/server/topics'
 
 const codes = shortCodes({

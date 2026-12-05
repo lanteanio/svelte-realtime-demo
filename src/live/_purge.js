@@ -65,7 +65,7 @@
 // whose "every authenticated WS can invoke any handler" wording does not apply
 // to a cron-only module. There are no RPCs to guard.
 import { live } from 'svelte-realtime/server'
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { TOPICS } from '$lib/server/topics'
 import { purge as purgeChat } from '$live/demos/chat'
 import { purge as purgeNotifications } from '$live/demos/notifications'

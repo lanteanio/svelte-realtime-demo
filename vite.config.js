@@ -12,9 +12,12 @@ import tailwindcss from '@tailwindcss/vite'
 import uws from 'svelte-adapter-uws/vite'
 import realtime from 'svelte-realtime/vite'
 import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
+import kitConfig from './kit.config.js'
 import { localSessionRenewalBuild, websocketSourceLimit } from './scripts/websocket-admission.mjs'
 
 export default defineConfig({
+	resolve: { alias: { '$lib': fileURLToPath(new URL('./src/lib', import.meta.url)) } },
 	define: {
 		'import.meta.env.DEMO_WS_SOURCE_CONNECTIONS': JSON.stringify(websocketSourceLimit()),
 		'import.meta.env.DEMO_LOCAL_SESSION_RENEWAL': JSON.stringify(localSessionRenewalBuild())
@@ -45,7 +48,7 @@ export default defineConfig({
 		sourcemap: false
 	},
 	plugins: [
-		sveltekit(),
+		sveltekit(kitConfig),
 		tailwindcss(),
 		uws(),
 		realtime(),

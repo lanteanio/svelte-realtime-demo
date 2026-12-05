@@ -4,7 +4,7 @@
  * strings never leave this module.
  */
 
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { databasePool } from '$lib/server/db'
 import { breaker, redis } from '$lib/server/redis'
 import { boundedIntEnv } from '$lib/server/env-int'

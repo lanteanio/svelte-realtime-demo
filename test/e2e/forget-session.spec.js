@@ -84,9 +84,9 @@ test.describe('forget me ends the session', () => {
 				expect(setTenant.status()).toBe(400)
 
 				// The page drops the dead cookie; a live one is refused.
-				const live = await request.delete(new URL('/demos/forget/session', baseURL).href, { headers: { Cookie: strangerCookie } })
+				const live = await request.delete(new URL('/demos/forget/session', baseURL).href, { headers: { Cookie: strangerCookie, Origin: new URL(baseURL).origin } })
 				expect(live.status()).toBe(409)
-				const dead = await request.delete(new URL('/demos/forget/session', baseURL).href, { headers: { Cookie: cookie } })
+				const dead = await request.delete(new URL('/demos/forget/session', baseURL).href, { headers: { Cookie: cookie, Origin: new URL(baseURL).origin } })
 				expect(dead.status()).toBe(204)
 				const expired = [dead.headers()['set-cookie'] ?? ''].flat().join('\n')
 				expect(expired).toMatch(/^identity=;/m)

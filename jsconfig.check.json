@@ -1,9 +1,8 @@
 {
 	"extends": "./jsconfig.json",
-	"files": [".svelte-kit/ambient.d.ts", ".svelte-kit/env.d.ts"],
 	"include": [
 		"playwright.config.js",
-		"svelte.config.js",
+		"kit.config.js",
 		"vite.config.js",
 		"scripts/**/*.mjs",
 		"src/lib/server/advisory-lock.js",

@@ -397,10 +397,13 @@ test.describe('home + gallery', () => {
 			if (!inner) return []
 			// Split on top-level commas only: colour functions carry their own.
 			const parts = inner[1].split(/,(?![^(]*\))/).map((part) => part.trim())
-			const direction = parts[0].startsWith('to ') ? parts.shift() : 'to bottom'
+			// Optimizers may serialize the same horizontal axis as a CSS angle.
+			const direction = parts.shift()
+			const rightward = direction === 'to right' || direction === '90deg'
+			if (!rightward && !['to left', '270deg', '-90deg'].includes(direction)) return []
 			const clear = (stop) => /transparent|rgba\([^)]*,\s*0\s*\)/.test(stop)
-			const startEdge = direction === 'to right' ? 'left' : 'right'
-			const endEdge = direction === 'to right' ? 'right' : 'left'
+			const startEdge = rightward ? 'left' : 'right'
+			const endEdge = rightward ? 'right' : 'left'
 			const edges = []
 			if (clear(parts[0])) edges.push(startEdge)
 			if (clear(parts[parts.length - 1])) edges.push(endEdge)

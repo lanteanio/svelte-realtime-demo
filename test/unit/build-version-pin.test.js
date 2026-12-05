@@ -23,7 +23,7 @@ import { buildEnvironment, viteBuild } from '../../scripts/vite-build.mjs'
 // without that, the second read is the first one wearing a disguise and the
 // test cannot fail.
 
-const configHref = new URL('../../svelte.config.js', import.meta.url).href
+const configHref = new URL('../../kit.config.js', import.meta.url).href
 const buildScript = fileURLToPath(new URL('../../scripts/build.mjs', import.meta.url))
 let evaluation = 0
 
@@ -32,7 +32,7 @@ async function versionsUnder(version) {
 	try {
 		const first = (await import(`${configHref}?evaluation=${++evaluation}`)).default
 		const second = (await import(`${configHref}?evaluation=${++evaluation}`)).default
-		return [first.kit.version.name, second.kit.version.name]
+		return [first.version.name, second.version.name]
 	} finally {
 		delete process.env.SRD_BUILD_VERSION
 	}
@@ -1168,7 +1168,7 @@ test('a build under a version the operator supplied is checked as well', QUICK, 
 test('a build in which the check finds no version hash fails', QUICK, () => {
 	const run = runBuildScript({ SRD_TEST_NO_OUTPUT: '1' })
 	assert.equal(run.status, 1, 'scripts/build.mjs must fail a build the check found nothing in')
-	assert.match(run.stderr, /^build check failed: no version_hash: "<hash>" found in the \.js files under /m)
+	assert.match(run.stderr, /^build check failed: no hydration version binding found in the \.js files under /m)
 	assert.match(run.stderr, namedUnder(run, 'build', 'server'))
 })
 
@@ -1225,6 +1225,8 @@ test('the build check reads every .js file under each half and nothing else', QU
 		write('client/_app/immutable/chunks/a.js.map', '{"sourcesContent":["globalThis.__sveltekit_zzz999"]}')
 		write('client/_app/version.json', '{"__sveltekit_zzz999":1}')
 		assert.equal(versionHashMismatch(dir), null)
+		write('server/chunks/internal.js', 'const global = "__sveltekit_abc123";')
+		assert.equal(versionHashMismatch(dir), null, 'the SvelteKit 3 server binding must match the browser')
 		write('client/_app/immutable/nodes/b.js', 'globalThis.__sveltekit_def456.data')
 		assert.match(versionHashMismatch(dir) ?? '', /but the client reads __sveltekit_abc123 and __sveltekit_def456,/,
 			'a second client hash in a nested chunk must be found')
@@ -1265,7 +1267,7 @@ test('a version hash spelled like one of kit\'s other names still counts as a ha
 	}
 })
 
-// The `out` the adapter kit will use takes from svelte.config.js, evaluated in
+// The `out` the adapter kit will use takes from kit.config.js, evaluated in
 // a child process under the environment a build gives vite for `env`
 // (buildEnvironment over the parent's environment with BUILD_OUT_DIR removed,
 // NODE_ENV defaulted to production when empty or unset, npm_lifecycle_event
@@ -1290,7 +1292,7 @@ function adapterOptionsUnder(env) {
 		const probe = `process.argv = [process.execPath, ${JSON.stringify(fileURLToPath(new URL('../../node_modules/vite/bin/vite.js', import.meta.url)))}, 'build']\n`
 			+ 'process.execArgv.length = 0\n'
 			+ `const config = (await import(${JSON.stringify(configHref)})).default\n`
-			+ 'console.log(JSON.stringify({ stub: config.kit.adapter?.name === \'stub-adapter\', out: config.kit.adapter?.out ?? null, websocket: config.kit.adapter?.websocket }))'
+			+ 'console.log(JSON.stringify({ stub: config.adapter?.name === \'stub-adapter\', out: config.adapter?.out ?? null, websocket: config.adapter?.websocket }))'
 		/** @type {NodeJS.ProcessEnv} */
 		const childEnv = buildEnvironment({ ...parentEnv, ...env, npm_lifecycle_event: 'build' })
 		childEnv.NODE_ENV ||= 'production'
@@ -1299,7 +1301,7 @@ function adapterOptionsUnder(env) {
 			encoding: 'utf8',
 			timeout: 20_000
 		})
-		assert.equal(result.status, 0, `evaluating svelte.config.js failed: ${result.stderr}`)
+		assert.equal(result.status, 0, `evaluating kit.config.js failed: ${result.stderr}`)
 		const seen = JSON.parse(result.stdout.trim().split('\n').at(-1))
 		assert.ok(seen.stub, 'svelte-adapter-uws must resolve to the stub, or the adapter\'s options cannot be read')
 		return seen
@@ -1308,7 +1310,7 @@ function adapterOptionsUnder(env) {
 	}
 }
 
-test('svelte.config.js hands the adapter the directory buildOutDir names', QUICK, () => {
+test('kit.config.js hands the adapter the directory buildOutDir names', QUICK, () => {
 	// The check is only worth anything on the directory the adapter wrote.
 	// What is checked: with BUILD_OUT_DIR unset, empty and set, the config,
 	// evaluated as adapterOutUnder describes, calls the adapter kit then uses
@@ -1316,7 +1318,7 @@ test('svelte.config.js hands the adapter the directory buildOutDir names', QUICK
 	// buildOutDir names for the same environment.
 	// A config that computes the same directory without buildOutDir passes.
 	// Not looked at: options given to sveltekit() in vite.config.js, which
-	// replace svelte.config.js; anything else a real build sets that the
+	// replace kit.config.js; anything else a real build sets that the
 	// config could read (other npm variables or the importer's identity); and
 	// a config importing a named export of svelte-adapter-uws, which the stub
 	// does not have (the test then fails on the import).
@@ -1371,5 +1373,27 @@ test('the build resolves vite\'s exit code, and 1 for a signal or a spawn failur
 		assert.equal(await viteBuild({ base: {}, spawn: fakeSpawn([], (child) => child.emit('error', new Error('ENOENT'))) }), 1)
 	} finally {
 		console.error = quiet
+	}
+})
+
+test('the module-based hydration contract checks the shipped version, start and payload together', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'kit-module-hydration-'))
+	const write = (target, text) => writeFileSync(join(dir, target), text)
+	try {
+		mkdirSync(join(dir, 'server'), { recursive: true })
+		mkdirSync(join(dir, 'client/_app/immutable/entry'), { recursive: true })
+		write('server/index.js', 'const global = "__sveltekit_3t25";')
+		write('server/manifest.js', 'client:{start:"_app/immutable/entry/start.S.js",app:"_app/immutable/entry/app.A.js",imports:["_app/immutable/entry/payload.P.js"]}')
+		write('client/_app/immutable/entry/start.S.js', 'import {set_payload} from "./payload.P.js"')
+		write('client/_app/immutable/entry/payload.P.js', 'export function set_payload() {}')
+		write('client/_app/immutable/entry/app.A.js', 'export const nodes = []')
+		write('client/_app/version.json', '{"version":"x"}')
+		assert.equal(versionHashMismatch(dir), null)
+		write('client/_app/version.json', '{"version":"y"}')
+		assert.match(versionHashMismatch(dir), /differs from the browser version/)
+		write('client/_app/immutable/entry/start.S.js', 'import "./payload.Q.js"')
+		assert.match(versionHashMismatch(dir), /different payload modules/)
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
 	}
 })

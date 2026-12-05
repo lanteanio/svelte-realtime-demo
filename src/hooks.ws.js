@@ -29,7 +29,7 @@ import {
 	leader,
 	redis
 } from '$lib/server/redis'
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { metrics } from '$lib/server/metrics'
 import { identifiedRpcBudgetKey, sourceAddressBucket } from '$lib/server/rpc-budget-key'
 import { createSourceCapacity } from '$lib/server/ws-source-capacity'
@@ -115,7 +115,7 @@ async function awaitBestEffort(label, operation) {
 
 /**
  * Message-tier admission control. Pairs with the handshake-tier
- * upgradeAdmission in svelte.config.js.
+ * upgradeAdmission in kit.config.js.
  *
  * background: cursor moves and note drag shed under any pressure
  * signal (memory, publish-rate, subscriber-ratio). Optional UX,
@@ -206,7 +206,7 @@ live.configurePush({
 
 /**
  * Refusals issued by the upgrade hook below, labelled by policy reason.
- * Because svelte.config.js deliberately leaves `websocket.metrics` unset
+ * Because kit.config.js deliberately leaves `websocket.metrics` unset
  * (passing a module path bundles a second registry copy), adapter-level
  * refusals before the hook runs (foreign Origin 403, per-address upgrade
  * rate 429, connection/concurrency capacity 503) do NOT reach /metrics;

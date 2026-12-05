@@ -11,7 +11,7 @@
 import { ensureBoard } from '$lib/server/db'
 import { STRESS_BOARD_TITLE } from '$lib/board-title'
 import { live } from 'svelte-realtime/server'
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { deploymentHosts, isAcceptableHost } from '$lib/server/origin-policy'
 
 /**

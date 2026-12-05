@@ -30,7 +30,7 @@
  */
 
 import { createIdempotencyStore } from 'svelte-adapter-uws-extensions/redis/idempotency'
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { redis, breaker } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
 import { createRecentHashes } from '$lib/server/recent-hashes'

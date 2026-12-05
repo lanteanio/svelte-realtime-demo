@@ -1222,7 +1222,7 @@ src/
 
 - `/healthz` is the app's dependency-aware health check (Postgres, Redis,
   identity store). The adapter's built-in health route is disabled
-  (`healthCheckPath: false` in `svelte.config.js`) so it cannot shadow it.
+  (`healthCheckPath: false` in `kit.config.js`) so it cannot shadow it.
 - `/readyz` is the adapter's readiness probe. The maintenance restart checks it
   separately; deployment and Compose healthchecks gate on `/healthz`.
 - `/__realtime/*` is the fail-closed admin plane (introspect snapshot, DLQ

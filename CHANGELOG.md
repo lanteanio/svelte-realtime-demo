@@ -157,6 +157,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Build the demo with SvelteKit 3 and Vite 8. Configure Kit through the Vite plugin and check the emitted browser hydration modules against the server build.
 - The public Compose deployment explicitly binds to IPv4. Revisit source prefix grouping before adding IPv6 ingress.
 - Links to demo source open in a new tab so the live page stays open.
 - Schema evolution labels live updates separately from loader and migrated rows, and its registration sample shows the string key.

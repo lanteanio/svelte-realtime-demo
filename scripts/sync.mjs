@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { withBuildLock } from './build-lock.mjs'
 
-// `svelte-kit sync` loads svelte.config.js through vite as a build, so every
+// `svelte-kit sync` loads kit.config.js through vite as a build, so every
 // run rewrites kit's generated server file under .svelte-kit/generated with a
 // version of its own. A build reads that file between its own sync and its
 // server build, and a sync landing in that window leaves the build's two

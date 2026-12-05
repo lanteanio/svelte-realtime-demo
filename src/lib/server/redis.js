@@ -32,7 +32,7 @@ import { createTopicBroadcast } from 'svelte-adapter-uws-extensions/redis/topic-
 import { createAlarmStore } from 'svelte-adapter-uws-extensions/redis/alarm-store'
 import { createDeadLetter } from 'svelte-adapter-uws-extensions/redis/dead-letter'
 import { createRetryBudget, createWebhookBreaker } from 'svelte-adapter-uws-extensions/redis/webhook-controls'
-import { env } from '$env/dynamic/private'
+import * as env from '$app/env/private'
 import { metrics } from '$lib/server/metrics'
 import { redisConnectionOptions } from '$lib/server/redis-options'
 import { observeRedisCommandRejections } from '$lib/server/redis-command-safety'
