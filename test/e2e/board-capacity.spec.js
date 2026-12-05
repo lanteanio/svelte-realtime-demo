@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import pg from 'pg'
 import { waitForWS } from './helpers.js'
-import { connect, visitor } from './visitor-sockets.js'
+import { connect, envelopes, visitor } from './visitor-sockets.js'
 import { callRpc } from './ws-rpc.js'
 
 test('a visitor at the board limit sees a refusal and its aggregate metric', async ({ page, baseURL }) => {
@@ -134,6 +134,11 @@ test('cookie-less reconnect churn shares one anonymous source quota without coll
 		const refused = callRpc(additional.ws, 'boards/createBoard', ['Network share full'], { idempotencyKey: crypto.randomUUID() })
 			.then(board => { slugs.push(board.slug); return board })
 		await expect(refused).rejects.toMatchObject({ code: 'FULL' })
+		const reply = envelopes(additional.frames).find(frame => frame?.topic === '__rpc')
+		expect(reply?.data).toMatchObject({
+			code: 'FULL',
+			error: "This write exceeds a network's share of board storage. Wait for old boards or notes to be removed."
+		})
 
 		const peer = await connect(baseURL, '', sockets, { localAddress: '127.0.0.2' })
 		const peerBoard = await callRpc(peer.ws, 'boards/createBoard', ['Separate network share'], { idempotencyKey: crypto.randomUUID() })

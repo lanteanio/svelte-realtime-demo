@@ -132,7 +132,7 @@ Replicas using PostgreSQL share these retained-storage limits for board and note
 | Deployment | 256 | 8,192 | 8 MiB |
 | Board | 1 | 384 | 512 KiB |
 | Visitor | 8 | 512 | 768 KiB |
-| Network address | 32 | 1,024 | 1 MiB |
+| Network address | 16 | 512 | 512 KiB |
 
 Both cookie-backed and cookie-less connections use the network share. Visitors
 without a session cookie also share the visitor allowance for their address.

@@ -8,7 +8,7 @@ const messages = new Map([
 	['fleet', 'Board storage is full. Try again after old boards and notes expire.'],
 	['board', 'This board has reached its storage limit. Remove notes or shorten their text.'],
 	['visitor', 'You have reached your board storage limit. Remove notes or wait for old boards to expire.'],
-	['source', 'Your network has reached its board storage limit. Wait for old boards or notes to be removed.']
+	['source', "This write exceeds a network's share of board storage. Wait for old boards or notes to be removed."]
 ])
 
 export async function boardWrite(write, reject) {

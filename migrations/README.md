@@ -91,4 +91,10 @@ Delete and restore preserve the stamp through the undo receipt. Forget me detach
 the identity stamp while the network allowance stays charged until the stored row
 or undo receipt is removed.
 
+`011_board_source_share.sql` caps the network share at 16 boards, 512 notes, and
+512 KiB. Existing rows and undo receipts keep their charges. A network above its
+new share can retain its content, decrease its usage, and restore an undo receipt
+without growing its charge. An older worker can surface a generic write error when
+an edit would increase an over-budget charge on a stamped record.
+
 To use an existing disposable database instead, set `NOTE_UNDO_TEST_DATABASE_URL` and run `node --test test/integration/note-undo.postgres.test.js`. The test creates and removes its own random schema and selects it through the connection's `search_path`; it does not test the deployed database's `public` schema. It applies every accepted SQL migration in the same sorted order as the deployment runner. New migrations affect the tested schema only when they follow the unqualified-name convention above. Both paths share the filename and schema-token guards, and the unit suite checks the checked-in migrations against them.

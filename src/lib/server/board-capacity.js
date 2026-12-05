@@ -3,7 +3,7 @@ export const BOARD_LIMITS = Object.freeze({
 	fleet: { boards: 256, notes: 8192, bytes: 8388608 },
 	board: { boards: 1, notes: 384, bytes: 524288 },
 	visitor: { boards: 8, notes: 512, bytes: 786432 },
-	source: { boards: 32, notes: 1024, bytes: 1048576 }
+	source: { boards: 16, notes: 512, bytes: 524288 }
 })
 export const DETACHED_BOARD_OWNER = '00000000-0000-0000-0000-000000000000'
 export const BOARD_WINDOW_EVENTS = Symbol('board note visibility changes')

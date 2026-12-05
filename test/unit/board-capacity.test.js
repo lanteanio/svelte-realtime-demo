@@ -43,6 +43,21 @@ test('fallback accounting rejects multibyte growth atomically and returns capaci
 	assert.equal(budget.samples().find(x=>x.kind==='fleet').notes,2)
 })
 
+test('fallback accounting enforces a network share across visitors and releases it on deletion', () => {
+	const limits = { ...BOARD_LIMITS, source: { boards: 1, notes: 1, bytes: 4096 } }
+	const budget = createMemoryBoardCapacity(limits)
+	const note = { board_id: 'board', capacity_owner: 'first', capacity_source: 'network', content: 'hello' }
+	const neighbor = { ...note, capacity_owner: 'neighbor' }
+	const peer = { ...neighbor, capacity_owner: 'peer', capacity_source: 'other-network' }
+	budget.change('note', null, note)
+	assert.throws(() => budget.change('note', null, neighbor), { code: 'P0B01', detail: 'source' })
+	budget.change('note', null, peer)
+	assert.equal(budget.samples().find(sample => sample.kind === 'fleet').notes, 2)
+	budget.change('note', note, null)
+	budget.change('note', null, neighbor)
+	assert.equal(budget.samples().find(sample => sample.kind === 'source').notes, 1)
+})
+
 test('fallback accounting exempts visitor:legacy from the visitor cap while enforcing board and fleet caps', () => {
 	const limits = { ...BOARD_LIMITS, fleet:{boards:3,notes:4,bytes:100000},board:{boards:1,notes:2,bytes:100000},visitor:{boards:1,notes:1,bytes:100000} }
 	const budget = createMemoryBoardCapacity(limits)

@@ -238,7 +238,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Document synchronization consumes the shared RPC budget. Live edits and mount cleanup remain available independently of that budget.
 
 - A session-store outage preserves the existing HTTP cookie and refuses an ambiguous WebSocket upgrade. Identity erasure can only proceed after the session is resolved.
-- Board storage limits apply across replicas. One network address can retain up to 32 boards, 1,024 notes and 1 MiB, shared by cookie-backed and cookie-less connections. Cookie-less visitors also share a visitor allowance for their address. The protected demo board retires notes older than 24 hours, and board, note and arrangement reads are bounded.
+- Board storage limits apply across replicas. One network address can retain up to 16 boards, 512 notes and 512 KiB, shared by cookie-backed and cookie-less connections. Cookie-less visitors also share a visitor allowance for their address. The protected demo board retires notes older than 24 hours, and board, note and arrangement reads are bounded. Readiness requires `011_board_source_share.sql`.
 
 - Duplicate todo IDs preserve the original item. Toggling retains legacy Unicode text, and cleanup reports how many rows remain when an older list exceeds the cap.
 - Forget demo traces expire an hour after the first write. Per-visitor and shared storage limits cap retained rows and JSON bytes across replicas, and the metrics endpoint reports usage, refusals and erasure time.

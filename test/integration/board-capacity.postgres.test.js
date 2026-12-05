@@ -15,6 +15,7 @@ const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema
 const undo = postgresNoteUndo(pool)
 let historic
 let historicalStats
+let migratedLimits
 let app
 const count = async scope => {
 	const { rows: [row] } = await pool.query('SELECT boards,notes,bytes FROM board_capacity_usage WHERE scope=$1',[scope])
@@ -40,6 +41,8 @@ before(async () => {
 	await pool.query(migration.sql)
 	historicalStats = await count('board:' + historic)
 	for (const item of migrations.filter(m => m.name > migration.name)) await pool.query(item.sql)
+	const { rows: limits } = await pool.query('SELECT kind, boards, notes, bytes FROM board_capacity_limit')
+	migratedLimits = Object.fromEntries(limits.map(({ kind, boards, notes, bytes }) => [kind, { boards, notes, bytes: Number(bytes) }]))
 	const url = new URL(connectionString)
 	url.searchParams.set('options','-c search_path=' + schema)
 	app = await loadBoardDatabase({ DATABASE_URL: url.href })
@@ -52,7 +55,7 @@ after(async () => {
 })
 beforeEach(async () => {
 	await pool.query('DELETE FROM board')
-	for (const [kind, cap] of Object.entries(BOARD_LIMITS)) {
+	for (const [kind, cap] of Object.entries(migratedLimits)) {
 		await pool.query('UPDATE board_capacity_limit SET boards=$2,notes=$3,bytes=$4 WHERE kind=$1',[kind,cap.boards,cap.notes,cap.bytes])
 	}
 })
@@ -130,6 +133,31 @@ test('one network shares board and note allowances across visitors and preserves
 	assert.equal((await count('visitor:' + owner)).notes, 0)
 	await pool.query('DELETE FROM board WHERE board_id=$1', [parent.board_id])
 	assert.deepEqual(await count('source:' + network), { boards: 0, notes: 0, bytes: 0 })
+})
+
+test('migrated network shares leave fleet capacity for more than ten networks', async () => {
+	assert.deepEqual(migratedLimits, BOARD_LIMITS)
+	const { fleet, source } = migratedLimits
+	for (const resource of ['boards', 'notes', 'bytes']) {
+		assert.ok(source[resource] * 10 < fleet[resource], `${resource} must leave room beyond ten network shares`)
+	}
+	const fixture = await pool.connect()
+	try {
+		await fixture.query('BEGIN')
+		const addBoard = () => fixture.query(
+			'INSERT INTO board(title,slug,capacity_owner,capacity_source) VALUES ($1,$2,$3,$4)',
+			['Example', randomUUID(), randomUUID(), randomUUID()]
+		)
+		// Model existing usage in the ledger and exercise admission with ordinary writes.
+		await fixture.query("UPDATE board_capacity_usage SET boards=$1 WHERE scope='fleet'", [10 * source.boards])
+		assert.equal((await addBoard()).rowCount, 1)
+		await fixture.query("UPDATE board_capacity_usage SET boards=$1 WHERE scope='fleet'", [fleet.boards - 1])
+		assert.equal((await addBoard()).rowCount, 1)
+		await assert.rejects(addBoard(), { code: 'P0B01', detail: 'fleet' })
+	} finally {
+		await fixture.query('ROLLBACK')
+		fixture.release()
+	}
 })
 
 test('old restore SQL preserves creator ownership and a full board can move a note through undo', async () => {
