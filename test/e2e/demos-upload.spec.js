@@ -118,7 +118,7 @@ test.describe('/demos/upload', () => {
 			await expect(page.getByTestId('file-input')).toBeDisabled()
 			await expect(page.getByTestId('clear-button')).toBeDisabled()
 			await page.getByTestId('cancel-button').click()
-			await expect(page.getByTestId('upload-error')).toContainText(/cancel/i, { timeout: 15_000 })
+			await expect(page.getByTestId('upload-error')).toHaveText(`${filename} - user cancelled`, { timeout: 15_000 })
 		})
 		await expect(page.getByTestId('file-input')).toBeEnabled()
 		await expect(fileRow(page, filename)).toHaveCount(0)
@@ -159,7 +159,7 @@ test.describe('/demos/upload', () => {
 			await withPausedUpload(page, { seed: `${RUN}-touch-cancel`, sizeBytes: 1024 * 1024, filename }, async () => {
 				await expectTouchTarget(page.getByTestId('cancel-button'))
 				await page.getByTestId('cancel-button').click()
-				await expect(page.getByTestId('upload-error')).toContainText(/cancel/i)
+				await expect(page.getByTestId('upload-error')).toHaveText(`${filename} - user cancelled`)
 			})
 			await expect(page.getByTestId('file-input')).toBeEnabled({ timeout: 15_000 })
 			await clearUploads(page)
