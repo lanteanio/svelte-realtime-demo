@@ -32,7 +32,11 @@
 	let activeRun = $state(null)
 	let previousRun = $state(null)
 	let openingDecisions = $state([])
-	const displayedDecisions = $derived(activeRun || openingDecisions.length ? openingDecisions : ticks)
+	// A stopped run stays pinned above the live strip when the shared stream moves on.
+	const showOpeningDecisions = $derived(
+		activeRun !== null || (openingDecisions.length > 0 && openingDecisions[0].runId === ticks.at(-1)?.runId)
+	)
+	const displayedDecisions = $derived(showOpeningDecisions ? openingDecisions : ticks)
 
 	$effect(() => {
 		if (!activeRun || openingDecisions.length >= STRIP_SLOTS) return
@@ -218,7 +222,7 @@
 			<!-- Two whole blocks that wrap, not two columns that collide: at 320
 			     these used to interleave into a single garbled line. -->
 			<div class="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs">
-				<span class="opacity-60" data-testid="decisions-label">Decisions ({displayedDecisions.length} of {activeRun || openingDecisions.length ? 'first' : 'last'} {STRIP_SLOTS})</span>
+				<span class="opacity-60" data-testid="decisions-label">Decisions ({displayedDecisions.length} of {showOpeningDecisions ? 'first' : 'last'} {STRIP_SLOTS})</span>
 				<span class="font-mono opacity-60" data-testid="counters">
 					{deliveredN}/{tickN} delivered ({(empiricalDrop * 100).toFixed(0)}% empirical drop)
 				</span>
