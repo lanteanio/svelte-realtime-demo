@@ -3,6 +3,7 @@ import { WebSocket } from 'ws'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 import { callRpc } from './ws-rpc.js'
+import { NEWS_LIMITS } from '../../src/lib/server/news-stories.js'
 import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
 
 // Exhaustive human-like coverage for /demos/news - a live newsroom wiring
@@ -492,7 +493,7 @@ test.describe('/demos/news webhook replay', () => {
 			statuses.push(res.status())
 		}
 		expect(statuses, 'unsigned flood must hit 429 rate limiting').toContain(429)
-		expect(statuses[0], 'initial unsigned post is rejected as invalid').toBe(400)
+		expect(statuses.every(status => status === 400 || status === 429), 'every unsigned post is refused').toBe(true)
 
 		// A signed publish through the page must still succeed immediately (not 429).
 		await open(page)
@@ -521,15 +522,16 @@ test.describe('/demos/news webhook replay', () => {
 			})
 			const prior = await post(await sign('Network allowance baseline'))
 			expect([prior.status(), await prior.text()]).toEqual([200, 'OK'])
-			const fields = await redis.hkeys(sources)
+			// Hold the current window while reading its fixture state.
+			const [[fleetError, fleetExtended], [sourceError, sourceExtended], [fieldsError, fields]] = await redis.multi()
+				.pexpire(fleet, 60_000).pexpire(sources, 60_000).hkeys(sources).exec()
+			expect([fleetError, sourceError, fieldsError]).toEqual([null, null, null])
+			expect([fleetExtended, sourceExtended]).toEqual([1, 1])
 			expect(fields).toHaveLength(1)
 			source = fields[0]
 			expect(source).toMatch(/^s:[a-f0-9]{64}$/)
-			// Make the rate-window boundary deterministic for this isolated request fixture.
-			await redis.pexpire(fleet, 60_000)
-			await redis.pexpire(sources, 60_000)
 			restore = await redis.hget(sources, source)
-			await redis.hset(sources, source, 30)
+			await redis.hset(sources, source, NEWS_LIMITS.publishPerSourcePerMinute)
 			const refused = await post(await sign('Network allowance refusal'))
 			expect([refused.status(), await refused.text()]).toEqual([429, 'Your network has reached its newsroom publish limit'])
 			expect(refused.headers()['retry-after']).toBe('60')

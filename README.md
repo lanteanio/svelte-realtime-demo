@@ -192,12 +192,13 @@ the same queue, so use a single replica or the maximum across replicas for
 these gauges. When Redis cannot answer the scrape in 250 ms, the response
 omits the three gauges. The rest of the metrics remain available.
 
-The newsroom allows 16 pending requests per worker and gives each request
-two seconds to deliver up to 4096 body bytes. After HMAC, timestamp and story ID
+The newsroom allows 16 pending requests per worker, with up to two per network
+address bucket, and gives each request two seconds to deliver up to 4096 body
+bytes. After HMAC, timestamp and story ID
 verification, Redis checks the receipt and records a new story within the same
 operation. Only new stories count toward the 120-publish-per-minute fleet budget
-and the 30-publish share per address digest. Unsigned, forged or expired requests
-use a separate allowance of 20 per address digest per minute, with up to 1024
+and the 12-publish share per address digest. Unsigned, forged, expired or timed-out
+requests use a separate allowance of 20 per address digest per minute, with up to 1024
 address digests tracked per minute. The story list holds 24 rows of at most 2048 bytes.
 `demo_news_webhook_requests_total` counts HTTP responses by status.
 `demo_news_story_rows`, `demo_news_cleanup_backlog` and

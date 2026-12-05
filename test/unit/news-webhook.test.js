@@ -9,8 +9,8 @@ const acceptAll = () => true
 const rejectAll = () => { throw new Error('invalid signature') }
 
 /** @param {any} [options] */
-function handler({ verify = acceptAll, takeInvalid = async () => true, sourceKey = async () => 'src-a', handle = () => ({ status: 200 }), limit = 16, bodyDeadlineMs = 1000, maxInFlight = 16 } = {}) {
-	const post = createNewsPost({ verify, takeInvalid, sourceKey, handle, limit, bodyDeadlineMs, maxInFlight, observe() {} })
+function handler({ verify = acceptAll, takeInvalid = async () => true, sourceKey = async () => 'src-a', handle = () => ({ status: 200 }), limit = 16, bodyDeadlineMs = 1000, maxInFlight = 16, maxInFlightPerSource = NEWS_LIMITS.httpInFlightPerSource } = {}) {
+	const post = createNewsPost({ verify, takeInvalid, sourceKey, handle, limit, bodyDeadlineMs, maxInFlight, maxInFlightPerSource, observe() {} })
 	return (request, address = '198.51.100.1') => post({ request, platform: {}, getClientAddress: () => address })
 }
 
@@ -118,6 +118,7 @@ test('slow admission reserves a bounded worker slot before touching body or Redi
 		limit: 100,
 		bodyDeadlineMs: 1000,
 		maxInFlight: 1,
+		maxInFlightPerSource: NEWS_LIMITS.httpInFlightPerSource,
 		observe() {}
 	})
 	const event = () => ({ request: new Request('http://local.invalid/', { method: 'POST', body: 'ok' }), platform: {} })
@@ -131,17 +132,54 @@ test('slow admission reserves a bounded worker slot before touching body or Redi
 	assert.equal((await post(event())).status, 200)
 })
 
-test('the body deadline cancels an incomplete stream and releases the worker slot', async () => {
+test('one network shares its pending slots while another network can publish', async () => {
+	let release = (_value) => {}
+	const pending = new Promise(resolve => { release = resolve })
+	const post = handler({
+		handle: async ({ body }) => {
+			if (body === 'pending') await pending
+			return { status: 200 }
+		}
+	})
+	const submit = (body, address) => post(new Request('http://local.invalid/', { method: 'POST', body }), address)
+	const first = submit('pending', '2001:db8:1::1')
+	const second = submit('pending', '2001:db8:1::2')
+	try {
+		const blocked = await post({ get body() { throw new Error('body read before admission') } }, '2001:db8:1::3')
+		assert.equal(blocked.status, 429)
+		assert.equal(blocked.headers.get('retry-after'), '1')
+		assert.equal(await blocked.text(), 'Your network has too many pending newsroom requests')
+		assert.equal((await submit('ready', '2001:db8:2::1')).status, 200)
+	} finally {
+		release(undefined)
+		assert.deepEqual((await Promise.all([first, second])).map(result => result.status), [200, 200])
+	}
+	assert.equal((await submit('ready', '2001:db8:1::3')).status, 200)
+})
+
+test('the body deadline charges the invalid allowance and releases the worker slot', async () => {
 	let canceled = false
-	const body = new ReadableStream({
+	let allowed = true
+	const charges = []
+	const incomplete = () => new ReadableStream({
 		start(controller) { controller.enqueue(new TextEncoder().encode('partial')) },
 		cancel() { canceled = true }
 	})
-	const post = handler({ bodyDeadlineMs: 20, maxInFlight: 1 })
+	const post = handler({
+		bodyDeadlineMs: 20,
+		maxInFlight: 1,
+		takeInvalid: async source => { charges.push(source); return allowed }
+	})
+	const body = incomplete()
 	const response = await post({ headers: new Headers(), body })
 	assert.equal(response.status, 408)
 	assert.equal(canceled, true)
 	assert.equal(body.locked, false)
+	allowed = false
+	const refused = await post({ headers: new Headers(), body: incomplete() })
+	assert.equal(refused.status, 429)
+	assert.equal(refused.headers.get('retry-after'), '60')
+	assert.deepEqual(charges, ['src-a', 'src-a'])
 	assert.equal((await post(new Request('http://local.invalid/', { method: 'POST', body: 'ok' }))).status, 200)
 })
 

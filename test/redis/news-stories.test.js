@@ -33,7 +33,7 @@ test('one signed story replayed concurrently on two replicas is appended once', 
 test('concurrent distinct appends never leave the list over its cap, and each dropped story is reported once', async () => {
 	const { keys, a, b } = stores()
 	const ids = Array.from({ length: 100 }, () => randomUUID())
-	const results = await Promise.all(ids.map((id, i) => (i % 2 ? a : b).append(story(id), 'source-' + (i % 4))))
+	const results = await Promise.all(ids.map((id, i) => (i % 2 ? a : b).append(story(id), 'source-' + (i % 11))))
 	const dropped = results.flatMap(result => result.dropped).map((raw) => JSON.parse(raw).id)
 	const listed = (await replicaA.lrange(keys.stories, 0, -1)).map((raw) => JSON.parse(raw).id)
 	assert.equal(listed.length, NEWS_LIMITS.stories)
@@ -89,6 +89,16 @@ test('a rolling worker charge counts toward the same publish fleet budget', asyn
 	await replicaA.set(fleet, '1', 'PX', 60_000)
 	assert.equal((await a.append(story(), 'source-a')).status, 'appended')
 	assert.equal((await a.append(story(), 'source-b')).status, 'fleet-full')
+})
+
+test('the default network share leaves room in the fleet budget for other publishers', async () => {
+	const { a, b } = stores()
+	assert.ok(NEWS_LIMITS.publishPerSourcePerMinute <= NEWS_LIMITS.httpPerMinute / 10)
+	for (let i = 0; i < NEWS_LIMITS.publishPerSourcePerMinute; i++) {
+		assert.equal((await (i % 2 ? a : b).append(story(), 'source-a')).status, 'appended')
+	}
+	assert.equal((await b.append(story(), 'source-a')).status, 'source-full')
+	assert.equal((await b.append(story(), 'source-b')).status, 'appended')
 })
 
 test('snapshots, cleanup and concurrent appends respect row, byte and work bounds during migration', async () => {
@@ -187,7 +197,7 @@ test('purge restores evicted seed stories after visitor publishes fill the 24-st
 
 	// Partial eviction (20 visitor stories evict 2 of 6 seeds) restores only the missing 2 without duplicates.
 	for (let i = 0; i < 20; i++) {
-		assert.equal((await a.append(story(`partial-${i}`), 'source-' + (i % 2))).status, 'appended')
+		assert.equal((await a.append(story(`partial-${i}`), 'later-source-' + (i % 2))).status, 'appended')
 	}
 	const partial = await b.purge(seeds)
 	assert.equal(partial.dropped, 20)

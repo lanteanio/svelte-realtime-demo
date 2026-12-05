@@ -8,14 +8,11 @@ import { sourceDigest } from '$lib/server/rpc-budget-key'
 export const POST = createNewsPost({
 	verify: verifyNewsRequest,
 	takeInvalid: source => newsStore().takeInvalid(source),
-	sourceKey: ({ getClientAddress }) => {
-		let address = ''
-		try { address = getClientAddress() } catch { /* fall back to shared unknown source */ }
-		return sourceDigest(redis.redis, redis.key('identity-source-secret'), address)
-	},
+	sourceKey: address => sourceDigest(redis.redis, redis.key('identity-source-secret'), address),
 	handle: input => newsWebhook.handle(input),
 	limit: NEWS_LIMITS.bodyBytes,
 	bodyDeadlineMs: NEWS_LIMITS.bodyDeadlineMs,
 	maxInFlight: NEWS_LIMITS.httpInFlight,
+	maxInFlightPerSource: NEWS_LIMITS.httpInFlightPerSource,
 	observe: recordWebhook
 })
