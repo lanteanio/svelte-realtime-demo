@@ -7,7 +7,8 @@ import { TOPICS } from '../../src/lib/server/topics.js'
 import { createBoardPresenceLifecycle, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
 import { isPerFrameRpc } from '../../src/lib/server/rpc-limits.js'
 import { requireSubscribeHooks, topicDenial } from '../../src/lib/server/subscribe-hooks.js'
-import { createSessionRevocation } from '../../src/lib/server/session-revocation.js'
+import { createSessionRevocation, sessionOf } from '../../src/lib/server/session-revocation.js'
+import { createSessionRenewal } from '../../src/lib/server/session-renewal.js'
 
 export const BOARD_ID = '12345678-1234-1234-1234-123456789abc'
 
@@ -74,14 +75,15 @@ export function boardHooks(presence, cursor, tenant, sessionRevocation = localRe
 	const closeDeclaration = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'close')?.declaration
 	assert.ok(closeDeclaration, 'the app exports its close lifecycle')
+	const sessionRenewal = createSessionRenewal({ lookup: async () => null, expire() {} })
 	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
-		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity',
+		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity', 'sessionRenewal', 'sessionOf',
 		`${bodies}; ${source.slice(closeDeclaration.start, closeDeclaration.end)}; return { subscribeGate, subscribeBatchGate, unsubscribe, close }`)(
 		presence, cursor, usesExplicitBoardPresenceLifecycle, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
 			const result = operation()
 			if (result?.catch) result.catch(() => {})
 		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {},
-		{ close: () => true }) // These fixtures exercise sockets that passed admission.
+		{ close: () => true }, sessionRenewal, sessionOf) // These fixtures exercise sockets that passed admission.
 	const hooks = requireSubscribeHooks(realtime({ tenant, subscribe: app.subscribeGate, subscribeBatch: app.subscribeBatchGate }))
 	return { subscribe: hooks.subscribe, subscribeBatch: hooks.subscribeBatch, unsubscribe: app.unsubscribe, close: app.close }
 }
