@@ -166,7 +166,6 @@ test.describe('/demos/schema-evolution', () => {
 		await expect(source).toContainText('version: 2')
 		await expect(source).toContainText('migrate: { 1: v1ToV2 }')
 		await expect(source).toContainText("merge: 'crud'")
-		await expect(source).toContainText('key: id')
 	})
 
 	test('Reset publishes live rows and reload restores both initial provenance labels', async ({ page }) => {

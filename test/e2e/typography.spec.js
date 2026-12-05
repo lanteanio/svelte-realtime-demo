@@ -162,7 +162,13 @@ test('a keyboard visitor can rename a board and add a note without losing the ca
 	await expect(page.locator('h1')).toHaveText('A renamed board with a longer title')
 	await expect(rename).toBeFocused()
 	await page.getByRole('button', { name: 'Add note', exact: true }).press('Enter')
+	const draft = page.getByRole('textbox', { name: 'New note text' })
+	await expect(draft).toBeFocused()
+	await page.keyboard.type('Keyboard note')
+	await draft.press('Control+Enter')
+	await expect(draft).toHaveCount(0)
 	await expect(boardNotes(page)).toHaveCount(1)
+	await expect(boardNotes(page).getByText('Keyboard note', { exact: true })).toBeVisible()
 	await expectBoardFit(page, 'after keyboard rename and note activity')
 })
 
