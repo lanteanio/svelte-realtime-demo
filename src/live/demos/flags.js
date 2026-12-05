@@ -19,6 +19,7 @@
  * throw new LiveError('FORBIDDEN', ...)`).
  */
 
+import { randomUUID } from 'node:crypto'
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { DEMO_TENANTS } from '$lib/server/tenants'
@@ -84,8 +85,9 @@ export const setFlag = live(async (ctx, name, value) => {
 	if (typeof name !== 'string' || !Object.hasOwn(FLAGS, name)) throw new LiveError('VALIDATION', 'Unknown flag')
 	const entry = FLAGS[name]
 	const clean = entry.validate(value)
-	publishFlag(entry, { ...clean, changedBy: ctx.user?.name ?? null })
-	return { name, value: clean }
+	const changeId = randomUUID()
+	publishFlag(entry, { ...clean, changedBy: ctx.user?.name ?? null, changeId })
+	return { name, value: clean, changeId }
 })
 
 /**

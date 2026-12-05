@@ -121,6 +121,74 @@ test.describe('/demos/flags', () => {
 		await setBannerText(page, original)
 	})
 
+	test('a delayed banner text confirmation leaves a pending toggle checked', async ({ page }) => {
+		const topic = 'demos:flags:banner'
+		const text = `pending-toggle-${RUN}`
+		let releaseText
+		let releaseToggle
+		function parse(message) {
+			try { return typeof message === 'string' ? JSON.parse(message) : null }
+			catch { return null }
+		}
+		await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+			const server = ws.connectToServer()
+			ws.onMessage((message) => {
+				const frame = parse(message)
+				if (frame?.rpc === 'demos/flags/setFlag' && frame.args?.[0] === 'banner'
+					&& frame.args[1]?.enabled === true && frame.args[1].text === text) {
+					releaseToggle = () => server.send(message)
+					return
+				}
+				server.send(message)
+			})
+			server.onMessage((message) => {
+				const frame = parse(message)
+				const events = frame?.type === 'batch' ? frame.events : [frame]
+				const previous = events.find((event) => event?.topic === topic
+					&& event.data?.enabled === false && event.data.text === text)
+				if (!previous) return ws.send(message)
+				releaseText = () => ws.send(JSON.stringify(previous))
+				const others = events.filter((event) => event !== previous)
+				if (others.length) ws.send(JSON.stringify({ ...frame, events: others }))
+			})
+		})
+		await page.addInitScript(({ topic, text }) => {
+			const Base = window.WebSocket
+			window.WebSocket = class extends Base {
+				constructor(...args) {
+					super(...args)
+					this.addEventListener('message', ({ data }) => {
+						if (typeof data !== 'string') return
+						try {
+							const frame = JSON.parse(data)
+							const events = frame?.type === 'batch' ? frame.events : [frame]
+							if (events.some((event) => event?.topic === topic && event.data?.text === text && event.data.enabled === false)) {
+								requestAnimationFrame(() => { document.documentElement.dataset.textConfirmation = 'received' })
+							}
+						} catch { /* Other protocol messages are irrelevant to this probe. */ }
+					})
+				}
+			}
+		}, { topic, text })
+		await open(page)
+		const field = page.getByTestId('fl-banner-text')
+		await field.fill(text)
+		await field.blur()
+		await expect.poll(() => typeof releaseText).toBe('function')
+		const toggle = page.getByTestId('fl-banner-toggle')
+		await toggle.click()
+		await expect.poll(() => typeof releaseToggle).toBe('function')
+		await expect(toggle).toBeChecked()
+
+		releaseText()
+		await expect(page.locator('html')).toHaveAttribute('data-text-confirmation', 'received')
+		await expect(toggle).toBeChecked()
+		await expect(page.getByTestId('fl-promo-banner')).toHaveCount(0)
+
+		releaseToggle()
+		await expect(page.getByTestId('fl-promo-banner')).toContainText(text)
+	})
+
 	test('whitespace-only banner text is rejected server-side; the pushed value survives', async ({ page }) => {
 		test.setTimeout(30_000)
 		await open(page)

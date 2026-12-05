@@ -213,6 +213,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The flag controls keep pending edits visible until their own change is published.
+
 - Added a keyboard skip link for the demo navigation. Chat messages wrap on narrow screens, and the effect, lobby, and multiplayer demos respect reduced-motion preferences.
 
 - Updated `ws` to 8.23.0, which bounds queued automatic pong responses.

@@ -31,26 +31,63 @@
 	let opError = $state(null)
 	const flagError = $derived($bannerError ?? $darkError ?? null)
 
-	// Operator drafts: each flag's controls send the full draft, so two
-	// quick edits to different fields of the same flag never clobber
-	// each other while a confirm is still in flight. The drafts sync
-	// back from every server-pushed value (including other operators').
 	let bannerDraft = $state({ enabled: false, text: '' })
 	let darkDraft = $state({ enabled: false, rolloutPct: 0 })
-	$effect(() => { if ($banner) bannerDraft = { ...$banner } })
-	$effect(() => { if ($darkLaunch) darkDraft = { ...$darkLaunch } })
+	const edits = {
+		banner: { pending: null, write: Promise.resolve() },
+		'dark-launch': { pending: null, write: Promise.resolve() }
+	}
+	const CONFIRMATION_TIMEOUT_MS = 5_000
 
-	async function commit(name, value) {
+	$effect(() => { syncDraft('banner', $banner) })
+	$effect(() => { syncDraft('dark-launch', $darkLaunch) })
+	$effect(() => () => {
+		for (const edit of Object.values(edits)) clearPending(edit)
+	})
+
+	function clearPending(edit) {
+		clearTimeout(edit.pending?.timer)
+		edit.pending = null
+	}
+
+	function syncDraft(name, pushed) {
+		if (!pushed) return
+		const edit = edits[name]
+		const pending = edit.pending
+		// An older confirmation can arrive while a newer edit is pending, even for the same value.
+		if (pending && (!pending.changeId || pending.changeId !== pushed.changeId)) return
+		clearPending(edit)
+		if (name === 'banner') bannerDraft = { enabled: pushed.enabled, text: pushed.text }
+		else darkDraft = { enabled: pushed.enabled, rolloutPct: pushed.rolloutPct }
+	}
+
+	function restoreDraft(name, edit) {
+		clearPending(edit)
+		syncDraft(name, name === 'banner' ? $banner : $darkLaunch)
+	}
+
+	function commit(name, value) {
+		const edit = edits[name]
+		clearPending(edit)
+		const pending = { changeId: null, timer: null }
+		edit.pending = pending
 		opError = null
-		try {
-			await setFlag(name, value)
-		} catch (err) {
-			opError = `${err?.code ?? 'ERROR'}: ${err?.message ?? err}`
-			// A failed commit produces no push, so the optimistic draft would
-			// keep showing state the server rejected; resync from the store.
-			if (name === 'banner' && $banner) bannerDraft = { ...$banner }
-			if (name === 'dark-launch' && $darkLaunch) darkDraft = { ...$darkLaunch }
-		}
+		// Every write carries the entire draft. Keep writes from this page in edit order.
+		edit.write = edit.write.then(async () => {
+			try {
+				const result = await setFlag(name, value)
+				if (edit.pending !== pending) return
+				pending.changeId = result.changeId
+				syncDraft(name, name === 'banner' ? $banner : $darkLaunch)
+				if (edit.pending === pending) {
+					pending.timer = setTimeout(() => restoreDraft(name, edit), CONFIRMATION_TIMEOUT_MS)
+				}
+			} catch (err) {
+				if (edit.pending !== pending) return
+				opError = `${err?.code ?? 'ERROR'}: ${err?.message ?? err}`
+				restoreDraft(name, edit)
+			}
+		})
 	}
 
 	function toggleBanner(enabled) {
