@@ -157,6 +157,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Redis integration tests whose names end in `.monitor.test.js` now run one file at a time after the ordinary test process exits, so MONITOR observations never overlap unrelated test traffic.
 - Build the demo with SvelteKit 3 and Vite 8. Configure Kit through the Vite plugin and check the emitted browser hydration modules against the server build.
 - Note drags retain full-rate live delivery in public, Acme, and Globex while replaying transient frames only in the writer's scope. Locked dirty flushes replay committed row fields with the latest local position for recovery, and pointer completion persists and replays the final position under the same cross-replica lock. Returning observers load a fresh snapshot because transient frames have no replay sequence.
 - The public Compose deployment explicitly binds to IPv4. Revisit source prefix grouping before adding IPv6 ingress.

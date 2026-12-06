@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { runRedisTestPhases } from './redis-test-schedule.mjs'
 
 const execute = promisify(execFile)
 const name = `srd-test-redis-${process.pid}-${Date.now()}`
@@ -28,13 +29,13 @@ try {
 	const directory = new URL('../test/redis/', import.meta.url)
 	const files = (await readdir(directory)).filter(name => name.endsWith('.test.js')).sort()
 	if (!files.length) throw new Error('No Redis integration tests found')
-	process.exitCode = await new Promise((resolve, reject) => {
+	process.exitCode = await runRedisTestPhases(files, files => new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, ['--test', ...files.map(name => fileURLToPath(new URL(name, directory)))], {
 			stdio: 'inherit', env: { ...process.env, REDIS_TEST_URL: `redis://127.0.0.1:${port}` }
 		})
 		child.once('error', reject)
 		child.once('exit', code => resolve(code ?? 1))
-	})
+	}))
 } catch (error) {
 	console.error('Redis integration failed:', error.message)
 	process.exitCode = 1
