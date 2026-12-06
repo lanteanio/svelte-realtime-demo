@@ -120,8 +120,9 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  * collapses to ~10 UPDATEs/sec per active note.
  *
  * The writer's scope replays every movement frame. The other shared scopes
- * receive unsequenced live frames. Pointer completion performs the final
- * replayed publication under the board's cross-replica mutation lock.
+ * receive unsequenced live frames. Each locked dirty flush replays the committed
+ * row fields with the latest local position for reconnect recovery. Pointer
+ * completion performs the final replayed publication under the same lock.
  *
  * Entries are LOCAL to this replica. Cross-replica edits (editNote /
  * recolor / etc) invalidate locally via _invalidateNoteCache(noteId);
@@ -130,7 +131,7 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  * lands, but the window is bounded by the time-to-next-moveNote on the
  * dragging replica (<16ms at 120Hz drag).
  */
-const _noteCache = new Map() // noteId -> { boardId, note, dirty, version, flushPromise, lastTouch }
+const _noteCache = new Map() // noteId -> { boardId, note, dirty, version, flushPromise, lastTouch, ctx }
 const _FLUSH_INTERVAL_MS = 100
 const _CACHE_TTL_MS = 10_000
 let _flushTimer = null
@@ -139,7 +140,7 @@ let _lastFlushWarningAt = 0
 function _ensureFlushTimer() {
 	if (_flushTimer) return
 	_flushTimer = setInterval(() => {
-		_flushNoteCache().catch(error => {
+		return _flushNoteCache().catch(error => {
 			console.warn('[notes] position flush failed; retrying', { code: error?.code, name: error?.name })
 		})
 	}, _FLUSH_INTERVAL_MS)
@@ -162,7 +163,22 @@ async function _flushNoteCache(entries = _noteCache, client) {
 	await Promise.all(dirtyEntries.map(async ([id, entry]) => {
 		const version = entry.version
 		const { x, y } = entry.note
-		const flushPromise = dbUpdateNote(id, { x, y }, client)
+		const write = async client => {
+			const fresh = await dbUpdateNote(id, { x, y }, client)
+			if (_noteCache.get(id) !== entry || !fresh) return fresh
+			acknowledgeNoteFlush(entry, version, fresh)
+			if (entry.ctx) {
+				const failures = publishFinalToEveryScope(entry.ctx, TOPICS.notes(entry.boardId), 'updated', entry.note, false)
+				entry.ctx = null
+				if (failures.length > 0) {
+					console.warn('[notes] periodic position publication incomplete', { scopes: failures.map(failure => failure.scope) })
+				}
+			}
+			return fresh
+		}
+		// Arrangement callers already hold the lock. Timer and loader flushes
+		// acquire it here so recovery publishes in database mutation order.
+		const flushPromise = client ? write(client) : withBoardNoteLock(entry.boardId, write)
 		entry.flushPromise = flushPromise
 		try {
 			const fresh = await flushPromise
@@ -173,10 +189,6 @@ async function _flushNoteCache(entries = _noteCache, client) {
 				_noteCache.delete(id)
 				return
 			}
-			// Merge DB-side fields back so any concurrent foreign edit lands
-			// on our cached shape before the next broadcast. Preserve the latest
-			// in-memory position if more move frames arrived during this write.
-			acknowledgeNoteFlush(entry, version, fresh)
 		} catch (err) {
 			// Keep dirty=true so the latest position is durable once PostgreSQL
 			// recovers. Throttle the warning because a drag buffer ticks at 10Hz.
@@ -265,11 +277,12 @@ export const moveNote = live(async (ctx, boardId, noteId, x, y) => {
 		await verifyNoteOwnership(noteId, boardId)
 		const fresh = await dbGetNote(noteId)
 		if (!fresh) throw new LiveError('NOT_FOUND', 'Note not found')
-		entry = { boardId, note: fresh, dirty: false, version: 0, flushPromise: null, lastTouch: now }
+		entry = { boardId, note: fresh, dirty: false, version: 0, flushPromise: null, lastTouch: now, ctx: null }
 		_noteCache.set(noteId, entry)
 		_ensureFlushTimer()
 	}
 
+	entry.ctx = ctx
 	entry.note = { ...entry.note, x: cx, y: cy }
 	entry.dirty = true
 	entry.version++

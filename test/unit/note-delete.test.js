@@ -111,7 +111,7 @@ test('a failed deletion leaves the buffered entry available for subsequent movem
 	assert.deepEqual(h.calls.writes.at(-1), { x: 500, y: 360 })
 })
 
-test('the flush timer persists movement without publishing, and pointer completion replays the final position once', async () => {
+test('a locked flush replays the committed position and pointer completion still publishes the final state', async () => {
 	const h = await handlers()
 	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
 	await h.module.moveNote(h.ctx, 'board', 'note', 420, 330)
@@ -120,8 +120,11 @@ test('the flush timer persists movement without publishing, and pointer completi
 	assert.equal(h.calls.deliveries.filter(call => call.scope !== null).every(call => call.options?.seq === false), true)
 
 	await h.flush()
-	assert.equal(h.calls.deliveries.length, 6, 'database flushing has no publication side effect')
+	assert.equal(h.calls.deliveries.length, 8, 'the locked flush replays the committed row into non-writer scopes')
 	assert.deepEqual(h.calls.writes.at(-1), { x: 420, y: 330 })
+	assert.deepEqual(h.calls.deliveries.slice(-2).map(call => ({ scope: call.scope, x: call.data.x })), [
+		{ scope: 'acme', x: 420 }, { scope: 'globex', x: 420 }
+	])
 	assert.deepEqual(await h.module.finishNoteMove(h.ctx, 'board', 'note', 420, 330), { ...h.calls.deliveries[0].data, x: 420, y: 330 })
 	assert.deepEqual(h.calls.deliveries.slice(-2).map(call => ({
 		scope: call.scope, x: call.data.x, y: call.data.y, options: call.options
@@ -130,7 +133,7 @@ test('the flush timer persists movement without publishing, and pointer completi
 		{ scope: 'globex', x: 420, y: 330, options: undefined }
 	])
 	await h.flush()
-	assert.equal(h.calls.deliveries.length, 8, 'a finished drag does not publish from the timer')
+	assert.equal(h.calls.deliveries.length, 10, 'a finished drag does not publish from the timer')
 })
 
 test('finalization preserves a remote edit and rejects a remote deletion without a stale update', async () => {
@@ -171,6 +174,39 @@ test('a throwing final publisher neither blocks persistence nor stops another sc
 	await h.flush()
 	assert.equal(h.calls.deliveries.length, delivered, 'a partial final publication is never retried by the timer')
 	assert.deepEqual(h.calls.writes.at(-1), { x: 410, y: 320 })
+})
+
+test('a throwing periodic publisher preserves the committed write and does not repeat after the flush', async (t) => {
+	const h = await handlers()
+	const warning = t.mock.method(console, 'warn', () => {})
+	h.ctx.tenant = scope => ({ publish: (topic, event, data, options) => {
+		if (scope === 'acme') throw new Error('publish failed')
+		h.calls.deliveries.push({ scope, topic, event, data, options })
+	} })
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	await h.flush()
+	assert.deepEqual(h.calls.writes.at(-1), { x: 410, y: 320 })
+	assert.equal(h.calls.deliveries.at(-1).scope, 'globex')
+	assert.equal(warning.mock.callCount(), 1)
+	const delivered = h.calls.deliveries.length
+	await h.flush()
+	assert.equal(h.calls.deliveries.length, delivered)
+})
+
+test('a locked flush publishes fresh row fields with a newer local position', async () => {
+	/** @type {() => void} */
+	let finish = () => { throw new Error('position write did not start') }
+	const h = await handlers()
+	h.onUpdate(() => new Promise(resolve => { finish = () => resolve() }))
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	const flushing = h.flush()
+	await new Promise(resolve => setImmediate(resolve))
+	await h.module.moveNote(h.ctx, 'board', 'note', 500, 360)
+	finish()
+	await flushing
+	const recovered = h.calls.deliveries.filter(call => call.scope !== null && call.options === undefined)
+	assert.equal(recovered.length, 2)
+	assert.ok(recovered.every(call => call.data.x === 500 && call.data.y === 360))
 })
 
 test('deletion waits for an in-flight position write before snapshotting', async () => {

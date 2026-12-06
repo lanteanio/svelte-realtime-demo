@@ -29,6 +29,26 @@ const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localho
 
 test.skip(!process.env.INSTANCE_B, 'board cluster coverage requires two explicit replica targets')
 
+function watchNotesLoads(page) {
+	const calls = { completed: 0 }
+	page.on('websocket', socket => {
+		const pending = new Set()
+		socket.on('framesent', frame => {
+			try {
+				const message = JSON.parse(frame.payload)
+				if (message.rpc === 'boards/notes/notes' && message.stream) pending.add(message.id)
+			} catch { /* not a JSON RPC frame */ }
+		})
+		socket.on('framereceived', frame => {
+			try {
+				const message = JSON.parse(frame.payload)
+				if (message.topic === '__rpc' && pending.has(message.event) && message.data?.ok && Array.isArray(message.data.data)) calls.completed++
+			} catch { /* not a JSON RPC frame */ }
+		})
+	})
+	return calls
+}
+
 test.describe('cluster: /board/[slug]', () => {
 	test('an idle peer paints a cursor before sending its own first move', async ({ browser }) => {
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
@@ -148,6 +168,10 @@ test.describe('cluster: /board/[slug]', () => {
 		const ctxPublic = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const publicVisitor = await ctxPublic.newPage()
+		const loads = watchNotesLoads(publicVisitor)
+		const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 })
+		const client = await db.connect()
+		let locked = false
 		try {
 			await setSessionTenant(a, 'acme')
 			const path = await createFreshBoard(a, `Reconnect movement ${Date.now()}`, INSTANCE_A)
@@ -167,6 +191,11 @@ test.describe('cluster: /board/[slug]', () => {
 			await openBoard(publicVisitor, `${INSTANCE_B}${path}`)
 			const note = await createNoteAt(a, 200, 190, 'Moving while disconnected')
 			await expect(noteWithText(publicVisitor, 'Moving while disconnected')).toHaveCount(1)
+			const initial = await notePosition(note)
+			const { rows } = await client.query('SELECT board_id FROM board WHERE slug = $1', [path.split('/').at(-1)])
+			await client.query('BEGIN')
+			await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [7319, rows[0].board_id])
+			locked = true
 			const box = await note.boundingBox()
 			if (!box) throw new Error('note has no bounding box')
 			const startX = box.x + box.width / 2
@@ -179,15 +208,25 @@ test.describe('cluster: /board/[slug]', () => {
 			await expect.poll(async () => (await notePosition(observer)).left).toBe(first.left)
 
 			const socketCount = await publicVisitor.evaluate(() => window.__boardSockets.length)
+			const loadCount = loads.completed
 			await publicVisitor.evaluate(() => window.__boardSockets.at(-1).close(4000, 'test reconnect'))
 			await a.mouse.move(startX + 180, startY + 100, { steps: 6 })
 			const expected = await notePosition(note)
 			await expect.poll(() => publicVisitor.evaluate(() => window.__boardSockets.length)).toBeGreaterThan(socketCount)
 			await waitForWS(publicVisitor)
+			await expect.poll(() => loads.completed).toBeGreaterThan(loadCount)
+			const rehydrated = await notePosition(observer)
+			expect(rehydrated.left).toBe(initial.left)
+			expect(rehydrated.top).toBe(initial.top)
+			await client.query('ROLLBACK')
+			locked = false
 			await expect.poll(async () => (await notePosition(observer)).left, { timeout: 15_000 }).toBe(expected.left)
 			await expect.poll(async () => (await notePosition(observer)).top).toBe(expected.top)
 			await a.mouse.up()
 		} finally {
+			if (locked) await client.query('ROLLBACK').catch(() => {})
+			client.release()
+			await db.end()
 			await Promise.allSettled([ctxA.close(), ctxPublic.close()])
 		}
 	})
