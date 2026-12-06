@@ -162,6 +162,7 @@ async function _flushNoteCache(entries = _noteCache, client) {
 
 	await Promise.all(dirtyEntries.map(async ([id, entry]) => {
 		const version = entry.version
+		const recoveryContext = entry.ctx
 		const { x, y } = entry.note
 		const write = async client => {
 			const fresh = await dbUpdateNote(id, { x, y }, client)
@@ -190,6 +191,12 @@ async function _flushNoteCache(entries = _noteCache, client) {
 				return
 			}
 		} catch (err) {
+			// A commit failure must not consume the generation or its recovery
+			// context. Newer moves and replacement entries own their own state.
+			if (_noteCache.get(id) === entry && entry.version === version) {
+				entry.dirty = true
+				if (!entry.ctx) entry.ctx = recoveryContext
+			}
 			// Keep dirty=true so the latest position is durable once PostgreSQL
 			// recovers. Throttle the warning because a drag buffer ticks at 10Hz.
 			if (Date.now() - _lastFlushWarningAt >= 5000) {

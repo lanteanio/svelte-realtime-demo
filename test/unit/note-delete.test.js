@@ -12,6 +12,7 @@ async function handlers(overrides = {}) {
 	let flush
 	let removalFails = false
 	let updateBehavior
+	let commitBehavior
 	const receipt = { token: 'receipt', noteId: 'note', expiresAt: Date.now() + 30_000 }
 	const live = Object.assign((handler) => handler, {
 		idempotent: (_options, handler) => handler,
@@ -22,7 +23,15 @@ async function handlers(overrides = {}) {
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const deps = {
 		live, LiveError, BOARD_WINDOW_EVENTS, DEMO_TENANTS, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope,
-		withBoardNoteLock: async (_boardId, write) => write(),
+		withBoardNoteLock: async (_boardId, write) => {
+			const before = row
+			const result = await write()
+			if (commitBehavior) {
+				try { await commitBehavior() }
+				catch (error) { row = before; throw error }
+			}
+			return result
+		},
 		boardWrite: async write => await write(), boardOwnerBinding: ctx => ({ ownerId: ctx.user.id }),
 		listNotes: async () => row ? [row] : [],
 		dbGetNote: async () => { calls.reads++; return row ? { ...row } : null },
@@ -62,9 +71,10 @@ async function handlers(overrides = {}) {
 		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
 	} finally { delete globalThis[key] }
 	return {
-		module, calls, receipt, flush: () => flush(),
+		module, calls, receipt, current: () => row, flush: () => flush(),
 		failRemove: () => { removalFails = true },
 		onUpdate: (fn) => { updateBehavior = fn },
+		onCommit: (fn) => { commitBehavior = fn },
 		ctx: {
 			user: { id: 'actor', name: 'Visitor' },
 			shed: () => false,
@@ -191,6 +201,28 @@ test('a throwing periodic publisher preserves the committed write and does not r
 	const delivered = h.calls.deliveries.length
 	await h.flush()
 	assert.equal(h.calls.deliveries.length, delivered)
+})
+
+test('a commit failure preserves the dirty generation and recovery context for the next timer', async () => {
+	let failCommit = true
+	const h = await handlers()
+	h.onCommit(() => {
+		if (failCommit) {
+			failCommit = false
+			throw new Error('commit failed')
+		}
+	})
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	await h.flush()
+	assert.deepEqual(h.calls.writes, [{ x: 410, y: 320 }])
+	assert.deepEqual({ x: h.current().x, y: h.current().y }, { x: 10, y: 20 }, 'the rolled-back row is unchanged')
+	const deliveredAfterFailure = h.calls.deliveries.length
+	await h.flush()
+	assert.equal(h.calls.deliveries.length, deliveredAfterFailure + 2, 'the retry retains its non-writer recovery context')
+	assert.deepEqual(h.calls.writes, [{ x: 410, y: 320 }, { x: 410, y: 320 }])
+	assert.deepEqual({ x: h.current().x, y: h.current().y }, { x: 410, y: 320 })
+	await h.flush()
+	assert.equal(h.calls.writes.length, 2, 'the recovered generation becomes clean only after a successful commit')
 })
 
 test('a locked flush publishes fresh row fields with a newer local position', async () => {
