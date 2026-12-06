@@ -4,7 +4,7 @@ import test from 'node:test'
 import { parseAst } from 'vite'
 import { BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
-import { DEMO_TENANTS, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
+import { DEMO_TENANTS, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers(overrides = {}) {
 	let row = { note_id: 'note', board_id: 'board', content: 'Saved', x: 10, y: 20, color: '#fef08a', creator_name: 'Visitor', z_index: 0 }
@@ -21,7 +21,8 @@ async function handlers(overrides = {}) {
 	})
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const deps = {
-		live, LiveError, BOARD_WINDOW_EVENTS, DEMO_TENANTS, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope,
+		live, LiveError, BOARD_WINDOW_EVENTS, DEMO_TENANTS, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope,
+		withBoardNoteLock: async (_boardId, write) => write(),
 		boardWrite: async write => await write(), boardOwnerBinding: ctx => ({ ownerId: ctx.user.id }),
 		listNotes: async () => row ? [row] : [],
 		dbGetNote: async () => { calls.reads++; return row ? { ...row } : null },
@@ -110,9 +111,7 @@ test('a failed deletion leaves the buffered entry available for subsequent movem
 	assert.deepEqual(h.calls.writes.at(-1), { x: 500, y: 360 })
 })
 
-test('movement sends full-rate transient copies and replays the final position once into the other scopes', async (t) => {
-	let now = 1000
-	t.mock.method(Date, 'now', () => now)
+test('the flush timer persists movement without publishing, and pointer completion replays the final position once', async () => {
 	const h = await handlers()
 	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
 	await h.module.moveNote(h.ctx, 'board', 'note', 420, 330)
@@ -121,9 +120,9 @@ test('movement sends full-rate transient copies and replays the final position o
 	assert.equal(h.calls.deliveries.filter(call => call.scope !== null).every(call => call.options?.seq === false), true)
 
 	await h.flush()
-	assert.equal(h.calls.deliveries.length, 6, 'an active drag adds no periodic publishes')
-	now += 100
-	await h.flush()
+	assert.equal(h.calls.deliveries.length, 6, 'database flushing has no publication side effect')
+	assert.deepEqual(h.calls.writes.at(-1), { x: 420, y: 330 })
+	assert.deepEqual(await h.module.finishNoteMove(h.ctx, 'board', 'note', 420, 330), { ...h.calls.deliveries[0].data, x: 420, y: 330 })
 	assert.deepEqual(h.calls.deliveries.slice(-2).map(call => ({
 		scope: call.scope, x: call.data.x, y: call.data.y, options: call.options
 	})), [
@@ -131,7 +130,47 @@ test('movement sends full-rate transient copies and replays the final position o
 		{ scope: 'globex', x: 420, y: 330, options: undefined }
 	])
 	await h.flush()
-	assert.equal(h.calls.deliveries.length, 8, 'a settled drag does not publish again')
+	assert.equal(h.calls.deliveries.length, 8, 'a finished drag does not publish from the timer')
+})
+
+test('finalization preserves a remote edit and rejects a remote deletion without a stale update', async () => {
+	const h = await handlers()
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	await h.flush()
+	await h.module.editNote(h.ctx, 'board', 'note', { content: 'Remote edit' })
+	const afterEdit = h.calls.deliveries.length
+	await h.flush()
+	assert.equal(h.calls.deliveries.length, afterEdit, 'the old cache cannot republish after a remote edit')
+	await h.module.finishNoteMove(h.ctx, 'board', 'note', 420, 330)
+	assert.equal(h.calls.deliveries.at(-1).data.content, 'Remote edit')
+	assert.equal(h.calls.deliveries.at(-1).data.x, 420)
+
+	await h.module.moveNote(h.ctx, 'board', 'note', 430, 340)
+	await h.flush()
+	await h.module.deleteNote(h.ctx, 'board', 'note')
+	const delivered = h.calls.deliveries.length
+	await h.flush()
+	assert.equal(h.calls.deliveries.length, delivered, 'the old cache cannot republish after a remote delete')
+	await assert.rejects(h.module.finishNoteMove(h.ctx, 'board', 'note', 440, 350), { code: 'NOT_FOUND' })
+	assert.equal(h.calls.deliveries.length, delivered, 'a deleted note has no delayed update')
+})
+
+test('a throwing final publisher neither blocks persistence nor stops another scope or the timer', async (t) => {
+	const h = await handlers()
+	const warning = t.mock.method(console, 'warn', () => {})
+	h.ctx.tenant = scope => ({ publish: (topic, event, data, options) => {
+		if (scope === 'acme') throw new Error('publish failed')
+		h.calls.deliveries.push({ scope, topic, event, data, options })
+	} })
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	await h.module.finishNoteMove(h.ctx, 'board', 'note', 410, 320)
+	assert.deepEqual(h.calls.writes.at(-1), { x: 410, y: 320 })
+	assert.equal(h.calls.deliveries.at(-1).scope, 'globex')
+	assert.equal(warning.mock.callCount(), 1)
+	const delivered = h.calls.deliveries.length
+	await h.flush()
+	assert.equal(h.calls.deliveries.length, delivered, 'a partial final publication is never retried by the timer')
+	assert.deepEqual(h.calls.writes.at(-1), { x: 410, y: 320 })
 })
 
 test('deletion waits for an in-flight position write before snapshotting', async () => {

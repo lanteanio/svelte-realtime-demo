@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getPlatform, setCronPlatform } from 'svelte-realtime/server'
-import { DEMO_TENANTS, isDemoTenant, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
+import { DEMO_TENANTS, isDemoTenant, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 function recordingCtx(tenantId = null) {
 	const calls = []
@@ -74,26 +74,39 @@ test('transient movement from a tenant replays only that tenant and bypasses rep
 	])
 })
 
-test('settling a public drag replays the latest value into both tenant scopes only', () => {
+test('finishing a public drag replays the latest value into both tenant scopes only', () => {
 	const ctx = recordingCtx()
 	const data = { id: 'note', x: 400, y: 500 }
-	publishToOtherScopes(ctx, 'board:notes', 'updated', data)
+	publishFinalToEveryScope(ctx, 'board:notes', 'updated', data, false)
 	assert.deepEqual(ctx.calls, ['acme', 'globex'].map(scope => ({
 		scope, args: ['board:notes', 'updated', data, undefined]
 	})))
 	assert.deepEqual(ctx.wireCalls, [])
 })
 
-test('settling a tenant drag replays public and the other tenant without duplicating the writer', (t) => {
+test('finishing a tenant drag replays public and the other tenant without duplicating the writer', (t) => {
 	const previousPlatform = getPlatform()
 	t.after(() => setCronPlatform(/** @type {any} */ (previousPlatform)))
 	const ctx = recordingCtx('acme')
 	const data = { id: 'note', x: 400, y: 500 }
 	setCronPlatform(/** @type {any} */ ({ publish: (...args) => { ctx.calls.push({ scope: null, args }) } }))
-	publishToOtherScopes(ctx, 'board:notes', 'updated', data)
+	publishFinalToEveryScope(ctx, 'board:notes', 'updated', data, false)
 	assert.deepEqual(ctx.calls, [null, 'globex'].map(scope => ({
 		scope, args: ['board:notes', 'updated', data, undefined]
 	})))
+})
+
+test('final publication isolates a scope failure and makes only one attempt per scope', () => {
+	const ctx = recordingCtx()
+	ctx.tenant = scope => ({ publish: (...args) => {
+		if (scope === 'acme') throw new Error('publish failed')
+		ctx.calls.push({ scope, args })
+	} })
+	const data = { id: 'note', x: 400, y: 500 }
+	const failures = publishFinalToEveryScope(ctx, 'board:notes', 'updated', data)
+	assert.deepEqual(ctx.calls.map(call => call.scope), [null, 'globex'])
+	assert.deepEqual(failures.map(failure => failure.scope), ['acme'])
+	assert.match(failures[0].error.message, /publish failed/)
 })
 
 test('the tenant list is fixed and only its members are tenants', () => {

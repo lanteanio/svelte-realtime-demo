@@ -131,6 +131,45 @@ test.describe('/board/[slug]', () => {
 		await expect(activityTicker(page)).toContainText('removed a note')
 	})
 
+	test('pointer cancellation and lost capture finish the latest position', async ({ page }) => {
+		let completed = 0
+		page.on('websocket', socket => {
+			const finishCalls = new Set()
+			socket.on('framesent', frame => {
+				try {
+					const message = JSON.parse(frame.payload)
+					if (message.rpc === 'boards/notes/finishNoteMove') finishCalls.add(message.id)
+				} catch { /* not a JSON RPC frame */ }
+			})
+			socket.on('framereceived', frame => {
+				try {
+					const message = JSON.parse(frame.payload)
+					if (message.topic === '__rpc' && finishCalls.has(message.event) && message.data?.ok) completed++
+				} catch { /* not a JSON RPC frame */ }
+			})
+		})
+		for (const eventName of ['pointercancel', 'lostpointercapture']) {
+			await createFreshBoard(page, `Finish ${eventName} ${Date.now()}`)
+			const note = await createNoteAt(page, 180, 180)
+			const box = await note.boundingBox()
+			if (!box) throw new Error('note has no bounding box')
+			const x = box.x + box.width / 2
+			const y = box.y + box.height / 2
+			await page.mouse.move(x, y)
+			await page.mouse.down()
+			await page.mouse.move(x + 130, y + 70, { steps: 6 })
+			const expected = await notePosition(note)
+			await note.dispatchEvent(eventName, { pointerId: 1 })
+			await page.mouse.up()
+			await expect.poll(() => completed).toBe(eventName === 'pointercancel' ? 1 : 2)
+			await page.reload()
+			await waitForWS(page)
+			const persisted = await notePosition(boardNotes(page).first())
+			expect(persisted.left).toBe(expected.left)
+			expect(persisted.top).toBe(expected.top)
+		}
+	})
+
 	test('Acme, Globex, and public visitors share live notes, arrangements, and board presence', async ({ browser }) => {
 		const ctxA = await browser.newContext()
 		const ctxB = await browser.newContext()

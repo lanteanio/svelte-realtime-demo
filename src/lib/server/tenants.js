@@ -55,18 +55,31 @@ export function publishTransientToEveryScope(ctx, topic, event, data, options) {
 }
 
 /**
- * Complete a transient publication by replaying its latest value into every
- * scope except the writer's own, whose transient frames already use replay.
+ * Publish a final position, attempting each scope at most once. A failed scope
+ * does not stop the other scopes or turn an already-committed write into an
+ * unhandled rejection. Returns the failed scope ids for an operator warning.
  *
  * @param {{ tenantId?: string | null, publish: (topic: string, event: string, data: any, options?: any) => any, tenant: (id: string) => { publish: (topic: string, event: string, data: any, options?: any) => any } }} ctx
  * @param {string} topic
  * @param {string} event
  * @param {any} data
- * @param {any} [options]
+ * @param {boolean} [includeWriter]
+ * @returns {{ scope: string | null, error: any }[]}
  */
-export function publishToOtherScopes(ctx, topic, event, data, options) {
-	if (ctx.tenantId != null) publish(topic, event, data, options)
-	for (const tenantId of DEMO_TENANTS) {
-		if (tenantId !== ctx.tenantId) ctx.tenant(tenantId).publish(topic, event, data, options)
+export function publishFinalToEveryScope(ctx, topic, event, data, includeWriter = true) {
+	const failures = []
+	const writerScope = ctx.tenantId ?? null
+	for (const scope of [null, ...DEMO_TENANTS]) {
+		if (!includeWriter && scope === writerScope) continue
+		try {
+			if (scope == null) {
+				if (writerScope == null) ctx.publish(topic, event, data, undefined)
+				else publish(topic, event, data, undefined)
+			} else if (scope === writerScope) ctx.publish(topic, event, data, undefined)
+			else ctx.tenant(scope).publish(topic, event, data, undefined)
+		} catch (error) {
+			failures.push({ scope, error })
+		}
 	}
+	return failures
 }

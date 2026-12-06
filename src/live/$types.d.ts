@@ -23,6 +23,7 @@ declare module "$live/boards/notes" {
   import type { CurrentReadable } from 'svelte-realtime/client';
 
   export const moveNote: (...args: any[]) => Promise<any>;
+  export const finishNoteMove: (...args: any[]) => Promise<any>;
   export const focusNote: (...args: any[]) => Promise<any>;
   export const deleteNote: (...args: any[]) => Promise<any>;
   export const pendingNoteDeletions: (...args: any[]) => Promise<any>;

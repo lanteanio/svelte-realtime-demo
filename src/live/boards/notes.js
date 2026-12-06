@@ -28,14 +28,15 @@ import {
 	listNoteDeletions,
 	pruneNoteDeletions,
 	batchUpdateNotes as dbBatchUpdateNotes,
-	touchBoard
+	touchBoard,
+	withBoardNoteLock
 } from '$lib/server/db'
 import { BOARD_WINDOW_EVENTS } from '$lib/server/board-capacity'
 import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
-import { DEMO_TENANTS, publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope } from '$lib/server/tenants'
+import { DEMO_TENANTS, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '$lib/server/tenants'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
 import { cascadeColumns, shuffleGrid } from '$lib/server/board-layout'
 import { activityEvent } from './activity'
@@ -119,9 +120,8 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  * collapses to ~10 UPDATEs/sec per active note.
  *
  * The writer's scope replays every movement frame. The other shared scopes
- * receive unsequenced live frames, then one replayed copy of the latest
- * position after 100ms without movement. Reconnects therefore settle on the
- * final position without three replay writes for every display frame.
+ * receive unsequenced live frames. Pointer completion performs the final
+ * replayed publication under the board's cross-replica mutation lock.
  *
  * Entries are LOCAL to this replica. Cross-replica edits (editNote /
  * recolor / etc) invalidate locally via _invalidateNoteCache(noteId);
@@ -130,7 +130,7 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  * lands, but the window is bounded by the time-to-next-moveNote on the
  * dragging replica (<16ms at 120Hz drag).
  */
-const _noteCache = new Map() // noteId -> { boardId, note, dirty, version, flushPromise, lastTouch, ctx }
+const _noteCache = new Map() // noteId -> { boardId, note, dirty, version, flushPromise, lastTouch }
 const _FLUSH_INTERVAL_MS = 100
 const _CACHE_TTL_MS = 10_000
 let _flushTimer = null
@@ -138,21 +138,16 @@ let _lastFlushWarningAt = 0
 
 function _ensureFlushTimer() {
 	if (_flushTimer) return
-	_flushTimer = setInterval(_flushNoteCache, _FLUSH_INTERVAL_MS)
+	_flushTimer = setInterval(() => {
+		_flushNoteCache().catch(error => {
+			console.warn('[notes] position flush failed; retrying', { code: error?.code, name: error?.name })
+		})
+	}, _FLUSH_INTERVAL_MS)
 	if (_flushTimer.unref) _flushTimer.unref()
-}
-
-function _settleNoteReplay(entries, now) {
-	for (const entry of entries.values()) {
-		if (!entry.ctx || now - entry.lastTouch < _FLUSH_INTERVAL_MS) continue
-		publishToOtherScopes(entry.ctx, TOPICS.notes(entry.boardId), 'updated', entry.note)
-		entry.ctx = null
-	}
 }
 
 async function _flushNoteCache(entries = _noteCache) {
 	const now = Date.now()
-	_settleNoteReplay(entries, now)
 	const dirtyEntries = []
 	for (const [id, entry] of entries) {
 		if (entry.dirty && !entry.flushPromise) dirtyEntries.push([id, entry])
@@ -270,17 +265,39 @@ export const moveNote = live(async (ctx, boardId, noteId, x, y) => {
 		await verifyNoteOwnership(noteId, boardId)
 		const fresh = await dbGetNote(noteId)
 		if (!fresh) throw new LiveError('NOT_FOUND', 'Note not found')
-		entry = { boardId, note: fresh, dirty: false, version: 0, flushPromise: null, lastTouch: now, ctx: null }
+		entry = { boardId, note: fresh, dirty: false, version: 0, flushPromise: null, lastTouch: now }
 		_noteCache.set(noteId, entry)
 		_ensureFlushTimer()
 	}
 
-	entry.ctx = ctx
 	entry.note = { ...entry.note, x: cx, y: cy }
 	entry.dirty = true
 	entry.version++
 	entry.lastTouch = now
 	publishTransientToEveryScope(ctx, TOPICS.notes(boardId), 'updated', entry.note)
+})
+
+/** Persist and replay an explicit drag completion without retaining its context. */
+export const finishNoteMove = live(async (ctx, boardId, noteId, x, y) => {
+	const cx = validateCoord(x, 'x')
+	const cy = validateCoord(y, 'y')
+	await verifyNoteOwnership(noteId, boardId)
+	const cached = _noteCache.get(noteId)
+	const entry = cached?.boardId === boardId ? cached : null
+	if (entry?.flushPromise) await Promise.resolve(entry.flushPromise).catch(() => {})
+
+	return withBoardNoteLock(boardId, async () => {
+		if (entry?.flushPromise) await Promise.resolve(entry.flushPromise).catch(() => {})
+		const note = await dbUpdateNote(noteId, { x: cx, y: cy })
+		if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
+		if (entry && _noteCache.get(noteId) === entry) _noteCache.delete(noteId)
+		const includeWriter = !entry || entry.note.x !== cx || entry.note.y !== cy
+		const failures = publishFinalToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note, includeWriter)
+		if (failures.length > 0) {
+			console.warn('[notes] final position publication incomplete', { scopes: failures.map(failure => failure.scope) })
+		}
+		return note
+	})
 })
 
 /**
@@ -297,10 +314,13 @@ export const editNote = live.lock(
 		await verifyNoteOwnership(noteId, boardId)
 		const clean = validateNoteFields(fields)
 		if (Object.keys(clean).length === 0) throw new LiveError('VALIDATION', 'No valid fields to update')
-		const note = await writeBoardData(() => dbUpdateNote(noteId, clean))
-		if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
-		const merged = _mergeNoteCache(note)
-		publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', merged)
+		const merged = await withBoardNoteLock(boardId, async () => {
+			const note = await writeBoardData(() => dbUpdateNote(noteId, clean))
+			if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
+			const current = _mergeNoteCache(note)
+			publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', current)
+			return current
+		})
 		if (clean.content !== undefined) {
 			publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'edited a note'))
 		}
@@ -320,14 +340,17 @@ export const editNote = live.lock(
  * Background-class: z-order tweaks are nice-to-have. Silently dropped
  * under pressure; the user can click again when the system recovers.
  */
-export const focusNote = live(async (ctx, boardId, noteId, zIndex) => {
+export const focusNote = live(async (ctx, boardId, noteId, zIndexInput) => {
 	if (ctx.shed('background')) return
 	await verifyNoteOwnership(noteId, boardId)
-	const note = await dbUpdateNote(noteId, { z_index: validateZIndex(zIndex) })
-	if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
-	const merged = _mergeNoteCache(note)
-	publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', merged)
-	return merged
+	const zIndex = validateZIndex(zIndexInput)
+	return withBoardNoteLock(boardId, async () => {
+		const note = await dbUpdateNote(noteId, { z_index: zIndex })
+		if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
+		const merged = _mergeNoteCache(note)
+		publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', merged)
+		return merged
+	})
 })
 
 // Grandfathered boards can have stored notes beyond their visible prefix.
@@ -356,7 +379,12 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 		// Keep the latest drag position even when its timer has not flushed yet.
 		if (detached?.flushPromise) await Promise.resolve(detached.flushPromise).catch(() => {})
 		if (detached?.dirty) await dbUpdateNote(noteId, { x: detached.note.x, y: detached.note.y })
-		receipt = await writeBoardData(() => deleteNoteWithUndo(boardId, noteId, ctx.user.id))
+		receipt = await withBoardNoteLock(boardId, async () => {
+			const result = await writeBoardData(() => deleteNoteWithUndo(boardId, noteId, ctx.user.id))
+			if (!result) throw new LiveError('NOT_FOUND', 'Note not found')
+			publishNoteWindow(ctx, boardId, result, 'deleted', { note_id: noteId })
+			return result
+		})
 	} catch (error) {
 		// Preserve a buffered position if the delete itself did not commit.
 		if (detached && !_noteCache.has(noteId)) {
@@ -365,8 +393,6 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 		}
 		throw error
 	}
-	if (!receipt) throw new LiveError('NOT_FOUND', 'Note not found')
-	publishNoteWindow(ctx, boardId, receipt, 'deleted', { note_id: noteId })
 	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'removed a note'))
 	touch(ctx, boardId)
 	return receipt
@@ -380,10 +406,13 @@ export const pendingNoteDeletions = live(async (ctx, boardId) => {
 export const undoNoteDeletion = live(async (ctx, boardId, token) => {
 	validateBoardId(boardId)
 	validateNoteId(token)
-	const note = await writeBoardData(() => restoreDeletedNote(boardId, token, ctx.user.id))
-	if (!note) throw new LiveError('CONFLICT', 'Undo expired, was already used, or the note already exists')
-	_noteCache.delete(note.note_id)
-	publishNoteWindow(ctx, boardId, note, 'created', note)
+	const note = await withBoardNoteLock(boardId, async () => {
+		const restored = await writeBoardData(() => restoreDeletedNote(boardId, token, ctx.user.id))
+		if (!restored) throw new LiveError('CONFLICT', 'Undo expired, was already used, or the note already exists')
+		_noteCache.delete(restored.note_id)
+		publishNoteWindow(ctx, boardId, restored, 'created', restored)
+		return restored
+	})
 	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'restored a deleted note'))
 	touch(ctx, boardId)
 	return note
@@ -414,7 +443,7 @@ function publishArrangement(ctx, messages) {
 }
 
 /** Sort notes by position (top-left to bottom-right) and reset z-order. */
-export const tidyNotes = live(async (ctx, boardId) => {
+export const tidyNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
 	validateBoardId(boardId)
 	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
@@ -432,10 +461,10 @@ export const tidyNotes = live(async (ctx, boardId) => {
 	])
 	touch(ctx, boardId)
 	return updated
-})
+}))
 
 /** Group notes by color into cascading columns. */
-export const rearrangeNotes = live(async (ctx, boardId) => {
+export const rearrangeNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
 	validateBoardId(boardId)
 	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
@@ -455,10 +484,10 @@ export const rearrangeNotes = live(async (ctx, boardId) => {
 	])
 	touch(ctx, boardId)
 	return updated
-})
+}))
 
 /** Shuffle the notes into separate cells so one card cannot hide another. */
-export const shuffleNotes = live(async (ctx, boardId) => {
+export const shuffleNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
 	validateBoardId(boardId)
 	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
@@ -471,10 +500,10 @@ export const shuffleNotes = live(async (ctx, boardId) => {
 	])
 	touch(ctx, boardId)
 	return updated
-})
+}))
 
 /** Group notes by their creator into cascading columns. */
-export const groupByAuthor = live(async (ctx, boardId) => {
+export const groupByAuthor = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
 	validateBoardId(boardId)
 	const { allNotes, versions } = await arrangementNotes(boardId)
 	if (allNotes.length === 0) return []
@@ -494,7 +523,7 @@ export const groupByAuthor = live(async (ctx, boardId) => {
 	])
 	touch(ctx, boardId)
 	return updated
-})
+}))
 
 // --- Live stream ---
 
@@ -505,9 +534,16 @@ export const groupByAuthor = live(async (ctx, boardId) => {
  * merge: 'crud' means created/updated/deleted events are automatically
  * applied to the client's local array, keyed by note_id.
  *
+ * The optional second argument changes only the client stream identity on
+ * reconnect. Its fresh loader first flushes this replica's buffered positions,
+ * since transient live frames intentionally have no replay sequence.
+ *
  * When any user on the same board creates, edits, moves, or deletes
  * a note, every other user's notes array updates instantly.
  */
-export const notes = live.stream((ctx, boardId) => TOPICS.notes(boardId), async (ctx, boardId) => {
+export const notes = live.stream((ctx, boardId, _resume = 0) => TOPICS.notes(boardId), async (ctx, boardId, _resume = 0) => {
+	const entries = new Map()
+	for (const [id, entry] of _noteCache) if (entry.boardId === boardId) entries.set(id, entry)
+	await _flushNoteCache(entries)
 	return listNotes(boardId)
 }, { merge: 'crud', key: 'note_id', replay: true })

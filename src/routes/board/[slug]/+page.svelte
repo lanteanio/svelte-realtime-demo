@@ -17,7 +17,7 @@
 -->
 <script>
 	import { tick } from 'svelte'
-	import { notes, createNote, moveNote, editNote, deleteNote, pendingNoteDeletions, undoNoteDeletion, focusNote, tidyNotes, rearrangeNotes, shuffleNotes, groupByAuthor } from '$live/boards/notes'
+	import { notes, createNote, moveNote, finishNoteMove, editNote, deleteNote, pendingNoteDeletions, undoNoteDeletion, focusNote, tidyNotes, rearrangeNotes, shuffleNotes, groupByAuthor } from '$live/boards/notes'
 	import { Layers, LayoutGrid, Shuffle, Users, Sparkles, X } from 'lucide-svelte'
 	import { activity } from '$live/boards/activity'
 	import { settings, updateSettings } from '$live/boards/settings'
@@ -40,7 +40,10 @@
 	// These are reactive: they update automatically when events arrive
 	// from the server. $notesStore is an array of notes, $settingsStore
 	// is the board settings object, $activityStore is the activity feed.
-	const notesStore = $derived(notes(boardId))
+	// A resumed notes stream gets a fresh loader snapshot: transient movement
+	// deliberately has no replay sequence for gap-fill.
+	let notesResume = $state(0)
+	const notesStore = $derived(notes(boardId, notesResume))
 	const settingsStore = $derived(settings(boardId))
 	const activityStore = $derived(activity(boardId))
 	let participationAttempt = $state(0)
@@ -51,6 +54,16 @@
 	// Read data before checking status so the managed subscription starts.
 	// Retained data is not a grant after reconnect: wait for its new reply.
 	const boardTopic = $derived(participant?.topic && $participationStatus === 'connected' ? participant.topic : null)
+
+	let notesMayBeStale = false
+	$effect(() => {
+		const status = $participationStatus
+		if (status === 'reconnecting' || status === 'error') notesMayBeStale = true
+		else if (status === 'connected' && notesMayBeStale) {
+			notesMayBeStale = false
+			notesResume += 1
+		}
+	})
 
 	$effect(() => {
 		if ($participationError?.code !== 'OVERLOADED') return
@@ -241,11 +254,31 @@
 	// immediately and queues the server roundtrip. The server's confirming
 	// 'updated' event absorbs the queue entry by note_id (crud merge), so
 	// no manual snap-back protection or local-position bookkeeping needed.
+	const movePromises = new Map()
+	const finalizingMoves = new Set()
+
 	function handleMove(noteId, x, y) {
-		notesStore.mutate(
+		const pending = notesStore.mutate(
 			() => moveNote(boardId, noteId, x, y),
 			(current) => current.map(n => n.note_id === noteId ? { ...n, x, y } : n)
 		)
+		movePromises.set(noteId, pending)
+		pending.then(() => {
+			if (movePromises.get(noteId) === pending) movePromises.delete(noteId)
+		}, () => {
+			if (movePromises.get(noteId) === pending) movePromises.delete(noteId)
+		})
+	}
+
+	async function handleMoveEnd(noteId, x, y) {
+		if (finalizingMoves.has(noteId)) return
+		finalizingMoves.add(noteId)
+		try {
+			await movePromises.get(noteId)?.catch(() => {})
+			await finishNoteMove(boardId, noteId, x, y)
+		} catch (error) {
+			if (error?.code !== 'NOT_FOUND') reportNoteError(error?.message ?? 'Could not finish moving the note')
+		} finally { finalizingMoves.delete(noteId) }
 	}
 
 	// --- Z-ordering ---
@@ -354,6 +387,7 @@
 				{note}
 				zIndex={note.z_index ?? 0}
 				onMove={(x, y) => handleMove(note.note_id, x, y)}
+				onMoveEnd={(x, y) => { void handleMoveEnd(note.note_id, x, y) }}
 				onEdit={(fields) => editNote(boardId, note.note_id, fields).catch(error => reportNoteError(error?.message ?? 'Could not update the note'))}
 				onDelete={() => handleDelete(note.note_id)}
 				onFocus={() => bringToFront(note.note_id)}

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import pg from 'pg'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import {
 	activityTicker,
@@ -20,6 +21,8 @@ import {
 } from './board-helpers.js'
 import { waitForWS } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
+import { connect, visitor } from './visitor-sockets.js'
+import { callRpc } from './ws-rpc.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -101,6 +104,91 @@ test.describe('cluster: /board/[slug]', () => {
 			await expectCardPresence(home, path, 0)
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxPublic.close(), ctxHome.close()])
+		}
+	})
+
+	test('final movement preserves cross-replica edits and cannot publish a deleted note', async ({ playwright }) => {
+		const sockets = []
+		const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+		try {
+			const a = await connect(INSTANCE_A, await visitor(playwright, INSTANCE_A, { tenant: 'acme' }), sockets)
+			const b = await connect(INSTANCE_B, await visitor(playwright, INSTANCE_B, { tenant: 'globex' }), sockets)
+			const board = await callRpc(a.ws, 'boards/createBoard', ['Fenced movement'], { idempotencyKey: crypto.randomUUID() })
+			const create = content => callRpc(a.ws, 'boards/notes/createNote', [board.board_id, {
+				content, x: 100, y: 100, color: '#fef08a'
+			}], { idempotencyKey: crypto.randomUUID() })
+			const flushed = async (noteId, x) => {
+				await expect.poll(async () => (await db.query('SELECT x FROM note WHERE note_id = $1', [noteId])).rows[0]?.x).toBe(x)
+			}
+
+			const edited = await create('Original')
+			await callRpc(a.ws, 'boards/notes/moveNote', [board.board_id, edited.note_id, 410, 320])
+			await flushed(edited.note_id, 410)
+			await callRpc(b.ws, 'boards/notes/editNote', [board.board_id, edited.note_id, { content: 'Remote edit' }])
+			const finished = await callRpc(a.ws, 'boards/notes/finishNoteMove', [board.board_id, edited.note_id, 420, 330])
+			expect(finished).toMatchObject({ content: 'Remote edit', x: 420, y: 330 })
+			const afterEdit = await callRpc(b.ws, 'boards/notes/notes', [board.board_id], { stream: true })
+			expect(afterEdit).toEqual([expect.objectContaining({ note_id: edited.note_id, content: 'Remote edit', x: 420, y: 330 })])
+
+			const removed = await create('Delete during movement')
+			await callRpc(a.ws, 'boards/notes/moveNote', [board.board_id, removed.note_id, 500, 360])
+			await flushed(removed.note_id, 500)
+			await callRpc(b.ws, 'boards/notes/deleteNote', [board.board_id, removed.note_id])
+			await expect(callRpc(a.ws, 'boards/notes/finishNoteMove', [board.board_id, removed.note_id, 510, 370])).rejects.toMatchObject({ code: 'NOT_FOUND' })
+			const afterDelete = await callRpc(b.ws, 'boards/notes/notes', [board.board_id], { stream: true })
+			expect(afterDelete.some(note => note.note_id === removed.note_id)).toBe(false)
+		} finally {
+			for (const socket of sockets) socket.close()
+			await db.end()
+		}
+	})
+
+	test('a public observer reconnects to the latest position during an unsettled cross-replica drag', async ({ browser }) => {
+		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
+		const ctxPublic = await browser.newContext({ baseURL: INSTANCE_B })
+		const a = await ctxA.newPage()
+		const publicVisitor = await ctxPublic.newPage()
+		try {
+			await setSessionTenant(a, 'acme')
+			const path = await createFreshBoard(a, `Reconnect movement ${Date.now()}`, INSTANCE_A)
+			await publicVisitor.addInitScript(() => {
+				const Native = window.WebSocket
+				const sockets = []
+				Object.defineProperty(window, '__boardSockets', { value: sockets })
+				const Wrapped = function (...args) {
+					const socket = new Native(...args)
+					sockets.push(socket)
+					return socket
+				}
+				Wrapped.prototype = Native.prototype
+				Object.assign(Wrapped, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })
+				window.WebSocket = Wrapped
+			})
+			await openBoard(publicVisitor, `${INSTANCE_B}${path}`)
+			const note = await createNoteAt(a, 200, 190, 'Moving while disconnected')
+			await expect(noteWithText(publicVisitor, 'Moving while disconnected')).toHaveCount(1)
+			const box = await note.boundingBox()
+			if (!box) throw new Error('note has no bounding box')
+			const startX = box.x + box.width / 2
+			const startY = box.y + box.height / 2
+			await a.mouse.move(startX, startY)
+			await a.mouse.down()
+			await a.mouse.move(startX + 100, startY + 60, { steps: 6 })
+			const observer = noteWithText(publicVisitor, 'Moving while disconnected')
+			const first = await notePosition(note)
+			await expect.poll(async () => (await notePosition(observer)).left).toBe(first.left)
+
+			const socketCount = await publicVisitor.evaluate(() => window.__boardSockets.length)
+			await publicVisitor.evaluate(() => window.__boardSockets.at(-1).close(4000, 'test reconnect'))
+			await a.mouse.move(startX + 180, startY + 100, { steps: 6 })
+			const expected = await notePosition(note)
+			await expect.poll(() => publicVisitor.evaluate(() => window.__boardSockets.length)).toBeGreaterThan(socketCount)
+			await waitForWS(publicVisitor)
+			await expect.poll(async () => (await notePosition(observer)).left, { timeout: 15_000 }).toBe(expected.left)
+			await expect.poll(async () => (await notePosition(observer)).top).toBe(expected.top)
+			await a.mouse.up()
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxPublic.close()])
 		}
 	})
 })

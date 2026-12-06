@@ -43,6 +43,7 @@
 	// the pressure floor. Same pattern Canvas uses for cursor capture.
 
 	let pendingMove = null
+	let lastMove = null
 	let moveRafScheduled = false
 
 	function flushMove() {
@@ -58,31 +59,28 @@
 		onFocus()
 		dragging = true
 		offset = { x: e.clientX - note.x, y: e.clientY - note.y }
+		lastMove = { x: note.x, y: note.y }
 		e.currentTarget.setPointerCapture(e.pointerId)
 	}
 
 	function onPointerMove(e) {
 		if (!dragging) return
-		pendingMove = { x: e.clientX - offset.x, y: e.clientY - offset.y }
+		lastMove = { x: e.clientX - offset.x, y: e.clientY - offset.y }
+		pendingMove = lastMove
 		if (!moveRafScheduled) {
 			moveRafScheduled = true
 			requestAnimationFrame(flushMove)
 		}
 	}
 
-	function onPointerUp() {
-		if (dragging) {
-			dragging = false
-			// Flush any pending move so the final landing position lands
-			// on the server even if pointerup races the rAF callback.
-			if (pendingMove) flushMove()
-			onMoveEnd?.()
-		}
-	}
-
-	function onPointerCancel() {
+	function finishDrag() {
+		if (!dragging) return
 		dragging = false
-		pendingMove = null
+		// Flush any pending move so the final landing position lands
+		// on the server even if termination races the rAF callback.
+		if (pendingMove) flushMove()
+		const final = lastMove ?? { x: note.x, y: note.y }
+		onMoveEnd?.(final.x, final.y)
 	}
 
 	// --- Edit handling ---
@@ -151,8 +149,10 @@
 		else if (e.key === 'ArrowDown') dy = step
 		else return
 		e.preventDefault()
-		onMove(Math.max(0, note.x + dx), Math.max(0, note.y + dy))
-		onMoveEnd?.()
+		const x = Math.max(0, note.x + dx)
+		const y = Math.max(0, note.y + dy)
+		onMove(x, y)
+		onMoveEnd?.(x, y)
 	}
 
 	// Close the color picker when clicking anywhere else.
@@ -181,8 +181,9 @@
 	data-testid="board-note"
 	onpointerdown={onPointerDown}
 	onpointermove={onPointerMove}
-	onpointerup={onPointerUp}
-	onpointercancel={onPointerCancel}
+	onpointerup={finishDrag}
+	onpointercancel={finishDrag}
+	onlostpointercapture={finishDrag}
 	onkeydown={onNoteKeyDown}
 	ondblclick={(e) => { e.stopPropagation(); startEditing() }}
 >

@@ -5,7 +5,7 @@ import { live, realtime, setCronPlatform } from 'svelte-realtime/server'
 import { createTestEnv } from 'svelte-realtime/testing'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { createReplay } from 'svelte-adapter-uws-extensions/redis/replay'
-import { publishToEveryScope, publishToOtherScopes, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
+import { publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 const client = createRedisClient({ url: process.env.REDIS_TEST_URL })
@@ -39,7 +39,7 @@ test('transient shared movement uses one replay write and settles final position
 		notes: live.stream((ctx, board) => topicFor(board), async () => [], { merge: 'crud', key: 'note_id', replay: true }),
 		replayAll: live((ctx, board, note) => publishToEveryScope(ctx, topicFor(board), 'updated', note)),
 		transient: live((ctx, board, note) => publishTransientToEveryScope(ctx, topicFor(board), 'updated', note)),
-		settle: live((ctx, board, note) => publishToOtherScopes(ctx, topicFor(board), 'updated', note))
+		settle: live((ctx, board, note) => publishFinalToEveryScope(ctx, topicFor(board), 'updated', note, false))
 	})
 	t.after(() => { env.cleanup(); realtime({ tenant: null }) })
 

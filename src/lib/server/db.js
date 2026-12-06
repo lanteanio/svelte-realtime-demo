@@ -106,6 +106,16 @@ async function boardTransaction(write) {
 // Advisory-lock namespace serializing per-owner board/note quota writes with
 // Forget me detachment without colliding with other pg_advisory_xact_lock keys.
 const BOARD_OWNER_LOCK_NS = 2271
+const BOARD_NOTE_LOCK_NS = 7319
+
+/** Serialize a board's note mutations and their publish invocation across replicas. */
+async function pgWithBoardNoteLock(boardId, write) {
+	return boardTransaction(async client => {
+		await client.query("SET LOCAL lock_timeout = '5s'")
+		await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [BOARD_NOTE_LOCK_NS, boardId])
+		return write()
+	})
+}
 
 // Check the session after any previous erasure of this owner and before
 // taking shared storage locks. A later erasure waits for this write to commit.
@@ -577,6 +587,7 @@ export const deleteStaleBoards = pool ? pgDeleteStaleBoards : memDeleteStaleBoar
 export const listNotes = pool ? pgListNotes : memListNotes
 export const createNote = pool ? pgCreateNote : memCreateNote
 export const updateNote = pool ? pgUpdateNote : memUpdateNote
+export const withBoardNoteLock = pool ? pgWithBoardNoteLock : async (_boardId, write) => write()
 export const batchUpdateNotes = pool ? pgBatchUpdateNotes : memBatchUpdateNotes
 export const ensureBoard = pool ? pgEnsureBoard : memEnsureBoard
 export const deleteNote = pool ? pgDeleteNote : memDeleteNote
