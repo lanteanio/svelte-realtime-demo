@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import pg from 'pg'
 import {
 	activityTicker,
 	boardCanvas,
@@ -23,6 +24,29 @@ import { dismissConfirmation, expectTouchTarget, openTouchPage, waitForWS } from
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 
 test.describe.configure({ mode: 'serial' })
+
+function watchFinishCalls(page) {
+	const calls = { sent: 0, completed: 0 }
+	page.on('websocket', socket => {
+		const finishCalls = new Set()
+		socket.on('framesent', frame => {
+			try {
+				const message = JSON.parse(frame.payload)
+				if (message.rpc === 'boards/notes/finishNoteMove') {
+					finishCalls.add(message.id)
+					calls.sent++
+				}
+			} catch { /* not a JSON RPC frame */ }
+		})
+		socket.on('framereceived', frame => {
+			try {
+				const message = JSON.parse(frame.payload)
+				if (message.topic === '__rpc' && finishCalls.has(message.event) && message.data?.ok) calls.completed++
+			} catch { /* not a JSON RPC frame */ }
+		})
+	})
+	return calls
+}
 
 test.describe('/board/[slug]', () => {
 	test('fresh board renders every header, canvas, presence, activity, and FAB control', async ({ page }) => {
@@ -132,22 +156,7 @@ test.describe('/board/[slug]', () => {
 	})
 
 	test('pointer cancellation and lost capture finish the latest position', async ({ page }) => {
-		let completed = 0
-		page.on('websocket', socket => {
-			const finishCalls = new Set()
-			socket.on('framesent', frame => {
-				try {
-					const message = JSON.parse(frame.payload)
-					if (message.rpc === 'boards/notes/finishNoteMove') finishCalls.add(message.id)
-				} catch { /* not a JSON RPC frame */ }
-			})
-			socket.on('framereceived', frame => {
-				try {
-					const message = JSON.parse(frame.payload)
-					if (message.topic === '__rpc' && finishCalls.has(message.event) && message.data?.ok) completed++
-				} catch { /* not a JSON RPC frame */ }
-			})
-		})
+		const calls = watchFinishCalls(page)
 		for (const eventName of ['pointercancel', 'lostpointercapture']) {
 			await createFreshBoard(page, `Finish ${eventName} ${Date.now()}`)
 			const note = await createNoteAt(page, 180, 180)
@@ -161,12 +170,53 @@ test.describe('/board/[slug]', () => {
 			const expected = await notePosition(note)
 			await note.dispatchEvent(eventName, { pointerId: 1 })
 			await page.mouse.up()
-			await expect.poll(() => completed).toBe(eventName === 'pointercancel' ? 1 : 2)
+			await expect.poll(() => calls.completed).toBe(eventName === 'pointercancel' ? 1 : 2)
 			await page.reload()
 			await waitForWS(page)
 			const persisted = await notePosition(boardNotes(page).first())
 			expect(persisted.left).toBe(expected.left)
 			expect(persisted.top).toBe(expected.top)
+		}
+	})
+
+	test('a later drag completion coalesces behind a blocked first finish', async ({ page }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'requires direct access to the local PostgreSQL lock')
+		const calls = watchFinishCalls(page)
+		const path = await createFreshBoard(page, `Queued completion ${Date.now()}`)
+		const note = await createNoteAt(page, 180, 180)
+		const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 })
+		const client = await db.connect()
+		try {
+			const { rows } = await client.query('SELECT board_id FROM board WHERE slug = $1', [path.split('/').at(-1)])
+			const boardId = rows[0].board_id
+			const box = await note.boundingBox()
+			if (!box) throw new Error('note has no bounding box')
+			const x = box.x + box.width / 2
+			const y = box.y + box.height / 2
+			await page.mouse.move(x, y)
+			await page.mouse.down()
+			await page.mouse.move(x + 110, y + 60, { steps: 6 })
+			await client.query('BEGIN')
+			await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [7319, boardId])
+			await page.mouse.up()
+			await expect.poll(() => calls.sent).toBe(1)
+
+			await page.mouse.move(x + 110, y + 60)
+			await page.mouse.down()
+			await page.mouse.move(x + 220, y + 120, { steps: 6 })
+			const expected = await notePosition(note)
+			await page.mouse.up()
+			await client.query('ROLLBACK')
+			await expect.poll(() => calls.completed, { timeout: 15_000 }).toBe(2)
+			await page.reload()
+			await waitForWS(page)
+			const persisted = await notePosition(boardNotes(page).first())
+			expect(persisted.left).toBe(expected.left)
+			expect(persisted.top).toBe(expected.top)
+		} finally {
+			await client.query('ROLLBACK').catch(() => {})
+			client.release()
+			await db.end()
 		}
 	})
 

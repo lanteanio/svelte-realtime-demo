@@ -255,7 +255,7 @@
 	// 'updated' event absorbs the queue entry by note_id (crud merge), so
 	// no manual snap-back protection or local-position bookkeeping needed.
 	const movePromises = new Map()
-	const finalizingMoves = new Set()
+	const moveCompletions = new Map()
 
 	function handleMove(noteId, x, y) {
 		const pending = notesStore.mutate(
@@ -270,15 +270,30 @@
 		})
 	}
 
-	async function handleMoveEnd(noteId, x, y) {
-		if (finalizingMoves.has(noteId)) return
-		finalizingMoves.add(noteId)
-		try {
-			await movePromises.get(noteId)?.catch(() => {})
-			await finishNoteMove(boardId, noteId, x, y)
-		} catch (error) {
-			if (error?.code !== 'NOT_FOUND') reportNoteError(error?.message ?? 'Could not finish moving the note')
-		} finally { finalizingMoves.delete(noteId) }
+	function handleMoveEnd(noteId, x, y) {
+		let state = moveCompletions.get(noteId)
+		if (!state) {
+			state = { running: false, pending: null, promise: null }
+			moveCompletions.set(noteId, state)
+		}
+		state.pending = { x, y }
+		if (state.running) return state.promise
+		state.running = true
+		state.promise = (async () => {
+			while (state.pending) {
+				const next = state.pending
+				state.pending = null
+				await movePromises.get(noteId)?.catch(() => {})
+				try { await finishNoteMove(boardId, noteId, next.x, next.y) }
+				catch (error) {
+					if (error?.code === 'NOT_FOUND') state.pending = null
+					else reportNoteError(error?.message ?? 'Could not finish moving the note')
+				}
+			}
+		})().finally(() => {
+			if (moveCompletions.get(noteId) === state) moveCompletions.delete(noteId)
+		})
+		return state.promise
 	}
 
 	// --- Z-ordering ---

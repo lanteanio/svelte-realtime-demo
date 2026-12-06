@@ -146,7 +146,7 @@ function _ensureFlushTimer() {
 	if (_flushTimer.unref) _flushTimer.unref()
 }
 
-async function _flushNoteCache(entries = _noteCache) {
+async function _flushNoteCache(entries = _noteCache, client) {
 	const now = Date.now()
 	const dirtyEntries = []
 	for (const [id, entry] of entries) {
@@ -162,7 +162,7 @@ async function _flushNoteCache(entries = _noteCache) {
 	await Promise.all(dirtyEntries.map(async ([id, entry]) => {
 		const version = entry.version
 		const { x, y } = entry.note
-		const flushPromise = dbUpdateNote(id, { x, y })
+		const flushPromise = dbUpdateNote(id, { x, y }, client)
 		entry.flushPromise = flushPromise
 		try {
 			const fresh = await flushPromise
@@ -209,8 +209,8 @@ function _mergeNoteCache(note) {
 	return entry.note
 }
 
-async function arrangementNotes(boardId) {
-	const notes = await listNotes(boardId)
+async function arrangementNotes(boardId, client) {
+	const notes = await listNotes(boardId, client)
 	const entries = new Map()
 	for (const note of notes) {
 		const entry = _noteCache.get(note.note_id)
@@ -219,12 +219,12 @@ async function arrangementNotes(boardId) {
 	const versions = new Map()
 	if (!entries.size) return { allNotes: notes, versions }
 	// Restrict this public operation to the visible notes on its own board.
-	await _flushNoteCache(entries)
+	await _flushNoteCache(entries, client)
 	for (const id of entries.keys()) {
 		const current = _noteCache.get(id)
 		if (current?.boardId === boardId) versions.set(id, current.version)
 	}
-	return { allNotes: await listNotes(boardId), versions }
+	return { allNotes: await listNotes(boardId, client), versions }
 }
 
 function _reconcileBatchCache(updated, versions) {
@@ -286,9 +286,9 @@ export const finishNoteMove = live(async (ctx, boardId, noteId, x, y) => {
 	const entry = cached?.boardId === boardId ? cached : null
 	if (entry?.flushPromise) await Promise.resolve(entry.flushPromise).catch(() => {})
 
-	return withBoardNoteLock(boardId, async () => {
+	return withBoardNoteLock(boardId, async (client) => {
 		if (entry?.flushPromise) await Promise.resolve(entry.flushPromise).catch(() => {})
-		const note = await dbUpdateNote(noteId, { x: cx, y: cy })
+		const note = await dbUpdateNote(noteId, { x: cx, y: cy }, client)
 		if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
 		if (entry && _noteCache.get(noteId) === entry) _noteCache.delete(noteId)
 		const includeWriter = !entry || entry.note.x !== cx || entry.note.y !== cy
@@ -314,8 +314,8 @@ export const editNote = live.lock(
 		await verifyNoteOwnership(noteId, boardId)
 		const clean = validateNoteFields(fields)
 		if (Object.keys(clean).length === 0) throw new LiveError('VALIDATION', 'No valid fields to update')
-		const merged = await withBoardNoteLock(boardId, async () => {
-			const note = await writeBoardData(() => dbUpdateNote(noteId, clean))
+		const merged = await withBoardNoteLock(boardId, async (client) => {
+			const note = await writeBoardData(() => dbUpdateNote(noteId, clean, client))
 			if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
 			const current = _mergeNoteCache(note)
 			publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', current)
@@ -344,8 +344,8 @@ export const focusNote = live(async (ctx, boardId, noteId, zIndexInput) => {
 	if (ctx.shed('background')) return
 	await verifyNoteOwnership(noteId, boardId)
 	const zIndex = validateZIndex(zIndexInput)
-	return withBoardNoteLock(boardId, async () => {
-		const note = await dbUpdateNote(noteId, { z_index: zIndex })
+	return withBoardNoteLock(boardId, async (client) => {
+		const note = await dbUpdateNote(noteId, { z_index: zIndex }, client)
 		if (!note) throw new LiveError('NOT_FOUND', 'Note not found')
 		const merged = _mergeNoteCache(note)
 		publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', merged)
@@ -379,8 +379,8 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 		// Keep the latest drag position even when its timer has not flushed yet.
 		if (detached?.flushPromise) await Promise.resolve(detached.flushPromise).catch(() => {})
 		if (detached?.dirty) await dbUpdateNote(noteId, { x: detached.note.x, y: detached.note.y })
-		receipt = await withBoardNoteLock(boardId, async () => {
-			const result = await writeBoardData(() => deleteNoteWithUndo(boardId, noteId, ctx.user.id))
+		receipt = await withBoardNoteLock(boardId, async (client) => {
+			const result = await writeBoardData(() => deleteNoteWithUndo(boardId, noteId, ctx.user.id, client))
 			if (!result) throw new LiveError('NOT_FOUND', 'Note not found')
 			publishNoteWindow(ctx, boardId, result, 'deleted', { note_id: noteId })
 			return result
@@ -406,8 +406,8 @@ export const pendingNoteDeletions = live(async (ctx, boardId) => {
 export const undoNoteDeletion = live(async (ctx, boardId, token) => {
 	validateBoardId(boardId)
 	validateNoteId(token)
-	const note = await withBoardNoteLock(boardId, async () => {
-		const restored = await writeBoardData(() => restoreDeletedNote(boardId, token, ctx.user.id))
+	const note = await withBoardNoteLock(boardId, async (client) => {
+		const restored = await writeBoardData(() => restoreDeletedNote(boardId, token, ctx.user.id, client))
 		if (!restored) throw new LiveError('CONFLICT', 'Undo expired, was already used, or the note already exists')
 		_noteCache.delete(restored.note_id)
 		publishNoteWindow(ctx, boardId, restored, 'created', restored)
@@ -443,9 +443,9 @@ function publishArrangement(ctx, messages) {
 }
 
 /** Sort notes by position (top-left to bottom-right) and reset z-order. */
-export const tidyNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
+export const tidyNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
 	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId, client)
 	if (allNotes.length === 0) return []
 
 	const sorted = [...allNotes].sort((a, b) => (a.x + a.y) - (b.x + b.y))
@@ -453,7 +453,7 @@ export const tidyNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async
 		note_id: note.note_id, x: note.x, y: note.y, z_index: i
 	}))
 
-	const persisted = await dbBatchUpdateNotes(updates)
+	const persisted = await dbBatchUpdateNotes(updates, client)
 	const updated = _reconcileBatchCache(persisted, versions)
 	publishArrangement(ctx, [
 		...updated.map(note => ({ topic: TOPICS.notes(boardId), event: 'updated', data: note })),
@@ -464,9 +464,9 @@ export const tidyNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async
 }))
 
 /** Group notes by color into cascading columns. */
-export const rearrangeNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
+export const rearrangeNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
 	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId, client)
 	if (allNotes.length === 0) return []
 
 	// Group by color
@@ -476,7 +476,7 @@ export const rearrangeNotes = live((ctx, boardId) => withBoardNoteLock(boardId, 
 		groups.get(note.color).push(note)
 	}
 
-	const persisted = await dbBatchUpdateNotes(cascadeColumns(groups.values()))
+	const persisted = await dbBatchUpdateNotes(cascadeColumns(groups.values()), client)
 	const updated = _reconcileBatchCache(persisted, versions)
 	publishArrangement(ctx, [
 		...updated.map(note => ({ topic: TOPICS.notes(boardId), event: 'updated', data: note })),
@@ -487,12 +487,12 @@ export const rearrangeNotes = live((ctx, boardId) => withBoardNoteLock(boardId, 
 }))
 
 /** Shuffle the notes into separate cells so one card cannot hide another. */
-export const shuffleNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
+export const shuffleNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
 	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId, client)
 	if (allNotes.length === 0) return []
 
-	const persisted = await dbBatchUpdateNotes(shuffleGrid(allNotes))
+	const persisted = await dbBatchUpdateNotes(shuffleGrid(allNotes), client)
 	const updated = _reconcileBatchCache(persisted, versions)
 	publishArrangement(ctx, [
 		...updated.map(note => ({ topic: TOPICS.notes(boardId), event: 'updated', data: note })),
@@ -503,9 +503,9 @@ export const shuffleNotes = live((ctx, boardId) => withBoardNoteLock(boardId, as
 }))
 
 /** Group notes by their creator into cascading columns. */
-export const groupByAuthor = live((ctx, boardId) => withBoardNoteLock(boardId, async () => {
+export const groupByAuthor = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
 	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId)
+	const { allNotes, versions } = await arrangementNotes(boardId, client)
 	if (allNotes.length === 0) return []
 
 	const groups = new Map()
@@ -515,7 +515,7 @@ export const groupByAuthor = live((ctx, boardId) => withBoardNoteLock(boardId, a
 		groups.get(author).push(note)
 	}
 
-	const persisted = await dbBatchUpdateNotes(cascadeColumns(groups.values()))
+	const persisted = await dbBatchUpdateNotes(cascadeColumns(groups.values()), client)
 	const updated = _reconcileBatchCache(persisted, versions)
 	publishArrangement(ctx, [
 		...updated.map(note => ({ topic: TOPICS.notes(boardId), event: 'updated', data: note })),

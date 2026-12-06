@@ -113,7 +113,7 @@ async function pgWithBoardNoteLock(boardId, write) {
 	return boardTransaction(async client => {
 		await client.query("SET LOCAL lock_timeout = '5s'")
 		await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [BOARD_NOTE_LOCK_NS, boardId])
-		return write()
+		return write(client)
 	})
 }
 
@@ -278,7 +278,7 @@ function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = nu
 }
 
 /** Update specific fields on a note. Same allowlist pattern as pgUpdateBoard. */
-async function pgUpdateNote(noteId, fields) {
+async function pgUpdateNote(noteId, fields, queryable = pool) {
 	const allowed = ['content', 'x', 'y', 'color', 'z_index']
 	const sets = []
 	const params = []
@@ -299,7 +299,7 @@ async function pgUpdateNote(noteId, fields) {
 		   SET ${sets.join(', ')}
 		 WHERE note_id = $${i}
 	 RETURNING note_id, board_id, content, x, y, color, creator_name, z_index
-	`, params)
+	`, params, queryable)
 	return note
 }
 
@@ -312,7 +312,7 @@ async function pgUpdateNote(noteId, fields) {
  *
  * Each entry in `updates` must have: { note_id, x, y, z_index }
  */
-async function pgBatchUpdateNotes(updates) {
+async function pgBatchUpdateNotes(updates, queryable = pool) {
 	if (updates.length === 0) return []
 	const ids = updates.map(u => u.note_id)
 	const xs = updates.map(u => u.x)
@@ -325,7 +325,7 @@ async function pgBatchUpdateNotes(updates) {
 		    AS v(id, x, y, z)
 		 WHERE n.note_id = v.id
 	 RETURNING n.note_id, n.board_id, n.content, n.x, n.y, n.color, n.creator_name, n.z_index
-	`, [ids, xs, ys, zs])
+	`, [ids, xs, ys, zs], queryable)
 }
 
 function pgDeleteNote(noteId) {
@@ -535,44 +535,52 @@ const noteUndo = pool ? postgresNoteUndo(pool) : memoryNoteUndo(boardsMap, notes
  * derive only the entering and leaving IDs under a parent lock. Modern boards
  * fit in one window and use the ordinary receipt statement.
  */
-async function mutateNoteWindow(method, boardId, token, actorId) {
+async function mutateNoteWindowOnClient(client, method, boardId, token, actorId, knownOversized = false) {
+	if (!knownOversized) {
+		const [oversized] = await sql("SELECT 1 FROM board_capacity_usage WHERE scope = 'board:' || $1 AND notes > $2",
+			[boardId, BOARD_LIMITS.board.notes], client)
+		if (!oversized) return postgresNoteUndo(client)[method](boardId, token, actorId)
+	}
+
+	await client.query('SELECT board_id FROM board WHERE board_id = $1 FOR UPDATE', [boardId])
+	const ids = async () => (await sql(`
+		SELECT note_id FROM note WHERE board_id = $1 AND NOT is_archived
+		ORDER BY created_at, note_id LIMIT $2
+	`, [boardId, BOARD_LIMITS.board.notes], client)).map(row => row.note_id)
+	const before = new Set(await ids())
+	const result = await postgresNoteUndo(client)[method](boardId, token, actorId)
+	if (!result) return null
+	const ordered = await ids()
+	const after = new Set(ordered)
+	const surviving = [...before].filter(id => after.has(id))
+	const inserted = ordered.filter(id => !before.has(id))
+	const appended = [...surviving, ...inserted]
+	// CRUD appends a created row. A historic middle restore needs the
+	// framework's ordered replacement, preserving keyboard and z-index ties.
+	if (appended.some((id, i) => id !== ordered[i])) {
+		Object.defineProperty(result, BOARD_WINDOW_EVENTS, { value: [
+			{ event: 'refreshed', notes: await pgListNotes(boardId, client) }
+		] })
+		return result
+	}
+	const events = []
+	for (const id of before) if (!after.has(id)) events.push({ event: 'deleted', note_id: id })
+	for (const id of inserted) events.push({ event: 'created', note_id: id, note: await pgGetNote(id, client) })
+	Object.defineProperty(result, BOARD_WINDOW_EVENTS, { value: events })
+	return result
+}
+
+async function mutateNoteWindow(method, boardId, token, actorId, client = null) {
+	if (client) return mutateNoteWindowOnClient(client, method, boardId, token, actorId)
 	const [oversized] = await sql("SELECT 1 FROM board_capacity_usage WHERE scope = 'board:' || $1 AND notes > $2",
 		[boardId, BOARD_LIMITS.board.notes])
 	if (!oversized) return noteUndo[method](boardId, token, actorId)
-
-	return boardTransaction(async client => {
-		await client.query('SELECT board_id FROM board WHERE board_id = $1 FOR UPDATE', [boardId])
-		const ids = async () => (await sql(`
-			SELECT note_id FROM note WHERE board_id = $1 AND NOT is_archived
-			ORDER BY created_at, note_id LIMIT $2
-		`, [boardId, BOARD_LIMITS.board.notes], client)).map(row => row.note_id)
-		const before = new Set(await ids())
-		const result = await postgresNoteUndo(client)[method](boardId, token, actorId)
-		if (!result) return null
-		const ordered = await ids()
-		const after = new Set(ordered)
-		const surviving = [...before].filter(id => after.has(id))
-		const inserted = ordered.filter(id => !before.has(id))
-		const appended = [...surviving, ...inserted]
-		// CRUD appends a created row. A historic middle restore needs the
-		// framework's ordered replacement, preserving keyboard and z-index ties.
-		if (appended.some((id, i) => id !== ordered[i])) {
-			Object.defineProperty(result, BOARD_WINDOW_EVENTS, { value: [
-				{ event: 'refreshed', notes: await pgListNotes(boardId, client) }
-			] })
-			return result
-		}
-		const events = []
-		for (const id of before) if (!after.has(id)) events.push({ event: 'deleted', note_id: id })
-		for (const id of inserted) events.push({ event: 'created', note_id: id, note: await pgGetNote(id, client) })
-		Object.defineProperty(result, BOARD_WINDOW_EVENTS, { value: events })
-		return result
-	})
+	return boardTransaction(client => mutateNoteWindowOnClient(client, method, boardId, token, actorId, true))
 }
 
-export const deleteNoteWithUndo = pool ? (boardId, noteId, actorId) => mutateNoteWindow('remove', boardId, noteId, actorId) : noteUndo.remove
+export const deleteNoteWithUndo = pool ? (boardId, noteId, actorId, client = null) => mutateNoteWindow('remove', boardId, noteId, actorId, client) : noteUndo.remove
 export const listNoteDeletions = noteUndo.list
-export const restoreDeletedNote = pool ? (boardId, token, actorId) => mutateNoteWindow('restore', boardId, token, actorId) : noteUndo.restore
+export const restoreDeletedNote = pool ? (boardId, token, actorId, client = null) => mutateNoteWindow('restore', boardId, token, actorId, client) : noteUndo.restore
 export const pruneNoteDeletions = noteUndo.prune
 
 export const getNote = pool ? pgGetNote : memGetNote
@@ -587,7 +595,7 @@ export const deleteStaleBoards = pool ? pgDeleteStaleBoards : memDeleteStaleBoar
 export const listNotes = pool ? pgListNotes : memListNotes
 export const createNote = pool ? pgCreateNote : memCreateNote
 export const updateNote = pool ? pgUpdateNote : memUpdateNote
-export const withBoardNoteLock = pool ? pgWithBoardNoteLock : async (_boardId, write) => write()
+export const withBoardNoteLock = pool ? pgWithBoardNoteLock : async (_boardId, write) => write(null)
 export const batchUpdateNotes = pool ? pgBatchUpdateNotes : memBatchUpdateNotes
 export const ensureBoard = pool ? pgEnsureBoard : memEnsureBoard
 export const deleteNote = pool ? pgDeleteNote : memDeleteNote
