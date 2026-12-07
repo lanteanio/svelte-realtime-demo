@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { sharedIdentityState, watchWire } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 import { formatDeliverySince, markDelivery } from './wire-report.js'
 import {
 	inStableRound,
@@ -153,6 +154,30 @@ test.describe('cluster: /demos/privacy', () => {
 			expect(outcome.attempt).toBe(2)
 		} finally {
 			await ctx.close()
+		}
+	})
+
+	test('a tenant mood submission updates the shared raw aggregate on another replica', async ({ browser }) => {
+		test.setTimeout(90_000)
+		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
+		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const a = await ctxA.newPage()
+		const b = await ctxB.newPage()
+		try {
+			await setSessionTenant(a, 'acme')
+			await Promise.all([
+				openPrivacy(a, `${INSTANCE_A}/demos/privacy`),
+				openPrivacy(b, `${INSTANCE_B}/demos/privacy`)
+			])
+			await inStableRound(b, async () => {
+				const before = await windowRawCount(b)
+				await a.getByTestId('pv-submit-5').click()
+				await expect(a.getByTestId('pv-submit-note')).toContainText('Submitted 5/5', { timeout: 10_000 })
+				await expect.poll(async () => (await rawState(b)).n, { timeout: 10_000 })
+					.toBeGreaterThanOrEqual(before.n + 1)
+			}, { freshRound: { minSecondsLeft: 15, requireRoom: false } })
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxB.close()])
 		}
 	})
 })

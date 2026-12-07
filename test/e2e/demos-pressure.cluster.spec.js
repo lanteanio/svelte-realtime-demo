@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -69,6 +70,30 @@ test.describe('cluster: /demos/pressure', () => {
 					await expect(page.getByTestId('shed-row').nth(i)).toContainText('simulated')
 				}
 			}
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxB.close()])
+		}
+	})
+
+	test('tenant sessions receive live pressure ticks and share shed events across replicas', async ({ browser }) => {
+		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
+		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const a = await ctxA.newPage()
+		const b = await ctxB.newPage()
+		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
+			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
+			for (const page of [a, b]) {
+				await expect.poll(
+					() => page.getByTestId('sparkline').locator('.bg-primary').count(),
+					{ timeout: 10_000 }
+				).toBeGreaterThanOrEqual(3)
+			}
+			await clear(a)
+			await a.getByTestId('simulate-shed').click()
+			await expect(b.getByTestId('shed-row')).toHaveCount(1, { timeout: 10_000 })
+			await clear(b)
+			await expect(a.getByTestId('shed-row')).toHaveCount(0, { timeout: 10_000 })
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
 		}

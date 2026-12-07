@@ -5,6 +5,7 @@ import { parseAst } from 'vite'
 import { LiveError } from 'svelte-realtime/server'
 import { isDemoOrg } from '../../src/lib/server/orgs.js'
 import { topicDenial } from '../../src/lib/server/subscribe-hooks.js'
+import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
 
 test('the audit loader and append check the organization before reading, writing or publishing', async () => {
@@ -19,12 +20,13 @@ test('the audit loader and append check the organization before reading, writing
 	}
 	const writes = []
 	const reads = []
-	const [append, load] = new Function('LiveError', 'TOPICS', 'topicDenial', 'isDemoOrg', 'pushEntry', 'getLog',
+	const [append, load] = new Function('LiveError', 'TOPICS', 'topicDenial', 'isDemoOrg', 'publishToEveryScope', 'pushEntry', 'getLog',
 		guardSource + '; return [' + handler('appendEntry', 0) + ',' + handler('auditLog', 1) + ']')(
-			LiveError, TOPICS, topicDenial, isDemoOrg, (org, entry) => writes.push(['write', org, entry]), org => reads.push(org))
+			LiveError, TOPICS, topicDenial, isDemoOrg, publishToEveryScope, (org, entry) => writes.push(['write', org, entry]), org => reads.push(org))
 	const ctx = {
 		user: { org: 'acme', name: 'visitor' },
-		publish: (topic, event, entry) => writes.push([event, topic, entry])
+		publish: (topic, event, entry) => writes.push([null, event, topic, entry]),
+		tenant: (id) => ({ publish: (topic, event, entry) => writes.push([id, event, topic, entry]) })
 	}
 	for (const org of ['globex', 'unknown', ['acme'], ['globex']]) {
 		await assert.rejects(append(ctx, org, 'test entry'), { code: 'FORBIDDEN' })
@@ -35,5 +37,10 @@ test('the audit loader and append check the organization before reading, writing
 	await load(ctx, 'acme')
 	assert.deepEqual(reads, ['acme'])
 	const entry = await append(ctx, 'acme', 'test entry')
-	assert.deepEqual(writes, [['write', 'acme', entry], ['created', TOPICS.demoAuditLog('acme'), entry]])
+	assert.deepEqual(writes, [
+		['write', 'acme', entry],
+		[null, 'created', TOPICS.demoAuditLog('acme'), entry],
+		['acme', 'created', TOPICS.demoAuditLog('acme'), entry],
+		['globex', 'created', TOPICS.demoAuditLog('acme'), entry]
+	])
 })

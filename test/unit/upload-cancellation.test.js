@@ -5,6 +5,7 @@ import vm from 'node:vm'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { LiveError } from 'svelte-realtime/server'
+import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 function uploadHandler({ chunks = [Buffer.from('sample')], chunkIdempotency = null, maxChunks = 1024, budget = Infinity } = {}) {
 	const source = readFileSync(new URL('../../src/live/demos/upload.js', import.meta.url), 'utf8')
@@ -31,6 +32,7 @@ function uploadHandler({ chunks = [Buffer.from('sample')], chunkIdempotency = nu
 		chunkBudgetRefusals: { inc: () => { calls.refusals++ } },
 		PUSH_EVENT: 'uploaded',
 		TOPICS: { demoUploadFiles: 'files', demoUploadStats: 'stats' },
+		publishToEveryScope,
 		sha256Hex: (bytes) => createHash('sha256').update(bytes).digest('hex'),
 		storeChunk: keepLocally, rememberChunk: keepLocally,
 		beginUpload: () => calls.active++, endUpload: () => calls.active--,
@@ -43,7 +45,8 @@ function uploadHandler({ chunks = [Buffer.from('sample')], chunkIdempotency = nu
 	const ctx = {
 		user: { id: 'visitor', name: 'Visitor' },
 		stream: (async function* () { yield* chunks })(),
-		publish: (...args) => calls.published.push(args)
+		publish: (...args) => calls.published.push([null, ...args]),
+		tenant: (id) => ({ publish: (...args) => calls.published.push([id, ...args]) })
 	}
 	return { run, calls, ctx }
 }
@@ -68,6 +71,17 @@ test('an active upload completes with only the public abortSignal field', async 
 	assert.equal(h.calls.active, 0)
 	assert.equal(h.calls.files.length, 1)
 	assert.equal(h.calls.stored.length, 1)
+	assert.deepEqual(
+		h.calls.published.map(([scope, topic, event]) => [scope, topic, event]),
+		[
+			[null, 'files', 'created'],
+			['acme', 'files', 'created'],
+			['globex', 'files', 'created'],
+			[null, 'stats', 'set'],
+			['acme', 'stats', 'set'],
+			['globex', 'stats', 'set']
+		]
+	)
 })
 
 const sharedStore = { acquire: async () => ({ acquired: true, commit: async () => {} }) }

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseAst } from 'vite'
+import { publishPlatformToEveryScope, publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function pressureTicker() {
 	let callback
@@ -13,16 +14,22 @@ async function pressureTicker() {
 	let isLeader = true
 	const warnings = []
 	const events = []
+	const deliveries = []
 	const platform = {
 		get pressure() {
 			if (sampleFault === 'adapter') throw new Error('injected adapter sample failure')
 			return { publishRate: 37, memoryMB: 91, reason: 'NONE' }
 		},
-		publish: (_topic, _event, payload) => { events.push(payload) }
+		publish: (topic, _event, payload) => {
+			deliveries.push([topic, payload])
+			if (topic === 'pressure') events.push(payload)
+		}
 	}
 	const deps = {
 		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader }),
 		TOPICS: { demoPressureTick: 'pressure' },
+		publishPlatformToEveryScope,
+		publishToEveryScope,
 		leader: { isLeader: () => isLeader, instanceId: 'replica' },
 		redis: { redis: {
 			set: async (_key, value, mode, seconds) => {
@@ -55,7 +62,7 @@ async function pressureTicker() {
 	} finally { delete globalThis[key] }
 	module.armPressureTicker(platform)
 	return {
-		events, warnings,
+		events, deliveries, warnings,
 		setLeader(value) { isLeader = value },
 		async tick(fault = '', elapsed = 500) {
 			sampleFault = fault
@@ -87,6 +94,14 @@ test('failed pressure samples stay unavailable or retain the last real measureme
 	assert.deepEqual(await h.load(), recovered)
 	assert.equal(h.warnings.length, 1)
 	assert.match(h.warnings[0], /sample pressure/)
+	assert.deepEqual(
+		h.deliveries.slice(-3).map(([topic, payload]) => [topic, payload.sampleStatus]),
+		[
+			['pressure', 'fresh'],
+			['@t/acme/pressure', 'fresh'],
+			['@t/globex/pressure', 'fresh']
+		]
+	)
 })
 
 test('repeated or flapping failures emit at most one diagnostic per minute', async () => {
@@ -129,12 +144,18 @@ const osErrors = []
 const nativeMemoryUsage = process.memoryUsage.bind(process)
 const platform = {
 	get pressure() { return { publishRate: 37, memoryMB: 91, reason: 'NONE' } },
-	publish: (_topic, _event, payload) => { events.push(payload) }
+	publish: (topic, _event, payload) => { if (topic === 'pressure') events.push(payload) }
 }
 const deps = {
 	live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader }),
 	LiveError: class LiveError extends Error {},
 	TOPICS: { demoPressureTick: 'pressure', demoPressureShed: 'shed', demoPressureNoise: 'noise' },
+	publishPlatformToEveryScope: async (target, topic, event, data, options) => {
+		await target.publish(topic, event, data, options)
+		await target.publish('@t/acme/' + topic, event, data, options)
+		await target.publish('@t/globex/' + topic, event, data, options)
+	},
+	publishToEveryScope: (ctx, topic, event, data, options) => ctx.publish(topic, event, data, options),
 	leader: { isLeader: () => isLeader, instanceId: 'replica-' + mode },
 	redis: { redis: { set: async (_k, v) => { saved = v }, get: async () => saved } },
 	process: {

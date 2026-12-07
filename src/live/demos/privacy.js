@@ -41,7 +41,7 @@
  * for comparison.
  */
 
-import { live, LiveError } from 'svelte-realtime/server'
+import { live, LiveError, publish } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
 import { ROUND_TTL_SECONDS, roundOf, roundSetKey } from '$lib/server/privacy-round'
@@ -83,7 +83,9 @@ export const submitMood = live(async (ctx, score) => {
 	const key = roundSetKey(roundOf(Date.now()))
 	const results = await redis.redis.multi().sadd(key, ctx.user.id).expire(key, ROUND_TTL_SECONDS).scard(key).exec()
 	const distinct = Number(results?.[2]?.[1] ?? 0)
-	ctx.publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: ctx.user.id, score: s })
+	// Both aggregates watch the bare source topic; publish bare so tenant
+	// writers feed the shared round alongside their contributor-set entry.
+	publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: ctx.user.id, score: s })
 	// The protected aggregate publishes once a round reaches k, but the wire
 	// cannot tell a fresh subscriber "never published" apart from "held" (the
 	// initial serve is a zero seed). Record the k-crossing so the page can
@@ -158,7 +160,7 @@ export const inviteCompanions = live(async (ctx) => {
 	const results = await tx.exec()
 	const distinct = Number(results?.[results.length - 1]?.[1] ?? 0)
 	for (const c of companions) {
-		ctx.publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: c.userId, score: c.score })
+		publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: c.userId, score: c.score })
 	}
 	if (distinct >= K) everPublishedHere = true
 	return { added: companions.length, distinct }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getPlatform, setCronPlatform } from 'svelte-realtime/server'
-import { DEMO_TENANTS, isDemoTenant, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
+import { DEMO_TENANTS, isDemoTenant, publishPlatformToEveryScope, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 function recordingCtx(tenantId = null) {
 	const calls = []
@@ -107,6 +107,42 @@ test('final publication isolates a scope failure and makes only one attempt per 
 	assert.deepEqual(ctx.calls.map(call => call.scope), [null, 'globex'])
 	assert.deepEqual(failures.map(failure => failure.scope), ['acme'])
 	assert.match(failures[0].error.message, /publish failed/)
+})
+
+test('platform-only broadcasts reach the public topic and both tenant topics', async () => {
+	const sent = []
+	const platform = {
+		publish: async (...args) => {
+			await Promise.resolve()
+			sent.push(args)
+		}
+	}
+	const data = { sampleStatus: 'fresh', ts: 42 }
+	const options = { compress: false }
+	await publishPlatformToEveryScope(platform, 'demos:pressure:tick', 'set', data, options)
+	assert.deepEqual(sent, [
+		['demos:pressure:tick', 'set', data, options],
+		['@t/acme/demos:pressure:tick', 'set', data, options],
+		['@t/globex/demos:pressure:tick', 'set', data, options]
+	])
+})
+
+test('platform-only broadcasts still deliver remaining scopes when one scope rejects', async () => {
+	const sent = []
+	const platform = {
+		publish: async (topic, ...rest) => {
+			if (topic === '@t/acme/demos:pressure:tick') throw new Error('acme publish failed')
+			sent.push([topic, ...rest])
+		}
+	}
+	await assert.rejects(
+		publishPlatformToEveryScope(platform, 'demos:pressure:tick', 'set', { ts: 1 }),
+		/acme publish failed/
+	)
+	assert.deepEqual(sent, [
+		['demos:pressure:tick', 'set', { ts: 1 }, undefined],
+		['@t/globex/demos:pressure:tick', 'set', { ts: 1 }, undefined]
+	])
 })
 
 test('the tenant list is fixed and only its members are tenants', () => {

@@ -51,7 +51,7 @@ function makeRng(seedInput) {
 	}
 }
 
-/** @type {Map<string, { runId: string, seed: number, dropRate: number, tickN: number, deliveredN: number, rng: () => number }>} */
+/** @type {Map<string, { runId: string, tenantId: string | null, seed: number, dropRate: number, tickN: number, deliveredN: number, rng: () => number }>} */
 const states = new Map()
 
 let armed = false
@@ -65,7 +65,9 @@ function armTicker(platform) {
 			const roll = state.rng()
 			const dropped = roll < state.dropRate
 			if (!dropped) state.deliveredN++
-			platform.publish(TOPICS.demoChaosTick(userId), 'created', {
+			const topic = TOPICS.demoChaosTick(userId)
+			const wireTopic = state.tenantId ? `@t/${state.tenantId}/${topic}` : topic
+			platform.publish(wireTopic, 'created', {
 				id: state.tickN,
 				runId: state.runId,
 				tickN: state.tickN,
@@ -105,6 +107,7 @@ export const startChaos = live(async (ctx, { seed, dropRate }) => {
 	ctx.publish(TOPICS.demoChaosTick(ctx.user.id), 'refreshed', [])
 	states.set(ctx.user.id, {
 		runId,
+		tenantId: ctx.tenantId ?? null,
 		seed: seedNum | 0,
 		dropRate: drop,
 		tickN: 0,

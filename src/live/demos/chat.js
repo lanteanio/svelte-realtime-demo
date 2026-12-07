@@ -35,7 +35,7 @@
 import { live, LiveError, publish } from 'svelte-realtime/server'
 import { chatIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
 import { TOPICS } from '$lib/server/topics'
-import { DEMO_TENANTS } from '$lib/server/tenants'
+import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { topicDenial } from '$lib/server/subscribe-hooks'
 import { recordChatPurge } from '$lib/server/chat-metrics'
 import { redis } from '$lib/server/redis'
@@ -117,8 +117,8 @@ async function pushMessage(roomId, msg, ctx) {
 	publishRemovedMessages(ctx, roomId, evicted)
 }
 
-// All admitted scopes load the same stored room list. Send only retired IDs
-// across those scopes. New message content stays on its usual handler scope.
+// All admitted scopes load the same stored room list, so retirements and new
+// messages go out across every scope.
 function publishRemovedMessages(ctx, roomId, rows) {
 	if (!rows.length) return 0
 	const topic = TOPICS.demoChatRoom(roomId)
@@ -211,7 +211,7 @@ export const sendMessage = live.idempotent(
 			ts: Date.now()
 		}
 		await pushMessage(roomId, msg, ctx)
-		ctx.publish(TOPICS.demoChatRoom(roomId), 'created', msg)
+		publishToEveryScope(ctx, TOPICS.demoChatRoom(roomId), 'created', msg)
 		return msg
 	}
 )

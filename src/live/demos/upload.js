@@ -42,6 +42,7 @@
 import { createHash } from 'node:crypto'
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { publishToEveryScope } from '$lib/server/tenants'
 import {
 	chunkIdempotency,
 	chunkBudgetRefusals,
@@ -194,11 +195,11 @@ export const uploadFile = live.upload(async (ctx, args) => {
 		const evictedIds = await appendFile(record)
 
 		for (const evictedId of evictedIds) {
-			ctx.publish(TOPICS.demoUploadFiles, 'deleted', { id: evictedId })
+			publishToEveryScope(ctx, TOPICS.demoUploadFiles, 'deleted', { id: evictedId })
 		}
 		const publicRecord = stripHashes(record)
-		ctx.publish(TOPICS.demoUploadFiles, 'created', publicRecord)
-		ctx.publish(TOPICS.demoUploadStats, 'set', await statsSnapshot())
+		publishToEveryScope(ctx, TOPICS.demoUploadFiles, 'created', publicRecord)
+		publishToEveryScope(ctx, TOPICS.demoUploadStats, 'set', await statsSnapshot())
 
 		if (userId) {
 			live.notify(
@@ -255,9 +256,9 @@ export async function purge(ctx) {
 	_consecutiveSkips = 0
 	const ids = await purgeMemory()
 	for (const id of ids) {
-		ctx.publish(TOPICS.demoUploadFiles, 'deleted', { id })
+		publishToEveryScope(ctx, TOPICS.demoUploadFiles, 'deleted', { id })
 	}
-	ctx.publish(TOPICS.demoUploadStats, 'set', await statsSnapshot())
+	publishToEveryScope(ctx, TOPICS.demoUploadStats, 'set', await statsSnapshot())
 	const redisDeleted = await purgeRedisChunks()
 	return forced
 		? { files: ids.length, redisKeys: redisDeleted, forced: true, activeUploads: active }
@@ -275,9 +276,9 @@ export const clearFiles = live(async (ctx) => {
 	const ids = files.map((f) => f.id)
 	for (const id of ids) {
 		await removeFile(id)
-		ctx.publish(TOPICS.demoUploadFiles, 'deleted', { id })
+		publishToEveryScope(ctx, TOPICS.demoUploadFiles, 'deleted', { id })
 	}
-	ctx.publish(TOPICS.demoUploadStats, 'set', await statsSnapshot())
+	publishToEveryScope(ctx, TOPICS.demoUploadStats, 'set', await statsSnapshot())
 	return { ok: true, cleared: ids.length }
 })
 

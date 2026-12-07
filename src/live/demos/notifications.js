@@ -257,7 +257,7 @@ export async function purge(ctx) {
 	const activityRaws = /** @type {string[]} */ (results?.[0]?.[1] ?? [])
 
 	for (const entry of scheduled) {
-		ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
+		publishToEveryScope(ctx, TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
 	}
 	for (const raw of activityRaws) {
 		try {
@@ -317,7 +317,7 @@ export const sendNotification = live(async (ctx, args) => {
 			if (queued === 'QUEUE_FULL') throw new LiveError('FULL', 'The schedule is full; try again when some notifications have fired')
 			throw new LiveError('VALIDATION', 'notification could not be scheduled')
 		}
-		ctx.publish(TOPICS.demoNotificationsScheduled, 'created', entry)
+		publishToEveryScope(ctx, TOPICS.demoNotificationsScheduled, 'created', entry)
 		await appendActivity({
 			id: crypto.randomUUID(),
 			ts: Date.now(),
@@ -354,7 +354,7 @@ export const cancelScheduled = live(async (ctx, id) => {
 	if (typeof id !== 'string' || !UUID_RE.test(id)) throw new LiveError('VALIDATION', 'id required')
 	const entry = await scheduledQueue().cancel(id)
 	if (!entry) throw new LiveError('NOT_FOUND', 'no such scheduled notification')
-	ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id })
+	publishToEveryScope(ctx, TOPICS.demoNotificationsScheduled, 'deleted', { id })
 	await appendActivity({
 		id: crypto.randomUUID(),
 		ts: Date.now(),
@@ -412,7 +412,7 @@ export const tickScheduler = live.cron('* * * * * *', TOPICS.demoNotificationsSc
 	const due = await scheduledQueue().takeDue(Date.now())
 	await Promise.all(due.map(async (entry) => {
 		try {
-			ctx.publish(TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
+			publishToEveryScope(ctx, TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
 		} catch {
 			console.error('[notifications] Could not announce a fired notification')
 		}

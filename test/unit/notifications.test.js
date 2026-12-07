@@ -6,7 +6,7 @@ import { NOTIFICATION_QUEUE_LIMITS } from '../../src/lib/server/notification-que
 import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers() {
-	const calls = { activity: [], published: [], failures: [], refusals: [], lookups: [], pushes: [], queued: [] }
+	const calls = { activity: [], published: [], tenantPublished: [], failures: [], refusals: [], lookups: [], pushes: [], queued: [] }
 	let enqueueOutcome = 'OK'
 	let dueEntries = []
 	let cancelled = null
@@ -88,7 +88,7 @@ async function handlers() {
 		ctx: {
 			user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' },
 			publish: (...args) => calls.published.push(args),
-			tenant: () => ({ publish() {} })
+			tenant: (id) => ({ publish: (...args) => calls.tenantPublished.push([id, ...args]) })
 		},
 		args: { recipientId: 'b2222222-2222-4222-8222-222222222222', recipientName: 'Recipient', text: 'Hello', scheduleSec: 0 }
 	}
@@ -153,6 +153,10 @@ test('scheduling goes through the bounded queue and a refusal publishes nothing'
 	assert.equal(h.calls.queued[0].fromUserId, h.ctx.user.id)
 	assert.equal(h.calls.queued[0].toUserId, h.args.recipientId)
 	assert.deepEqual(h.calls.published.map(([topic, event]) => [topic, event]), [['scheduled', 'created'], ['activity', 'created']])
+	assert.deepEqual(h.calls.tenantPublished.map(([scope, topic, event]) => [scope, topic, event]), [
+		['acme', 'scheduled', 'created'], ['globex', 'scheduled', 'created'],
+		['acme', 'activity', 'created'], ['globex', 'activity', 'created']
+	])
 })
 
 test('the scheduler fires what the queue hands it as due', async () => {
@@ -160,7 +164,17 @@ test('the scheduler fires what the queue hands it as due', async () => {
 	const entry = { id: 'c3333333-3333-4333-8333-333333333333', fromUserId: h.ctx.user.id, fromUserName: 'Visitor', fromUserColor: '#888888', toUserId: h.args.recipientId, toUserName: 'Recipient', text: 'Later', fireAt: Date.now() - 1 }
 	h.due([entry])
 	await h.module.tickScheduler(h.ctx)
-	assert.deepEqual(h.calls.published.filter(([topic]) => topic === 'scheduled'), [['scheduled', 'deleted', { id: entry.id }]])
+	assert.deepEqual(
+		h.calls.published.filter(([topic]) => topic === 'scheduled').map(([topic, event, data]) => [topic, event, data]),
+		[['scheduled', 'deleted', { id: entry.id }]]
+	)
+	assert.deepEqual(
+		h.calls.tenantPublished.filter(([, topic]) => topic === 'scheduled').map(([scope, topic, event, data]) => [scope, topic, event, data]),
+		[
+			['acme', 'scheduled', 'deleted', { id: entry.id }],
+			['globex', 'scheduled', 'deleted', { id: entry.id }]
+		]
+	)
 	assert.equal(h.calls.activity[0].kind, 'fired')
 	await new Promise(resolve => setImmediate(resolve))
 	assert.equal(h.calls.pushes[0][0].userId, h.args.recipientId)
@@ -234,7 +248,17 @@ test('cancel and purge announce what the queue removed', async () => {
 	const entry = scheduled('c4444444-4444-4444-8444-444444444444')
 	c.cancelReturns(entry)
 	assert.deepEqual(await c.module.cancelScheduled(c.ctx, entry.id), { ok: true, id: entry.id })
-	assert.deepEqual(c.calls.published.filter(([topic]) => topic === 'scheduled'), [['scheduled', 'deleted', { id: entry.id }]])
+	assert.deepEqual(
+		c.calls.published.filter(([topic]) => topic === 'scheduled').map(([topic, event, data]) => [topic, event, data]),
+		[['scheduled', 'deleted', { id: entry.id }]]
+	)
+	assert.deepEqual(
+		c.calls.tenantPublished.filter(([, topic]) => topic === 'scheduled').map(([scope, topic, event, data]) => [scope, topic, event, data]),
+		[
+			['acme', 'scheduled', 'deleted', { id: entry.id }],
+			['globex', 'scheduled', 'deleted', { id: entry.id }]
+		]
+	)
 	assert.equal(c.calls.activity[0].kind, 'cancelled')
 
 	const p = await handlers()
@@ -242,6 +266,12 @@ test('cancel and purge announce what the queue removed', async () => {
 	assert.equal((await p.module.purge(p.ctx)).scheduled, 2)
 	assert.deepEqual(p.calls.published.filter(([topic]) => topic === 'scheduled').map(([, event, data]) => [event, data.id]),
 		[['deleted', 'c5555555-5555-4555-8555-555555555555'], ['deleted', 'c6666666-6666-4666-8666-666666666666']])
+	assert.deepEqual(p.calls.tenantPublished.filter(([, topic]) => topic === 'scheduled').map(([scope, , event, data]) => [scope, event, data.id]), [
+		['acme', 'deleted', 'c5555555-5555-4555-8555-555555555555'],
+		['globex', 'deleted', 'c5555555-5555-4555-8555-555555555555'],
+		['acme', 'deleted', 'c6666666-6666-4666-8666-666666666666'],
+		['globex', 'deleted', 'c6666666-6666-4666-8666-666666666666']
+	])
 })
 
 test('a slow activity write does not delay the other due pushes', async () => {

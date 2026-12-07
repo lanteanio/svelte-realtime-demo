@@ -61,7 +61,7 @@ import { readControl, writeControl } from '$lib/server/versioned-control'
 import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, signedRecently } from '$lib/server/news-stories'
 import { newsStore, recordCleanup, recordGroups } from '$lib/server/news-metrics'
 import { newsFirehose } from '$lib/server/firehoses'
-import { publishToEveryScope } from '$lib/server/tenants'
+import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 
 const STORY_CAP = NEWS_LIMITS.stories
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -74,25 +74,42 @@ const SPEED_KEY = 'demos:news:speed'
 const TOTAL_VIEWS_KEY = 'demos:news:totalViews'
 // The aggregate and CRUD stream both need the evicted identities. A
 // bounded periodic reconciliation also repairs missed or late publications.
-function announceChanges(send, removed, revealed = []) {
-	function emit(topic, event, data) {
-		try { send(topic, event, data) }
+function publishStoryScopes(ctx, event, data) {
+	const audiences = ctx
+		? [
+			() => (ctx.tenantId == null ? ctx.publish(TOPICS.demoNewsStories, event, data) : publish(TOPICS.demoNewsStories, event, data)),
+			...DEMO_TENANTS.map((tenantId) => () => (tenantId === ctx.tenantId
+				? ctx.publish(TOPICS.demoNewsStories, event, data)
+				: ctx.tenant(tenantId).publish(TOPICS.demoNewsStories, event, data)))
+		]
+		: [
+			() => publish(TOPICS.demoNewsStories, event, data),
+			...DEMO_TENANTS.map((tenantId) => () => live.tenant(tenantId).publish(TOPICS.demoNewsStories, event, data))
+		]
+	for (const send of audiences) {
+		try { send() }
 		catch (error) { console.error('[news] retention publication failed', error?.name) }
 	}
+}
+
+function announceChanges(ctx, sendView, removed, revealed = []) {
 	const ids = []
 	for (const raw of removed) {
 		let row
 		try { row = JSON.parse(raw) } catch { continue }
 		if (typeof row?.id !== 'string') continue
 		ids.push(row.id)
-		emit(TOPICS.demoNewsStories, 'deleted', { id: row.id })
+		publishStoryScopes(ctx, 'deleted', { id: row.id })
 	}
 	for (const raw of revealed) {
 		let seed
 		try { seed = JSON.parse(raw) } catch { continue }
-		emit(TOPICS.demoNewsStories, 'created', seed)
+		publishStoryScopes(ctx, 'created', seed)
 	}
-	if (ids.length) emit(TOPICS.demoNewsView, 'retired', { ids })
+	if (ids.length) {
+		try { sendView(TOPICS.demoNewsView, 'retired', { ids }) }
+		catch (error) { console.error('[news] retention publication failed', error?.name) }
+	}
 }
 
 /**
@@ -180,7 +197,7 @@ async function getStories() {
 async function gcStories(ctx) {
 	const started = performance.now()
 	try {
-		announceChanges((...args) => ctx.publish(...args), await newsStore().trim())
+		announceChanges(ctx, (...args) => ctx.publish(...args), await newsStore().trim())
 	} finally { recordCleanup((performance.now() - started) / 1000) }
 }
 
@@ -231,7 +248,7 @@ export const myNewsState = live(async () => {
 /** Retain existing seeds, restore any evicted seeds, and retire visible webhook stories. */
 export async function purge(ctx) {
 	const { dropped, kept, visible, revealed } = await newsStore().purge(buildSeedStories())
-	announceChanges((...args) => ctx.publish(...args), visible, revealed)
+	announceChanges(ctx, (...args) => ctx.publish(...args), visible, revealed)
 	return { dropped, kept }
 }
 
@@ -495,11 +512,17 @@ export const newsWebhook = live.webhook(TOPICS.demoNewsStories, {
 		}
 		const story = { id, headline, summary, source: 'webhook', publishedAt: Date.parse(publishedAt) || Date.now() }
 		const { status, dropped } = await newsStore().append(story, payload.source)
-		announceChanges(publish, dropped)
+		announceChanges(null, publish, dropped)
 		if (status === 'duplicate') return null
 		if (status === 'source-full') throw new NewsPublishLimitError('Your network has reached its newsroom publish limit')
 		if (status === 'fleet-full') throw new NewsPublishLimitError('Newsroom request budget exhausted')
 		if (status === 'busy') throw new Error('Newsroom retention cleanup in progress')
+		// live.webhook publishes the returned event to the bare stories topic.
+		// Fan out to each demo tenant scope so tenant visitors see new stories live.
+		for (const tenantId of DEMO_TENANTS) {
+			try { live.tenant(tenantId).publish(TOPICS.demoNewsStories, 'created', story) }
+			catch (error) { console.error('[news] tenant story publication failed', error?.name) }
+		}
 		return { event: 'created', data: story }
 	}
 })

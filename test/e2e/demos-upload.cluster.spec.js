@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { sharedIdentityState } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 import {
 	clearUploads,
 	openUpload,
@@ -44,6 +45,27 @@ test.describe('cluster: /demos/upload', () => {
 			await expect(b.getByTestId('incoming-filename').first()).toHaveText(secondName, { timeout: 10_000 })
 			await expect(a.getByTestId('incoming-filename').filter({ hasText: secondName })).toHaveCount(0)
 			await clearUploads(a)
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxB.close()])
+		}
+	})
+
+	test('uploads and clears fan out across tenant scopes on separate replicas', async ({ browser }) => {
+		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
+		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const a = await ctxA.newPage()
+		const b = await ctxB.newPage()
+		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
+			await Promise.all([openUpload(a, `${INSTANCE_A}/demos/upload`), openUpload(b, `${INSTANCE_B}/demos/upload`)])
+			await clearUploads(a)
+			const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`
+			const filename = `e2e-upload-tenant-${stamp}.bin`
+			await uploadSyntheticFile(a, { seed: `tenant-${stamp}`, sizeBytes: 64 * 1024, filename })
+			await waitForUpload(a, filename)
+			await waitForFile(b, filename)
+			await clearUploads(a)
+			await expect(b.getByTestId('file-row').filter({ hasText: filename })).toHaveCount(0, { timeout: 10_000 })
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
 		}

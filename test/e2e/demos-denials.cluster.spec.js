@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -75,6 +76,26 @@ test.describe('cluster: /demos/denials', () => {
 			await expect(entry(a, 'globex', globexFromB)).toHaveCount(1)
 		} finally {
 			await context.close()
+		}
+	})
+
+	test('authorized org appends cross tenant scopes while foreign orgs stay denied', async ({ browser }) => {
+		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
+		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const a = await ctxA.newPage()
+		const b = await ctxB.newPage()
+		try {
+			await setSessionTenant(a, 'acme')
+			await setSessionTenant(b, 'globex')
+			await setOrgAt(a, INSTANCE_A, 'acme')
+			await setOrgAt(b, INSTANCE_B, 'acme')
+			await Promise.all([openAt(a, INSTANCE_A, 'acme'), openAt(b, INSTANCE_B, 'acme')])
+			const text = `tenant-org-${Date.now()}`
+			await append(a, 'acme', text)
+			await expect(entry(b, 'acme', text)).toHaveCount(1, { timeout: 10_000 })
+			await expect(b.getByTestId('banner-globex')).toContainText('FORBIDDEN')
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxB.close()])
 		}
 	})
 })

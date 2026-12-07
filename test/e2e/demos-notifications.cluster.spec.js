@@ -170,6 +170,7 @@ test.describe('cluster: /demos/notifications cross-replica', () => {
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
 		try {
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await openAt(a, INSTANCE_A)
 			await openAt(b, INSTANCE_B)
 			const bId = await getMyId(b)

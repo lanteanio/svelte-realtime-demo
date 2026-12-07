@@ -34,6 +34,29 @@ export function publishToEveryScope(ctx, topic, event, data, options) {
 }
 
 /**
+ * Publish a shared non-replay event directly through `platform.publish` to
+ * the public scope and each demo tenant scope, for timers without a handler ctx.
+ *
+ * @param {{ publish: (topic: string, event: string, data: any, options?: any) => any }} platform
+ * @param {string} topic
+ * @param {string} event
+ * @param {any} data
+ * @param {any} [options]
+ */
+export async function publishPlatformToEveryScope(platform, topic, event, data, options) {
+	const topics = [topic, ...DEMO_TENANTS.map((tenantId) => `@t/${tenantId}/${topic}`)]
+	let firstError = null
+	for (const wireTopic of topics) {
+		try {
+			await platform.publish(wireTopic, event, data, options)
+		} catch (error) {
+			firstError ??= error
+		}
+	}
+	if (firstError) throw firstError
+}
+
+/**
  * Publish movement at full rate without filling every scope's replay buffer.
  * The writer's own scope keeps ordinary replayed delivery. The other scopes
  * receive unsequenced live frames so their replay watermarks stay valid.

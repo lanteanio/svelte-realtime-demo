@@ -88,8 +88,11 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `phases` | Attach lifecycle + atomic publish batch |
 
 Visitors with a tenant selected share the public boards, todos, phases feed,
-feature flags, auctions, flash sales, effect feeds, job status, notification activity and
-webhook delivery history. The scratchpad and alarms keep their own state per tenant.
+feature flags, auctions, flash sales, effect feeds, job status, scheduled
+notifications and activity, chat messages, uploads, pressure ticks and shed log,
+audit logs, newsroom stories, and webhook delivery history. Tenant chaos ticks
+stay scoped to the active session's tenant, and tenant privacy submissions feed
+the shared round. The scratchpad and alarms keep their own state per tenant.
 
 The deployment script verifies that every old trace writer has drained, then reconciles retained logs in Redis. The gauge `demo_forget_trace_cutover_complete` becomes 1 when fleet totals are available. For a manual rollout, run `node scripts/reconcile-forget-traces.mjs --begin-rollout` before replacing workers and `node scripts/reconcile-forget-traces.mjs --after-drain` once all writers use the new image, with the application's `REDIS_URL`. Re-run the latter after a Redis index is lost.
 

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 import { busEventCounter, expectFirehoseAsleep } from './topk-helpers.js'
 
 // Cross-replica coverage for /demos/news: two tabs forced onto DIFFERENT
@@ -183,6 +184,26 @@ test.describe('cluster: /demos/news cross-replica', () => {
 			} finally {
 				await setSpeed(a, 5)
 			}
+		} finally {
+			await ctxA.close()
+			await ctxB.close()
+		}
+	})
+
+	test('a webhook story reaches a tenant visitor live on another replica', async ({ browser }) => {
+		test.setTimeout(60_000)
+		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
+		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
+		const a = await ctxA.newPage()
+		const b = await ctxB.newPage()
+		try {
+			await setSessionTenant(b, 'globex')
+			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
+			await expect(b.getByTestId('news-story').first()).toBeVisible({ timeout: 12_000 })
+			const headline = `xrep-${RUN}-tenant-story`
+			await publishStory(a, headline)
+			await expect(b.getByTestId('news-story').filter({ hasText: headline }))
+				.toBeVisible({ timeout: 12_000 })
 		} finally {
 			await ctxA.close()
 			await ctxB.close()

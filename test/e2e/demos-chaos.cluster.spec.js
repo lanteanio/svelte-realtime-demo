@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { waitForWS } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -72,6 +73,26 @@ test.describe('cluster: /demos/chaos cross-replica', () => {
 			expect(fromBAtB).not.toBe(fromAAtB)
 			await b.getByTestId('stop-button').click()
 			await expect(b.getByTestId('start-button')).toBeVisible()
+			await assertTickerStopped(a, b)
+		} finally {
+			await context.close()
+		}
+	})
+
+	test('a tenant session receives its deterministic chaos ticks across replicas', async ({ browser }) => {
+		const context = await browser.newContext({ baseURL: INSTANCE_A })
+		const a = await context.newPage()
+		const b = await context.newPage()
+		try {
+			await setSessionTenant(a, 'acme')
+			await openAt(a, INSTANCE_A)
+			await openAt(b, INSTANCE_B)
+			await setControls(a, 1337, 0.4)
+			await a.getByTestId('start-button').click()
+			const [fromA, fromB] = await Promise.all([pattern(a, 12), pattern(b, 12)])
+			expect(fromB).toBe(fromA)
+			await a.getByTestId('stop-button').click()
+			await expect(a.getByTestId('start-button')).toBeVisible()
 			await assertTickerStopped(a, b)
 		} finally {
 			await context.close()

@@ -43,6 +43,7 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis, leader } from '$lib/server/redis'
+import { publishPlatformToEveryScope, publishToEveryScope } from '$lib/server/tenants'
 
 const TICK_INTERVAL_MS = 500
 const SHED_MAX = 50
@@ -187,7 +188,7 @@ export function armPressureTicker(platform) {
 			// original measurement time when a previous reading is carried forward.
 			try { await redis.redis.set(LAST_SNAPSHOT_KEY, JSON.stringify(payload), 'EX', 30) } catch {}
 			if (generation !== tickerGeneration || !leader.isLeader()) return
-			await platform.publish(TOPICS.demoPressureTick, 'set', payload)
+			await publishPlatformToEveryScope(platform, TOPICS.demoPressureTick, 'set', payload)
 		} catch {
 			warn('[pressure] Could not deliver the pressure snapshot. The next tick will retry.')
 		} finally {
@@ -247,10 +248,10 @@ async function pushShed(ctx, entry) {
 	for (const evictedRaw of evicted) {
 		try {
 			const dropped = JSON.parse(evictedRaw)
-			ctx.publish(TOPICS.demoPressureShed, 'deleted', { id: dropped.id })
+			publishToEveryScope(ctx, TOPICS.demoPressureShed, 'deleted', { id: dropped.id })
 		} catch { /* corrupt entry already evicted */ }
 	}
-	ctx.publish(TOPICS.demoPressureShed, 'created', entry)
+	publishToEveryScope(ctx, TOPICS.demoPressureShed, 'created', entry)
 }
 
 /**
@@ -345,7 +346,7 @@ export const clearShedLog = live(async (ctx) => {
 	for (const raw of raws) {
 		try {
 			const e = JSON.parse(raw)
-			ctx.publish(TOPICS.demoPressureShed, 'deleted', e)
+			publishToEveryScope(ctx, TOPICS.demoPressureShed, 'deleted', e)
 		} catch { /* corrupt entry already gone */ }
 	}
 	return { cleared: raws.length }

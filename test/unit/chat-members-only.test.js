@@ -5,6 +5,7 @@ import { parseAst } from 'vite'
 import { LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '../../src/lib/server/topics.js'
 import { topicDenial } from '../../src/lib/server/subscribe-hooks.js'
+import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 import { validRoomId } from '../../src/lib/server/chat-rooms.js'
 
 // sendMessage as declared in src/live/demos/chat.js, with the idempotency
@@ -23,11 +24,12 @@ function sendMessageWith() {
 	const writes = []
 	const live = { idempotent: (_options, handler) => handler }
 	const pushMessage = async (roomId) => { writes.push(['store', roomId]) }
-	const sendMessage = new Function('live', 'LiveError', 'TOPICS', 'topicDenial', 'validRoomId', 'pushMessage', 'idempotencyStore',
-		`${bodies}; return sendMessage`)(live, LiveError, TOPICS, topicDenial, validRoomId, pushMessage, {})
+	const sendMessage = new Function('live', 'LiveError', 'TOPICS', 'topicDenial', 'validRoomId', 'publishToEveryScope', 'pushMessage', 'idempotencyStore',
+		`${bodies}; return sendMessage`)(live, LiveError, TOPICS, topicDenial, validRoomId, publishToEveryScope, pushMessage, {})
 	const ctx = {
 		user: { id: '11111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#112233', org: 'acme' },
-		publish: (topic, event) => { writes.push(['publish', topic, event]) }
+		publish: (topic, event) => { writes.push(['publish', null, topic, event]) },
+		tenant: (id) => ({ publish: (topic, event) => { writes.push(['publish', id, topic, event]) } })
 	}
 	return { send: (roomId, text) => sendMessage(ctx, roomId, text), writes }
 }
@@ -44,5 +46,10 @@ test('a post to an open room reaches the store and is published', async () => {
 	const { send, writes } = sendMessageWith()
 	const message = await send('general', 'hello')
 	assert.equal(message.text, 'hello')
-	assert.deepEqual(writes, [['store', 'general'], ['publish', TOPICS.demoChatRoom('general'), 'created']])
+	assert.deepEqual(writes, [
+		['store', 'general'],
+		['publish', null, TOPICS.demoChatRoom('general'), 'created'],
+		['publish', 'acme', TOPICS.demoChatRoom('general'), 'created'],
+		['publish', 'globex', TOPICS.demoChatRoom('general'), 'created']
+	])
 })

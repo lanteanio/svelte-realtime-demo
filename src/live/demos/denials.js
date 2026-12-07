@@ -25,6 +25,7 @@ import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { DEMO_ORGS, isDemoOrg } from '$lib/server/orgs'
 import { topicDenial } from '$lib/server/subscribe-hooks'
+import { publishToEveryScope } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
 
 const MAX_ENTRIES = 200
@@ -99,7 +100,7 @@ export async function purge(ctx) {
 		for (const raw of raws) {
 			try {
 				const entry = JSON.parse(raw)
-				ctx.publish(TOPICS.demoAuditLog(orgSlug), 'deleted', { id: entry.id })
+				publishToEveryScope(ctx, TOPICS.demoAuditLog(orgSlug), 'deleted', { id: entry.id })
 			} catch { /* corrupt entry already gone */ }
 		}
 	}
@@ -134,6 +135,6 @@ export const appendEntry = live(async (ctx, orgSlug, action) => {
 		action: trimmed
 	}
 	await pushEntry(orgSlug, entry)
-	ctx.publish(TOPICS.demoAuditLog(orgSlug), 'created', entry)
+	publishToEveryScope(ctx, TOPICS.demoAuditLog(orgSlug), 'created', entry)
 	return entry
 })

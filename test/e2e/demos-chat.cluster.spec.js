@@ -176,8 +176,8 @@ test('a scoped writer evicts the same shared history row from other scopes on an
 		}))
 		await writer.getByTestId('message-input').fill('Acme replacement')
 		await writer.getByTestId('send-button').click()
-		await expect(writer.getByTestId('messages')).toContainText('Acme replacement')
 		for (const reader of readers) {
+			await expect(reader.getByTestId('messages')).toContainText('Acme replacement')
 			await expect(reader.getByTestId('messages')).not.toContainText(oldest)
 			await expect(reader.getByTestId('messages')).toContainText('Retained message 1')
 		}

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
-import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
+import { getPlatform, setCronPlatform } from 'svelte-realtime/server'
+import { DEMO_TENANTS, publishToEveryScope } from '../../src/lib/server/tenants.js'
 import { ChatIdentityRevokedError, chatRoomKey, validRoomId } from '../../src/lib/server/chat-rooms.js'
 import { anonymousRpcIdentity, attachSourceDigest, sourceDigestOf } from '../../src/lib/server/rpc-budget-key.js'
 
@@ -50,7 +51,7 @@ async function chatModule({ admitted = true, unavailable = false, tenantId = nul
 		}
 	}
 	const deps = {
-		live, LiveError, DEMO_TENANTS, publish: publishFor(null),
+		live, LiveError, DEMO_TENANTS, publishToEveryScope, publish: publishFor(null),
 		idempotencyStore: {}, recordChatPurge() {},
 		TOPICS: { demoChatRoom: (roomId) => `demos:chat:${roomId}` },
 		topicDenial: (topic) => topic === 'demos:chat:private' ? 'FORBIDDEN' : null,
@@ -73,7 +74,7 @@ async function chatModule({ admitted = true, unavailable = false, tenantId = nul
 		? attachSourceDigest({ id: 'a1111111-1111-4111-8111-111111111111', anonymous: false }, source)
 		: (source ? anonymousRpcIdentity({ id: 'a1111111-1111-4111-8111-111111111111' }, source) : { id: 'a1111111-1111-4111-8111-111111111111', anonymous: true })
 	const ctx = { ws: { getUserData: () => userData }, user: { id: 'a1111111-1111-4111-8111-111111111111', name: 'Visitor', color: '#888888' }, tenantId, publish: publishFor(tenantId), tenant: id => ({ publish: publishFor(id) }) }
-	return { module, calls, ctx }
+	return { module, calls, ctx, publishFor }
 }
 
 const INVALID_ROOM_IDS = ['x'.repeat(65), 'x'.repeat(512 * 1024), '', 'a b', 'a:b', 'a/b', null, 42]
@@ -108,26 +109,34 @@ test('a message the room cap refuses publishes nothing', async () => {
 	assert.deepEqual(calls.published, [])
 })
 
-test('a scoped writer retires shared IDs in all audiences and announces its new message in its own scope', async () => {
-	const { module, calls, ctx } = await chatModule({ tenantId: 'acme' })
+test('a scoped writer retires shared IDs and announces its new message in all audiences', async (t) => {
+	const previousPlatform = getPlatform()
+	t.after(() => setCronPlatform(/** @type {any} */ (previousPlatform)))
+	const { module, calls, ctx, publishFor } = await chatModule({ tenantId: 'acme' })
+	setCronPlatform(/** @type {any} */ ({ publish: publishFor(null) }))
 	const message = await module.sendMessage(ctx, 'general', ' hello ')
 	assert.equal(message.text, 'hello')
 	assert.deepEqual(calls.pushes.map(([roomId, written]) => [roomId, written.id]), [['general', message.id]])
 	assert.deepEqual(calls.direct, [])
 	assert.deepEqual(calls.published, [
 		...[null, 'acme', 'globex'].map(scope => [scope, 'demos:chat:general', 'deleted', { id: 'evicted-1' }]),
-		['acme', 'demos:chat:general', 'created', message]
+		...[null, 'acme', 'globex'].map(scope => [scope, 'demos:chat:general', 'created', message])
 	])
 })
 
 test('one failed retirement delivery is counted and the other audiences still receive the deletion', async (t) => {
+	const previousPlatform = getPlatform()
+	t.after(() => setCronPlatform(/** @type {any} */ (previousPlatform)))
 	const warning = t.mock.method(console, 'warn', () => {})
-	const { module, calls, ctx } = await chatModule({ tenantId: 'acme', failedRemovalScope: 'acme' })
+	const { module, calls, ctx, publishFor } = await chatModule({ tenantId: 'acme', failedRemovalScope: 'acme' })
+	setCronPlatform(/** @type {any} */ ({ publish: publishFor(null) }))
 	const next = await module.sendMessage(ctx, 'general', 'next')
 	assert.deepEqual(calls.published, [
 		[null, 'demos:chat:general', 'deleted', { id: 'evicted-1' }],
 		['globex', 'demos:chat:general', 'deleted', { id: 'evicted-1' }],
-		['acme', 'demos:chat:general', 'created', next]
+		[null, 'demos:chat:general', 'created', next],
+		['acme', 'demos:chat:general', 'created', next],
+		['globex', 'demos:chat:general', 'created', next]
 	])
 	assert.deepEqual(warning.mock.calls.map(call => call.arguments), [
 		['[chat] message removal delivery failed', { failed: 1 }]
