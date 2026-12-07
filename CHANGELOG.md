@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Custom chat rooms reserve shared creator and cluster capacity. Workers renew occupied rooms, and each scheduled purge removes up to eight messages from each of four rooms. The private metrics endpoint reports chat occupancy, retained bytes, refusals and purge backlog. Forget me removes the visitor's chat budget association.
 
 - Board client tests cover acknowledged topic use and cursor suppression before participation is ready.
+- Board browser coverage exercises a real production replica restart mid-session, verifying same-document reconnection, catch-up of peer edits made during downtime, presence restoration, bidirectional edits, and remote cursor rendering.
 
 - Optional field-performance collection uses native browser metrics and shared Redis aggregates with a 32-day expiry and no visitor identifiers, URLs, content, raw IPs or per-visit timestamps. It is disabled by default and exports daily LCP, INP and CLS distributions with device, connection and missing-geography coverage. The offline validator reports segmented p75, eligibility and missing coverage.
 
