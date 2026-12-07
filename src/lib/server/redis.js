@@ -168,9 +168,17 @@ const _cursorThrottleMs = Number.isFinite(parseInt(process.env.CURSOR_THROTTLE_M
 const _cursorTopicThrottleMs = Number.isFinite(parseInt(process.env.CURSOR_TOPIC_THROTTLE_MS, 10))
 	? parseInt(process.env.CURSOR_TOPIC_THROTTLE_MS, 10)
 	: 8
+const _parsedCursorMaxMovers = parseInt(process.env.CURSOR_MAX_MOVERS, 10)
+const _cursorMaxMovers = Number.isInteger(_parsedCursorMaxMovers) && _parsedCursorMaxMovers > 0
+	? _parsedCursorMaxMovers
+	: 1024
 export const cursor = createCursor(redis, {
 	throttle: _cursorThrottleMs,
 	topicThrottle: _cursorTopicThrottleMs,
+	maxMovers: _cursorMaxMovers,
+	minMove: 1,
+	viewport: { enabled: true, padding: 256, cell: 256 },
+	backpressure: { enabled: true, maxBufferedBytes: 262_144 },
 	snapshotIntervalMs: 100,
 	select: (u) => ({ id: u.id, name: u.name, color: u.color }),
 	breaker

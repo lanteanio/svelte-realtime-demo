@@ -5,7 +5,12 @@ import { live, realtime, setCronPlatform } from 'svelte-realtime/server'
 import { createTestEnv } from 'svelte-realtime/testing'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { createReplay } from 'svelte-adapter-uws-extensions/redis/replay'
-import { publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
+import {
+	publishToEveryScope,
+	publishFinalToEveryScope,
+	publishTransientToEveryScope,
+	setTenantScopeTracker
+} from '../../src/lib/server/tenants.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 const client = createRedisClient({ url: process.env.REDIS_TEST_URL })
@@ -21,10 +26,11 @@ async function waitFor(check) {
 	assert.fail('condition did not become true')
 }
 
-test('transient shared movement uses one replay write and settles final positions in the other scopes', async (t) => {
+test('transient shared movement performs zero replay writes and settles final positions in active scopes', async (t) => {
 	realtime({ tenant: user => user?.tenant ?? null })
 	const env = createTestEnv()
-	const topicFor = board => `board:${board}:notes`
+	const notesTopicFor = board => `board:${board}:notes`
+	const movesTopicFor = board => `board:${board}:moves`
 	let workerPublishes = 0
 	const unsequenced = []
 	const platformPublish = env.platform.publish
@@ -36,41 +42,45 @@ test('transient shared movement uses one replay write and settles final position
 	env.platform.replay = createReplay(client, { ttl: 60, maxTopics: 100 })
 	setCronPlatform(env.platform)
 	env.register('notes', {
-		notes: live.stream((ctx, board) => topicFor(board), async () => [], { merge: 'crud', key: 'note_id', replay: true }),
-		replayAll: live((ctx, board, note) => publishToEveryScope(ctx, topicFor(board), 'updated', note)),
-		transient: live((ctx, board, note) => publishTransientToEveryScope(ctx, topicFor(board), 'updated', note)),
-		settle: live((ctx, board, note) => publishFinalToEveryScope(ctx, topicFor(board), 'updated', note, false))
+		notes: live.stream((ctx, board) => notesTopicFor(board), async () => [], { merge: 'crud', key: 'note_id', replay: true }),
+		noteMoves: live.stream((ctx, board) => movesTopicFor(board), async () => null, { merge: 'set', volatile: true }),
+		replayAll: live((ctx, board, note) => publishToEveryScope(ctx, notesTopicFor(board), 'updated', note)),
+		transient: live.volatile((ctx, board, delta) => publishTransientToEveryScope(ctx, movesTopicFor(board), 'set', delta)),
+		settle: live((ctx, board, note) => publishFinalToEveryScope(ctx, notesTopicFor(board), 'updated', note, true))
 	})
 	t.after(() => { env.cleanup(); realtime({ tenant: null }) })
 
 	let evalsha = 0
-	let measuredTopic = null
+	let measuredBoard = null
 	const monitor = await monitorClient.monitor()
 	monitor.on('monitor', (_time, args) => {
-		if (measuredTopic && args[0]?.toLowerCase() === 'evalsha' && args.some(arg => String(arg).includes(measuredTopic))) evalsha++
+		if (measuredBoard && args[0]?.toLowerCase() === 'evalsha' && args.some(arg => String(arg).includes(measuredBoard))) evalsha++
 	})
 	t.after(() => { monitor.disconnect() })
 
 	for (const writerTenant of [null, 'acme']) {
 		const board = `movement-${crypto.randomUUID()}-${writerTenant ?? 'public'}`
-		const topic = topicFor(board)
-		measuredTopic = topic
+		const notesTopic = notesTopicFor(board)
+		measuredBoard = board
 		const scopes = [null, 'acme', 'globex']
 		const observers = scopes.map(tenant => env.connect({ id: `observer-${tenant}`, tenant }))
-		const subscriptions = observers.map(observer => observer.subscribe('notes/notes', board))
-		await Promise.all(subscriptions.map(subscription => subscription.waitFor(value => Array.isArray(value))))
+		const noteSubs = observers.map(observer => observer.subscribe('notes/notes', board))
+		const moveSubs = observers.map(observer => observer.subscribe('notes/noteMoves', board))
+		await Promise.all(noteSubs.map(subscription => subscription.waitFor(value => Array.isArray(value))))
+		await Promise.all(moveSubs.map(subscription => subscription.waitFor(value => value === null)))
 		const writer = env.connect({ id: 'writer', tenant: writerTenant })
 		workerPublishes = 0
 		await writer.call('notes/replayAll', board, { note_id: 'note', x: 0, y: 0 })
 		await waitFor(async () => {
 			if (workerPublishes !== 3) return false
 			for (const scope of scopes) {
-				const wireTopic = scope ? `@t/${scope}/${topic}` : topic
+				const wireTopic = scope ? `@t/${scope}/${notesTopic}` : notesTopic
 				if (await env.platform.replay.seq(wireTopic) !== 1) return false
 			}
 			return true
 		})
-		for (const subscription of subscriptions) subscription.events.length = 0
+		for (const subscription of noteSubs) subscription.events.length = 0
+		for (const subscription of moveSubs) subscription.events.length = 0
 		workerPublishes = 0
 		unsequenced.length = 0
 		evalsha = 0
@@ -78,16 +88,17 @@ test('transient shared movement uses one replay write and settles final position
 		await writer.call('notes/transient', board, { note_id: 'note', x: 100, y: 200 })
 		await writer.call('notes/transient', board, { note_id: 'note', x: 110, y: 220 })
 		await waitFor(() => workerPublishes === 6)
-		assert.equal(evalsha, 2, 'each transient move replays only the writer scope')
-		assert.equal(unsequenced.length, 4, 'both other scopes receive both live-only positions')
-		assert.ok(unsequenced.every(call => call.topic.endsWith(topic)))
+		await sleep(40)
+		assert.equal(evalsha, 0, 'transient drags perform zero Redis replay writes on all scopes')
+		assert.equal(unsequenced.length, 6, 'every active scope receives both unsequenced live deltas')
+		assert.ok(unsequenced.every(call => call.topic.endsWith(movesTopicFor(board))))
+		assert.deepEqual(moveSubs.map(subscription => subscription.events.filter(event => event.event === 'set').length), [2, 2, 2])
 
 		await writer.call('notes/settle', board, { note_id: 'note', x: 110, y: 220 })
-		await waitFor(() => workerPublishes === 8 && evalsha === 4)
-		const expectedUpdates = scopes.map(scope => scope === writerTenant ? 2 : 3)
-		assert.deepEqual(subscriptions.map(subscription => subscription.events.filter(event => event.event === 'updated').length), expectedUpdates)
+		await waitFor(() => workerPublishes === 9 && evalsha === 3)
+		assert.deepEqual(noteSubs.map(subscription => subscription.events.filter(event => event.event === 'updated').length), [1, 1, 1])
 		for (const scope of scopes) {
-			const wireTopic = scope ? `@t/${scope}/${topic}` : topic
+			const wireTopic = scope ? `@t/${scope}/${notesTopic}` : notesTopic
 			const replayed = await env.platform.replay.since(wireTopic, 0)
 			assert.equal(replayed.at(-1).data.x, 110)
 			assert.equal(replayed.at(-1).data.y, 220)
@@ -95,4 +106,32 @@ test('transient shared movement uses one replay write and settles final position
 		for (const observer of observers) observer.disconnect()
 		writer.disconnect()
 	}
+
+	// With zero active demo tenants, replayAll, transient, and settle each publish once (public only).
+	const prevTracker = setTenantScopeTracker({ isActive: () => false })
+	t.after(() => setTenantScopeTracker(prevTracker))
+	const soloBoard = `movement-solo-${crypto.randomUUID()}`
+	const soloTopic = notesTopicFor(soloBoard)
+	measuredBoard = soloBoard
+	const pubObserver = env.connect({ id: 'pub-observer', tenant: null })
+	const pubNotes = pubObserver.subscribe('notes/notes', soloBoard)
+	const pubMoves = pubObserver.subscribe('notes/noteMoves', soloBoard)
+	await pubNotes.waitFor(value => Array.isArray(value))
+	await pubMoves.waitFor(value => value === null)
+	const pubWriter = env.connect({ id: 'pub-writer', tenant: null })
+	workerPublishes = 0
+	await pubWriter.call('notes/replayAll', soloBoard, { note_id: 'note', x: 0, y: 0 })
+	await waitFor(async () => workerPublishes === 1 && await env.platform.replay.seq(soloTopic) === 1)
+	assert.equal(await env.platform.replay.seq(`@t/acme/${soloTopic}`), 0, 'inactive acme scope gets no replay writes')
+	assert.equal(await env.platform.replay.seq(`@t/globex/${soloTopic}`), 0, 'inactive globex scope gets no replay writes')
+	workerPublishes = 0
+	evalsha = 0
+	await pubWriter.call('notes/transient', soloBoard, { note_id: 'note', x: 12, y: 34 })
+	await waitFor(() => workerPublishes === 1)
+	await sleep(40)
+	assert.equal(evalsha, 0, 'solo public transient move writes zero replay entries and publishes once')
+	await pubWriter.call('notes/settle', soloBoard, { note_id: 'note', x: 12, y: 34 })
+	await waitFor(() => workerPublishes === 2 && evalsha === 1)
+	pubObserver.disconnect()
+	pubWriter.disconnect()
 })

@@ -25,6 +25,7 @@ import { defineTopics } from 'svelte-realtime/server'
 export const TOPICS = defineTopics({
 	boards: 'boards',
 	notes: (boardId) => `board:${boardId}:notes`,
+	noteMoves: (boardId) => `board:${boardId}:moves`,
 	settings: (boardId) => `board:${boardId}:settings`,
 	activity: (boardId) => `board:${boardId}:activity`,
 	boardPresence: (boardId) => `board:${boardId}`,

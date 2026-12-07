@@ -278,7 +278,7 @@ function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = nu
 }
 
 /** Update specific fields on a note. Same allowlist pattern as pgUpdateBoard. */
-async function pgUpdateNote(noteId, fields, queryable = pool) {
+async function pgUpdateNote(noteId, fields, queryable = pool, boardId = null) {
 	const allowed = ['content', 'x', 'y', 'color', 'z_index']
 	const sets = []
 	const params = []
@@ -294,10 +294,15 @@ async function pgUpdateNote(noteId, fields, queryable = pool) {
 	if (sets.length === 0) return null
 
 	params.push(noteId)
+	let where = `WHERE note_id = $${i++}`
+	if (boardId != null) {
+		params.push(boardId)
+		where += ` AND board_id = $${i}`
+	}
 	const [note] = await sql(`
 		UPDATE note
 		   SET ${sets.join(', ')}
-		 WHERE note_id = $${i}
+		 ${where}
 	 RETURNING note_id, board_id, content, x, y, color, creator_name, z_index
 	`, params, queryable)
 	return note
@@ -485,9 +490,9 @@ function memCreateNote({ boardId, content, x, y, color, creatorName, ownerId = n
 	return { note_id: note.note_id, board_id: note.board_id, content: note.content, x: note.x, y: note.y, color: note.color, creator_name: note.creator_name, z_index: note.z_index }
 }
 
-function memUpdateNote(noteId, fields) {
+function memUpdateNote(noteId, fields, _queryable = null, boardId = null) {
 	const note = notesMap.get(noteId)
-	if (!note) return null
+	if (!note || (boardId != null && note.board_id !== boardId)) return null
 	assertNoteCoords([fields])
 	const next = { ...note }
 	for (const key of ['content', 'x', 'y', 'color', 'z_index']) {

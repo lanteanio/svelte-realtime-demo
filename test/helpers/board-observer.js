@@ -4,7 +4,7 @@ import { parseAst } from 'vite'
 import { live, LiveError, unsubscribe, close, realtime } from 'svelte-realtime/server'
 import { validateBoardId } from '../../src/lib/server/validate.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
-import { createBoardPresenceLifecycle, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
+import { createBoardPresenceLifecycle, isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
 import { isPerFrameRpc } from '../../src/lib/server/rpc-limits.js'
 import { requireSubscribeHooks, topicDenial } from '../../src/lib/server/subscribe-hooks.js'
 import { createSessionRevocation, sessionOf } from '../../src/lib/server/session-revocation.js'
@@ -76,14 +76,14 @@ export function boardHooks(presence, cursor, tenant, sessionRevocation = localRe
 		&& node.declaration?.declarations?.[0]?.id.name === 'close')?.declaration
 	assert.ok(closeDeclaration, 'the app exports its close lifecycle')
 	const sessionRenewal = createSessionRenewal({ lookup: async () => null, expire() {} })
-	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
-		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity', 'sessionRenewal', 'sessionOf',
+	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'isBoardMovesTopic', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
+		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity', 'sessionRenewal', 'sessionOf', 'tenantScopeTracker',
 		`${bodies}; ${source.slice(closeDeclaration.start, closeDeclaration.end)}; return { subscribeGate, subscribeBatchGate, unsubscribe, close }`)(
-		presence, cursor, usesExplicitBoardPresenceLifecycle, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
+		presence, cursor, usesExplicitBoardPresenceLifecycle, isBoardMovesTopic, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
 			const result = operation()
 			if (result?.catch) result.catch(() => {})
 		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {},
-		{ close: () => true }, sessionRenewal, sessionOf) // These fixtures exercise sockets that passed admission.
+		{ close: () => true }, sessionRenewal, sessionOf, { close() {} }) // These fixtures exercise sockets that passed admission.
 	const hooks = requireSubscribeHooks(realtime({ tenant, subscribe: app.subscribeGate, subscribeBatch: app.subscribeBatchGate }))
 	return { subscribe: hooks.subscribe, subscribeBatch: hooks.subscribeBatch, unsubscribe: app.unsubscribe, close: app.close }
 }

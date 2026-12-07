@@ -16,8 +16,9 @@
 	Undo restores that snapshot through an RPC and publishes it to everyone.
 -->
 <script>
-	import { tick } from 'svelte'
-	import { notes, createNote, moveNote, finishNoteMove, editNote, deleteNote, pendingNoteDeletions, undoNoteDeletion, focusNote, tidyNotes, rearrangeNotes, shuffleNotes, groupByAuthor } from '$live/boards/notes'
+	import { tick, untrack } from 'svelte'
+	import { SvelteMap } from 'svelte/reactivity'
+	import { notes, noteMoves, createNote, moveNote, finishNoteMove, editNote, deleteNote, pendingNoteDeletions, undoNoteDeletion, focusNote, tidyNotes, rearrangeNotes, shuffleNotes, groupByAuthor } from '$live/boards/notes'
 	import { Layers, LayoutGrid, Shuffle, Users, Sparkles, X } from 'lucide-svelte'
 	import { activity } from '$live/boards/activity'
 	import { settings, updateSettings } from '$live/boards/settings'
@@ -44,6 +45,7 @@
 	// deliberately has no replay sequence for gap-fill.
 	let notesResume = $state(0)
 	const notesStore = $derived(notes(boardId, notesResume))
+	const noteMovesStore = $derived(noteMoves(boardId))
 	const settingsStore = $derived(settings(boardId))
 	const activityStore = $derived(activity(boardId))
 	let participationAttempt = $state(0)
@@ -250,44 +252,172 @@
 	}
 
 	// --- Drag handling ---
-	// store.mutate applies the optimistic position to the displayed value
-	// immediately and queues the server roundtrip. The server's confirming
-	// 'updated' event absorbs the queue entry by note_id (crud merge), so
-	// no manual snap-back protection or local-position bookkeeping needed.
-	const movePromises = new Map()
+	// Transient drags flow over the volatile noteMoves stream as compact
+	// { note_id, x, y } deltas without touching $notesStore. Local drags update
+	// localPositions immediately via fine-grained SvelteMap keys and send
+	// fire-and-forget moveNote frames; finishNoteMove persists and publishes the
+	// authoritative row on the notes stream.
 	const moveCompletions = new Map()
+	const localMoveGens = new Map()
+	const serverNoteSeqs = new Map()
+	const settleTimers = new Map()
+	const localPositions = new SvelteMap()
+	const livePositions = new SvelteMap()
+
+	function clearSettleTimer(noteId) {
+		const timer = settleTimers.get(noteId)
+		if (timer !== undefined) {
+			clearTimeout(timer)
+			settleTimers.delete(noteId)
+		}
+	}
+
+	function clearAllSettleTimers() {
+		for (const timer of settleTimers.values()) clearTimeout(timer)
+		settleTimers.clear()
+	}
+
+	$effect(() => () => clearAllSettleTimers())
+
+	$effect(() => {
+		const store = noteMovesStore
+		return store.subscribe((delta) => {
+			if (!delta || typeof delta.note_id !== 'string') return
+			untrack(() => {
+				const local = localPositions.get(delta.note_id)
+				if (local && !local.settled) return
+				livePositions.set(delta.note_id, { x: delta.x, y: delta.y })
+			})
+		})
+	})
+
+	let prevBoardId = null
+	let prevNotesResume = -1
+	let hadLoadedNotes = false
+	const prevNoteRefs = new Map()
+	$effect(() => {
+		const currentBoard = boardId
+		const resume = notesResume
+		const list = $notesStore
+		untrack(() => {
+			if (currentBoard !== prevBoardId || resume !== prevNotesResume) {
+				livePositions.clear()
+				if (currentBoard !== prevBoardId) {
+					clearAllSettleTimers()
+					localPositions.clear()
+					localMoveGens.clear()
+					serverNoteSeqs.clear()
+				}
+				prevNoteRefs.clear()
+				hadLoadedNotes = false
+				prevBoardId = currentBoard
+				prevNotesResume = resume
+			}
+			if (!Array.isArray(list)) return
+			if (!hadLoadedNotes) {
+				hadLoadedNotes = true
+				livePositions.clear()
+				for (const [id, local] of localPositions) {
+					if (local.settled) {
+						clearSettleTimer(id)
+						localPositions.delete(id)
+					}
+				}
+				for (let i = 0; i < list.length; i++) prevNoteRefs.set(list[i].note_id, list[i])
+				return
+			}
+			const needsPrune = livePositions.size > 0 || localPositions.size > 0 || prevNoteRefs.size > list.length
+			const seen = needsPrune ? new Set() : null
+			for (let i = 0; i < list.length; i++) {
+				const item = list[i]
+				const id = item.note_id
+				if (seen) seen.add(id)
+				if (prevNoteRefs.get(id) !== item) {
+					prevNoteRefs.set(id, item)
+					serverNoteSeqs.set(id, (serverNoteSeqs.get(id) ?? 0) + 1)
+					livePositions.delete(id)
+					const local = localPositions.get(id)
+					if (local?.settled) {
+						clearSettleTimer(id)
+						localPositions.delete(id)
+					}
+				}
+			}
+			if (seen) {
+				for (const id of livePositions.keys()) {
+					if (!seen.has(id)) livePositions.delete(id)
+				}
+				for (const id of localPositions.keys()) {
+					if (!seen.has(id)) {
+						clearSettleTimer(id)
+						localPositions.delete(id)
+					}
+				}
+				for (const id of prevNoteRefs.keys()) {
+					if (!seen.has(id)) {
+						prevNoteRefs.delete(id)
+						serverNoteSeqs.delete(id)
+					}
+				}
+			}
+		})
+	})
 
 	function handleMove(noteId, x, y) {
-		const pending = notesStore.mutate(
-			() => moveNote(boardId, noteId, x, y),
-			(current) => current.map(n => n.note_id === noteId ? { ...n, x, y } : n)
-		)
-		movePromises.set(noteId, pending)
-		pending.then(() => {
-			if (movePromises.get(noteId) === pending) movePromises.delete(noteId)
-		}, () => {
-			if (movePromises.get(noteId) === pending) movePromises.delete(noteId)
-		})
+		const gen = (localMoveGens.get(noteId) ?? 0) + 1
+		localMoveGens.set(noteId, gen)
+		clearSettleTimer(noteId)
+		localPositions.set(noteId, { x, y, settled: false, gen })
+		livePositions.delete(noteId)
+		moveNote.fireAndForget(boardId, noteId, x, y)
 	}
 
 	function handleMoveEnd(noteId, x, y) {
+		const currentBoard = boardId
+		const gen = (localMoveGens.get(noteId) ?? 0) + 1
+		localMoveGens.set(noteId, gen)
+		clearSettleTimer(noteId)
+		localPositions.set(noteId, { x, y, settled: false, gen })
 		let state = moveCompletions.get(noteId)
 		if (!state) {
 			state = { running: false, pending: null, promise: null }
 			moveCompletions.set(noteId, state)
 		}
-		state.pending = { x, y }
+		state.pending = { x, y, gen }
 		if (state.running) return state.promise
 		state.running = true
 		state.promise = (async () => {
 			while (state.pending) {
 				const next = state.pending
 				state.pending = null
-				await movePromises.get(noteId)?.catch(() => {})
-				try { await finishNoteMove(boardId, noteId, next.x, next.y) }
-				catch (error) {
+				const seqBefore = serverNoteSeqs.get(noteId) ?? 0
+				try {
+					const saved = await finishNoteMove(currentBoard, noteId, next.x, next.y)
+					if (currentBoard === boardId && !state.pending && localMoveGens.get(noteId) === next.gen) {
+						const sx = saved?.x ?? next.x
+						const sy = saved?.y ?? next.y
+						const seqAfter = serverNoteSeqs.get(noteId) ?? 0
+						const current = Array.isArray($notesStore) ? $notesStore.find(n => n.note_id === noteId) : null
+						if (seqAfter > seqBefore || (current && current.x === sx && current.y === sy)) {
+							clearSettleTimer(noteId)
+							localPositions.delete(noteId)
+						} else {
+							localPositions.set(noteId, { x: sx, y: sy, settled: true, gen: next.gen })
+							clearSettleTimer(noteId)
+							settleTimers.set(noteId, setTimeout(() => {
+								settleTimers.delete(noteId)
+								const held = localPositions.get(noteId)
+								if (held?.settled && held.gen === next.gen) localPositions.delete(noteId)
+							}, 2000))
+						}
+					}
+				} catch (error) {
+					if (currentBoard === boardId && !state.pending && localMoveGens.get(noteId) === next.gen) {
+						clearSettleTimer(noteId)
+						localPositions.delete(noteId)
+					}
 					if (error?.code === 'NOT_FOUND') state.pending = null
-					else reportNoteError(error?.message ?? 'Could not finish moving the note')
+					else if (currentBoard === boardId) reportNoteError(error?.message ?? 'Could not finish moving the note')
 				}
 			}
 		})().finally(() => {
@@ -398,8 +528,11 @@
 		noteCount={($notesStore?.length ?? 0) + (draft ? 1 : 0)}
 	>
 		{#each $notesStore ?? [] as note (note.note_id)}
+			{@const pos = localPositions.get(note.note_id) ?? livePositions.get(note.note_id)}
 			<StickyNote
 				{note}
+				x={pos ? pos.x : note.x}
+				y={pos ? pos.y : note.y}
 				zIndex={note.z_index ?? 0}
 				onMove={(x, y) => handleMove(note.note_id, x, y)}
 				onMoveEnd={(x, y) => { void handleMoveEnd(note.note_id, x, y) }}

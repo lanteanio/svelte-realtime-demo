@@ -16,7 +16,7 @@
 <script>
 	import { tick } from 'svelte'
 	import { Palette, X } from 'lucide-svelte'
-	let { note, zIndex = 1, onMove, onMoveEnd, onEdit, onDelete, onFocus } = $props()
+	let { note, x = note.x, y = note.y, zIndex = 1, onMove, onMoveEnd, onEdit, onDelete, onFocus } = $props()
 	let dragging = $state(false)
 	let editing = $state(false)
 	let editValue = $state('')
@@ -58,8 +58,8 @@
 		if (editing) return
 		onFocus()
 		dragging = true
-		offset = { x: e.clientX - note.x, y: e.clientY - note.y }
-		lastMove = { x: note.x, y: note.y }
+		offset = { x: e.clientX - x, y: e.clientY - y }
+		lastMove = { x, y }
 		e.currentTarget.setPointerCapture(e.pointerId)
 	}
 
@@ -79,7 +79,7 @@
 		// Flush any pending move so the final landing position lands
 		// on the server even if termination races the rAF callback.
 		if (pendingMove) flushMove()
-		const final = lastMove ?? { x: note.x, y: note.y }
+		const final = lastMove ?? { x, y }
 		onMoveEnd?.(final.x, final.y)
 	}
 
@@ -149,10 +149,10 @@
 		else if (e.key === 'ArrowDown') dy = step
 		else return
 		e.preventDefault()
-		const x = Math.max(0, note.x + dx)
-		const y = Math.max(0, note.y + dy)
-		onMove(x, y)
-		onMoveEnd?.(x, y)
+		const nextX = Math.max(0, x + dx)
+		const nextY = Math.max(0, y + dy)
+		onMove(nextX, nextY)
+		onMoveEnd?.(nextX, nextY)
 	}
 
 	// Close the color picker when clicking anywhere else.
@@ -170,8 +170,8 @@
 	bind:this={surface}
 	class="absolute w-52 min-h-36 max-h-60 rounded-lg shadow-md shadow-black/20 select-none border border-black/15
 				 transition-shadow hover:shadow-lg hover:shadow-black/30 group flex flex-col text-black touch-none"
-	style:left="{note.x}px"
-	style:top="{note.y}px"
+	style:left="{x}px"
+	style:top="{y}px"
 	style:background={note.color}
 	style:cursor={editing ? 'auto' : dragging ? 'grabbing' : 'grab'}
 	style:z-index={dragging ? 999 : zIndex}

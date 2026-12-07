@@ -44,8 +44,10 @@ import { attachSession, sessionOf } from '$lib/server/session-revocation'
 import { createSessionRenewal } from '$lib/server/session-renewal'
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
-import { usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
+import { isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
+import { createTenantScopeTracker, setTenantScopeTracker } from '$lib/server/tenants'
+import { boardNoteSnapshots } from '$lib/server/note-snapshot-cache'
 import { onClose as chaosOnClose } from '$live/demos/chaos'
 import { createChatRooms } from '$lib/server/chat-rooms'
 import { startChatRoomRenewal } from '$lib/server/chat-membership'
@@ -74,6 +76,41 @@ process.on('SIGUSR2', () => {
 
 let stopPressureTicker = () => {}
 let stopChatRoomRenewal = () => {}
+const tenantScopeTracker = createTenantScopeTracker({ redis })
+const _observedSnapshotPlatforms = new WeakSet()
+
+function observeBoardNoteInvalidation(platform) {
+	if (!platform || _observedSnapshotPlatforms.has(platform)) return
+	_observedSnapshotPlatforms.add(platform)
+	if (typeof platform.publish === 'function') {
+		const prevPublish = platform.publish.bind(platform)
+		platform.publish = function publishWithSnapshotInvalidation(topic, event, data, options) {
+			boardNoteSnapshots.invalidateTopic(topic)
+			return prevPublish(topic, event, data, options)
+		}
+	}
+	if (typeof platform.publishBatched === 'function') {
+		const prevPublishBatched = platform.publishBatched.bind(platform)
+		platform.publishBatched = function publishBatchedWithSnapshotInvalidation(messages, options) {
+			if (Array.isArray(messages)) {
+				for (let i = 0; i < messages.length; i++) {
+					boardNoteSnapshots.invalidateTopic(messages[i]?.topic)
+				}
+			}
+			return prevPublishBatched(messages, options)
+		}
+	}
+}
+
+/**
+ * Attach rejection reporting only when a hook returns a thenable, keeping
+ * synchronous cursor/presence frames free of wrapper closures.
+ */
+function observeAsync(label, result, ws) {
+	if (result && typeof result.then === 'function') {
+		result.catch((error) => reportSocketDiagnostic(label, ws, error))
+	}
+}
 
 const sessionRenewal = createSessionRenewal({
 	lookup: lookupSession,
@@ -421,6 +458,9 @@ export async function init({ platform }) {
 	// connection (e.g. /demos/topk's firehose) reach the aggregate
 	// watcher correctly.
 	_activateDerived(platform)
+	observeBoardNoteInvalidation(platform)
+	setTenantScopeTracker(tenantScopeTracker)
+	await awaitBestEffort('tenant scope tracker start', () => tenantScopeTracker.start())
 	wirePublishRateMetrics(platform, metrics, { topN: 20 })
 	// `bus` gives cron ticks cluster-wide fan-out. The cron tick wraps
 	// _cronPlatform with bus.wrap on each fire; bus.wrap forwards
@@ -462,7 +502,9 @@ export async function shutdown() {
 	stopChatRoomRenewal = () => {}
 	stopPressureTicker()
 	stopPressureTicker = () => {}
+	setTenantScopeTracker(null)
 	await Promise.allSettled([
+		tenantScopeTracker.stop(),
 		sessionRevocation.stop(),
 		leader.stop(),
 		presence.destroy(),
@@ -490,6 +532,7 @@ export function open(ws, ctx) {
 	// closed here and joins nothing.
 	if (!sessionRevocation.track(ws)) return
 	sessionRenewal.track(sessionOf(data), ws)
+	tenantScopeTracker.open(ws)
 	const { platform } = ctx
 	registerDiagnosticSocket(ws, platform)
 	// Put the connection into the pub/sub bus's `systemChannel`
@@ -548,7 +591,7 @@ function joinPlugins(ws, wireTopic, ctx, label) {
 	// shared board topic they explicitly grant. Checking that grant
 	// must not delegate to a plugin subscribe hook and turn an observer into a
 	// participant. The shared helper also recognizes the managed role topics.
-	if (usesExplicitBoardPresenceLifecycle(wireTopic)) return
+	if (usesExplicitBoardPresenceLifecycle(wireTopic) || isBoardMovesTopic(wireTopic)) return
 	bestEffort(`presence ${label} hook`, () => presence.hooks.subscribe(ws, wireTopic, ctx), ws)
 	bestEffort(`cursor ${label} hook`, () => cursor.hooks.subscribe(ws, wireTopic, ctx), ws)
 }
@@ -608,7 +651,7 @@ export function unsubscribe(ws, topic, ctx) {
 	// managed-topic drain (room presence, enumeration, and owner succession).
 	// Extension presence cleanup is separate and remains topic-specific below.
 	bestEffort('realtime unsubscribe hook', () => realtimeUnsubscribe(ws, topic, ctx), ws)
-	if (usesExplicitBoardPresenceLifecycle(topic)) return
+	if (usesExplicitBoardPresenceLifecycle(topic) || isBoardMovesTopic(topic)) return
 	bestEffort('presence unsubscribe hook', () => presence.hooks.unsubscribe(ws, topic, ctx), ws)
 }
 
@@ -629,6 +672,7 @@ export const close = connectionMetricsHook(metrics, (ws, ctx) => {
 	// Open acquires its permit before adding memberships or tracking the
 	// session. A socket refused before that point has nothing to tear down.
 	if (!sourceCapacity.close(ws)) return
+	tenantScopeTracker.close(ws)
 	sessionRenewal.untrack(sessionOf(ws.getUserData()), ws)
 	sessionRevocation.untrack(ws)
 	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx), ws)
@@ -695,34 +739,73 @@ export const message = createMessage({
 	//     does not stay stale across reconnects.
 	//
 	// createMessage's onUnhandled gets the raw ArrayBuffer (same shape
-	// handleRpc expects), so we parse here before dispatching. Reject
-	// silently on non-JSON / non-object frames -- those would just be
-	// noise from instrumentation or buggy clients. Each plugin's hook
-	// no-ops on frames whose `type` it does not own, so dispatching to
-	// both is safe.
+	// handleRpc expects), so we parse here before switching directly on
+	// `parsed.type`. Non-JSON / non-object frames are dropped silently, and
+	// cursor frames dispatch directly without allocating closures or invoking
+	// presence hooks.
 	onUnhandled(ws, data, platform) {
 		if (sessionRevocation.refuses(ws)) return
 		if (!(data instanceof ArrayBuffer) || data.byteLength < 2) return
 		let parsed
 		try { parsed = JSON.parse(_unhandledDecoder.decode(data)) } catch { return }
 		if (!parsed || typeof parsed !== 'object') return
-		if (typeof parsed.type !== 'string') {
+		const type = parsed.type
+		if (typeof type !== 'string') {
 			reportSocketDiagnostic('extension message', ws, null, true)
 			return
 		}
-		if (parsed.type === 'cursor-snapshot' && typeof parsed.topic === 'string') {
-			// The installed cursor hook starts this Promise without returning it;
-			// dispatch directly so an outage cannot become an unhandled rejection.
-			bestEffort('cursor snapshot hook', () => cursor.snapshot(ws, parsed.topic, platform), ws)
-		} else {
-			bestEffort('cursor message hook', () => cursor.hooks.message(ws, { data: parsed, platform }), ws)
+		switch (type) {
+			case 'cursor':
+			case 'cursor-viewport':
+				_cursorMsgCtx.data = parsed
+				_cursorMsgCtx.platform = platform
+				try {
+					observeAsync('cursor message hook', cursor.hooks.message(ws, _cursorMsgCtx), ws)
+				} catch (error) {
+					reportSocketDiagnostic('cursor message hook', ws, error)
+				} finally {
+					_cursorMsgCtx.data = null
+					_cursorMsgCtx.platform = null
+				}
+				return
+			case 'cursor-snapshot':
+				if (typeof parsed.topic === 'string') {
+					try {
+						observeAsync('cursor snapshot hook', cursor.snapshot(ws, parsed.topic, platform), ws)
+					} catch (error) {
+						reportSocketDiagnostic('cursor snapshot hook', ws, error)
+					}
+				}
+				return
+			case 'presence-snapshot':
+				if (typeof parsed.topic === 'string') {
+					try {
+						observeAsync('presence snapshot hook', presence.sync(ws, parsed.topic, platform), ws)
+					} catch (error) {
+						reportSocketDiagnostic('presence snapshot hook', ws, error)
+					}
+				}
+				return
+			case 'presence-update':
+				_presenceMsgCtx.data = parsed
+				_presenceMsgCtx.platform = platform
+				try {
+					observeAsync('presence message hook', presence.hooks.message(ws, _presenceMsgCtx), ws)
+				} catch (error) {
+					reportSocketDiagnostic('presence message hook', ws, error)
+				} finally {
+					_presenceMsgCtx.data = null
+					_presenceMsgCtx.platform = null
+				}
+				return
 		}
-		bestEffort('presence message hook', () => presence.hooks.message(ws, { data: parsed, platform }), ws)
 	}
 })
 
-// Module-scoped decoder to avoid allocating one per frame on the hot path.
+// Module-scoped decoder and scratch envelopes to avoid per-frame allocations on the cursor hot path.
 const _unhandledDecoder = new TextDecoder()
+const _cursorMsgCtx = { data: null, platform: null }
+const _presenceMsgCtx = { data: null, platform: null }
 
 /**
  * Adapter session-resume hook. Fires on WebSocket reconnect when the
