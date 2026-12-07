@@ -217,6 +217,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The board cursor overlay now rounds fractional-DPR canvas sizes, tracks viewport bounds through `ResizeObserver`, keeps pending animation frames across high-rate cursor flushes, viewport-culls off-screen cursors, and blits cached arrow-plus-label sprites. The board canvas caches its bounding rect and scroll offsets, rounds outgoing pointer coordinates to integers, skips unchanged moves, and reports its viewport for server-side culling.
 - The flag controls keep pending edits visible until their own change is published.
 - Saved notes can be dragged horizontally from their text on touch screens, and a cancelled gesture clears the drag state.
 

@@ -7,7 +7,8 @@
 
 	Also handles:
 	1. Pointer tracking for cursor sharing (onPointerMove)
-	2. Double-click/tap to create notes (ondblclick, passed from parent)
+	2. Viewport reporting for server-side cursor culling (reportViewport)
+	3. Double-click/tap to create notes (ondblclick, passed from parent)
 -->
 <script>
 	// Adapter's `move()` helper sends the direct `{type:'cursor', topic, data}`
@@ -16,10 +17,31 @@
 	// pointermove storms (500-1000Hz on high-poll-rate mice) into at most one
 	// send per repaint. Server picks it up via the cursor extension's
 	// hooks.message dispatch wired in hooks.ws.js (onUnhandled).
-	import { move as moveCursor } from 'svelte-adapter-uws/plugins/cursor/client'
+	import { move as moveCursor, reportViewport } from 'svelte-adapter-uws/plugins/cursor/client'
 
 	let { children, background, topic, ondblclick, noteCount = 0 } = $props()
-	let canvasEl = $state()
+
+	/** @type {HTMLDivElement | undefined} */
+	let canvasEl
+	let rectLeft = 0
+	let rectTop = 0
+	let scrollLeft = 0
+	let scrollTop = 0
+	let viewW = 0
+	let viewH = 0
+	let rectReady = false
+
+	/** @type {string | null} */
+	let lastSentTopic = null
+	let lastSentX = NaN
+	let lastSentY = NaN
+
+	/** @type {string | null} */
+	let lastViewportTopic = null
+	let lastViewportX = NaN
+	let lastViewportY = NaN
+	let lastViewportW = NaN
+	let lastViewportH = NaN
 
 	// The canvas background is a board setting, not a theme token, so the
 	// empty-state hint must contrast with IT rather than inherit the theme's
@@ -35,13 +57,106 @@
 		return luminance > 128 ? 'rgba(0, 0, 0, 0.55)' : 'rgba(255, 255, 255, 0.55)'
 	})
 
+	function syncRect() {
+		if (!canvasEl) return
+		const rect = canvasEl.getBoundingClientRect()
+		rectLeft = rect.left
+		rectTop = rect.top
+		viewW = canvasEl.clientWidth
+		viewH = canvasEl.clientHeight
+		scrollLeft = canvasEl.scrollLeft
+		scrollTop = canvasEl.scrollTop
+		rectReady = true
+	}
+
+	function pushViewport(force = false) {
+		if (!topic || !(viewW > 0 && viewH > 0)) return
+		const x = Math.round(scrollLeft)
+		const y = Math.round(scrollTop)
+		const w = Math.round(viewW)
+		const h = Math.round(viewH)
+		if (
+			!force &&
+			topic === lastViewportTopic &&
+			x === lastViewportX &&
+			y === lastViewportY &&
+			w === lastViewportW &&
+			h === lastViewportH
+		) {
+			return
+		}
+		lastViewportTopic = topic
+		lastViewportX = x
+		lastViewportY = y
+		lastViewportW = w
+		lastViewportH = h
+		reportViewport(topic, { x, y, w, h, zoom: 1 })
+	}
+
+	/** @param {HTMLDivElement} node */
+	function trackCanvas(node) {
+		canvasEl = node
+		syncRect()
+		pushViewport(true)
+
+		const onScroll = () => {
+			scrollLeft = node.scrollLeft
+			scrollTop = node.scrollTop
+			pushViewport()
+		}
+
+		const onLayoutChange = () => {
+			syncRect()
+			pushViewport()
+		}
+
+		node.addEventListener('scroll', onScroll, { passive: true })
+		window.addEventListener('resize', onLayoutChange, { passive: true })
+		window.addEventListener('scroll', onLayoutChange, { passive: true })
+
+		let ro = null
+		if (typeof ResizeObserver !== 'undefined') {
+			ro = new ResizeObserver(onLayoutChange)
+			ro.observe(node)
+		}
+
+		return {
+			destroy() {
+				node.removeEventListener('scroll', onScroll)
+				window.removeEventListener('resize', onLayoutChange)
+				window.removeEventListener('scroll', onLayoutChange)
+				ro?.disconnect()
+				if (canvasEl === node) canvasEl = undefined
+				rectReady = false
+			}
+		}
+	}
+
+	$effect(() => {
+		if (!topic) {
+			lastSentTopic = null
+			lastViewportTopic = null
+			return
+		}
+		if (canvasEl && !rectReady) syncRect()
+		pushViewport(true)
+	})
+
+	function onPointerEnter() {
+		if (!canvasEl) return
+		syncRect()
+	}
+
 	function onPointerMove(e) {
 		if (!canvasEl || !topic) return
-		const rect = canvasEl.getBoundingClientRect()
-		moveCursor(topic, {
-			x: e.clientX - rect.left + canvasEl.scrollLeft,
-			y: e.clientY - rect.top + canvasEl.scrollTop
-		})
+		if (!rectReady) syncRect()
+		const x = Math.round(e.clientX - rectLeft + scrollLeft)
+		const y = Math.round(e.clientY - rectTop + scrollTop)
+		if (topic === lastSentTopic && x === lastSentX && y === lastSentY) return
+		lastSentTopic = topic
+		lastSentX = x
+		lastSentY = y
+		moveCursor(topic, { x, y })
 	}
 </script>
 
@@ -49,11 +164,12 @@
 <!-- touch-manipulation kills double-tap zoom so a double-tap can create a
      note instead of zooming the page (and drops the legacy tap delay). -->
 <div
-	bind:this={canvasEl}
+	use:trackCanvas
 	data-testid="board-canvas"
 	tabindex="-1"
 	class="relative w-full min-h-0 flex-1 overflow-auto touch-manipulation"
 	style:background
+	onpointerenter={onPointerEnter}
 	onpointermove={onPointerMove}
 	{ondblclick}
 >

@@ -139,6 +139,128 @@ test.describe('Presence & Cursors', () => {
 		await ctxB.close();
 	});
 
+	test('fractional DPR avoids per-frame backing-store reallocs and sends integer cursor coords + viewport', { timeout: 60000 }, async ({ browser }) => {
+		const ctxA = await browser.newContext({ deviceScaleFactor: 1.25, viewport: { width: 991, height: 619 } });
+		const ctxB = await browser.newContext({ deviceScaleFactor: 1.25, viewport: { width: 991, height: 619 } });
+		const pageA = await ctxA.newPage();
+		const pageB = await ctxB.newPage();
+		try {
+			const sentFrames = [];
+			const wsPromise = waitForAppWebSocket(pageA, {
+				timeout: 15_000,
+				onOpen(ws) {
+					ws.on('framesent', (frame) => {
+						if (typeof frame.payload === 'string') sentFrames.push(frame.payload);
+					});
+				}
+			});
+
+			await pageA.goto(boardUrl, { waitUntil: 'commit' });
+			await wsPromise;
+			await waitForWS(pageA);
+			await waitForBoardReady(pageA);
+
+			await pageB.goto(boardUrl);
+			await waitForBoardReady(pageB);
+
+			// Wait for both participants to finish managed board participation so
+			// PresenceBar layout and boardTopic are settled before measuring reallocs.
+			for (const p of [pageA, pageB]) {
+				await expect(p.locator('.text-xs.opacity-50').filter({ hasText: /^2 on this board$/ })).toHaveCount(1, { timeout: 15_000 });
+			}
+
+			// Wait for CursorOverlay's first draw to size the canvas to the exact
+			// rounded fractional-DPR backing store (not default 300x150) before spying.
+			const cursorCanvasB = pageB.locator('canvas.absolute.pointer-events-none');
+			await expect(cursorCanvasB).toBeVisible();
+			await expect.poll(() => cursorCanvasB.evaluate((el) => (
+				el.clientWidth > 0 &&
+				el.clientHeight > 0 &&
+				el.width === Math.round(el.clientWidth * window.devicePixelRatio) &&
+				el.height === Math.round(el.clientHeight * window.devicePixelRatio)
+			)), { timeout: 10_000 }).toBe(true);
+
+			await cursorCanvasB.evaluate((el) => {
+				const wDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
+				const hDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'height');
+				el.__reallocs = 0;
+				Object.defineProperty(el, 'width', {
+					get() { return wDesc.get.call(this); },
+					set(v) { el.__reallocs++; wDesc.set.call(this, v); }
+				});
+				Object.defineProperty(el, 'height', {
+					get() { return hDesc.get.call(this); },
+					set(v) { el.__reallocs++; hDesc.set.call(this, v); }
+				});
+			});
+
+			const canvasA = getCanvas(pageA);
+			const boxA = await canvasA.boundingBox();
+			for (let i = 0; i < 12; i++) {
+				await pageA.mouse.move(boxA.x + 120.3 + i * 15.4, boxA.y + 180.7);
+				await pageA.waitForTimeout(40);
+			}
+
+			// Every outgoing cursor frame must carry integer coordinates, and
+			// viewport reports must carry valid integer rects with zoom === 1.
+			await expect.poll(() => {
+				let cursorCount = 0;
+				let viewportCount = 0;
+				for (const raw of sentFrames) {
+					try {
+						const msg = JSON.parse(raw);
+						if (msg.type === 'cursor') cursorCount++;
+						if (msg.type === 'cursor-viewport') viewportCount++;
+					} catch { /* ignore non-JSON frames */ }
+				}
+				return cursorCount > 0 && viewportCount > 0;
+			}, { timeout: 10_000 }).toBe(true);
+
+			const parsedFrames = sentFrames.flatMap((raw) => {
+				try { return [JSON.parse(raw)]; } catch { return []; }
+			});
+			const cursorFrames = parsedFrames.filter((m) => m.type === 'cursor');
+			const viewportFrames = parsedFrames.filter((m) => m.type === 'cursor-viewport');
+			expect(cursorFrames.length).toBeGreaterThan(0);
+			for (const frame of cursorFrames) {
+				expect(Number.isInteger(frame.data?.x)).toBe(true);
+				expect(Number.isInteger(frame.data?.y)).toBe(true);
+			}
+			expect(viewportFrames.length).toBeGreaterThan(0);
+			for (const frame of viewportFrames) {
+				expect(Number.isInteger(frame.rect?.x)).toBe(true);
+				expect(Number.isInteger(frame.rect?.y)).toBe(true);
+				expect(Number.isInteger(frame.rect?.w)).toBe(true);
+				expect(Number.isInteger(frame.rect?.h)).toBe(true);
+				expect(frame.rect.w).toBeGreaterThan(0);
+				expect(frame.rect.h).toBeGreaterThan(0);
+				expect(frame.rect.zoom).toBe(1);
+			}
+
+			// Peer B rendered remote cursor ink with exact rounded fractional-DPR
+			// dimensions and zero backing-store reallocations across all 12 moves.
+			await expect.poll(() => cursorCanvasB.evaluate((el) => {
+				const ctx = el.getContext('2d');
+				const data = ctx.getImageData(0, 0, el.width, el.height).data;
+				for (let i = 3; i < data.length; i += 4) if (data[i] > 0) return true;
+				return false;
+			}), { timeout: 10_000 }).toBe(true);
+
+			const metricsB = await cursorCanvasB.evaluate((el) => ({
+				width: el.width,
+				height: el.height,
+				expectedW: Math.round(el.clientWidth * window.devicePixelRatio),
+				expectedH: Math.round(el.clientHeight * window.devicePixelRatio),
+				reallocs: el.__reallocs
+			}));
+			expect(metricsB.width).toBe(metricsB.expectedW);
+			expect(metricsB.height).toBe(metricsB.expectedH);
+			expect(metricsB.reallocs).toBe(0);
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxB.close()]);
+		}
+	});
+
 	test('board card on home page shows presence badge', async ({ browser }) => {
 		const ctxA = await browser.newContext();
 		const ctxB = await browser.newContext();

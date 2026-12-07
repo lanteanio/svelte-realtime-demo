@@ -33,7 +33,7 @@ async function observeConnections(page) {
 				if (direction === 'out') {
 					if (value.rpc === 'boards/cursors/participateBoard') record.requests.push({ ...value, sequence, at: Date.now() })
 					if (['boards/cursors/joinBoard', 'boards/cursors/leaveBoard'].includes(value.rpc)) record.legacy.push(value.rpc)
-					if (['cursor', 'cursor-snapshot', 'presence-snapshot'].includes(value.type)) record.pluginFrames.push({ ...value, sequence })
+					if (['cursor', 'cursor-snapshot', 'cursor-viewport', 'presence-snapshot'].includes(value.type)) record.pluginFrames.push({ ...value, sequence })
 				} else if (isReply(value)) {
 					record.replies.push({ ...value, sequence })
 				}

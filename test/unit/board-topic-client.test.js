@@ -8,17 +8,21 @@ function component(name) {
 	const source = readFileSync(new URL(`../../src/lib/components/${name}.svelte`, import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	return {
+		source,
+		nodes,
 		initializer(variable, context) {
 			const declaration = nodes.flatMap((node) => node.type === 'VariableDeclaration' ? node.declarations : []).find((node) => node.id.name === variable)
 			assert.ok(declaration, `${name} declares ${variable}`)
 			return vm.runInNewContext(`(${source.slice(declaration.init.start, declaration.init.end)})`, { $derived: (value) => value, ...context })
 		},
-		handler(name, context) {
-			const handler = nodes.find((node) => node.type === 'FunctionDeclaration' && node.id.name === name)
-			assert.ok(handler)
+		functions(names, context) {
 			const scope = vm.createContext(context)
-			vm.runInContext(source.slice(handler.start, handler.end), scope)
-			return scope[name]
+			for (const fnName of names) {
+				const fn = nodes.find((node) => node.type === 'FunctionDeclaration' && node.id.name === fnName)
+				assert.ok(fn, `${name} declares ${fnName}`)
+				vm.runInContext(source.slice(fn.start, fn.end), scope)
+			}
+			return scope
 		}
 	}
 }
@@ -37,41 +41,106 @@ for (const [name, store, plugin] of [['PresenceBar', 'presenceStore', 'presence'
 	})
 }
 
-test('the cursor overlay tolerates the unacknowledged empty store', () => {
-	const cursors = component('CursorOverlay').initializer('cursors', { $cursorStore: undefined, userId: 'self' })
-	assert.equal(cursors.length, 0)
+test('the cursor overlay tolerates the unacknowledged empty store without throwing or cancelling rAF', () => {
+	const overlay = component('CursorOverlay')
+	const subscribeEffect = overlay.nodes.find((node) =>
+		node.type === 'ExpressionStatement' &&
+		node.expression.callee?.name === '$effect' &&
+		overlay.source.slice(node.start, node.end).includes('store.subscribe')
+	)
+	assert.ok(subscribeEffect, 'CursorOverlay subscribes imperatively to cursorStore')
+	const callback = subscribeEffect.expression.arguments[0]
+	let scheduled = 0
+	const empty = {
+		subscribe(fn) {
+			fn(undefined)
+			return () => {}
+		}
+	}
+	const context = {
+		cursorStore: empty,
+		latestCursors: null,
+		selfKey: null,
+		Map,
+		scheduleDraw: () => { scheduled++ }
+	}
+	const cleanup = vm.runInNewContext(`(${overlay.source.slice(callback.start, callback.end)})()`, context)
+	assert.equal(context.latestCursors, null)
+	assert.equal(context.selfKey, null)
+	assert.equal(scheduled, 1)
+	cleanup()
+	assert.equal(context.latestCursors, null)
 })
 
 function canvas() {
 	const moves = []
+	let rectReads = 0
 	const context = {
-		boardId: 'board-id', topic: null,
-		canvasEl: { getBoundingClientRect: () => ({ left: 10, top: 20 }), scrollLeft: 30, scrollTop: 40 },
+		boardId: 'board-id',
+		topic: null,
+		canvasEl: {
+			getBoundingClientRect: () => {
+				rectReads++
+				return { left: 10, top: 20 }
+			},
+			clientWidth: 800,
+			clientHeight: 600,
+			scrollLeft: 30,
+			scrollTop: 40
+		},
+		rectLeft: 0,
+		rectTop: 0,
+		scrollLeft: 0,
+		scrollTop: 0,
+		viewW: 0,
+		viewH: 0,
+		rectReady: false,
+		lastSentTopic: null,
+		lastSentX: NaN,
+		lastSentY: NaN,
+		Math,
 		moveCursor: (topic, position) => moves.push({ topic, position })
 	}
-	const fire = component('Canvas').handler('onPointerMove', context)
-	return { context, moves, fire: () => fire({ clientX: 110, clientY: 220 }) }
+	const scope = component('Canvas').functions(['syncRect', 'onPointerMove'], context)
+	return {
+		context: scope,
+		moves,
+		get rectReads() { return rectReads },
+		fire: (clientX = 110, clientY = 220) => scope.onPointerMove({ clientX, clientY })
+	}
 }
 
 test('the board canvas sends nothing before participation is acknowledged', () => {
 	const c = canvas()
 	c.fire()
 	assert.equal(c.moves.length, 0)
+	assert.equal(c.rectReads, 0)
 })
 
-test('the board canvas sends the current resolved topic through route changes', () => {
+test('the board canvas sends the current resolved topic through route changes with cached rect, integer rounding, and dedup', () => {
 	const c = canvas()
 	c.context.topic = '@t/acme/board:first'
-	c.fire()
+	c.fire(110.4, 220.6)
+	assert.equal(c.moves.length, 1)
 	assert.equal(c.moves[0].topic, c.context.topic)
 	assert.equal(c.moves[0].position.x, 130)
-	assert.equal(c.moves[0].position.y, 240)
-	c.context.topic = null
-	c.fire()
+	assert.equal(c.moves[0].position.y, 241)
+	assert.equal(c.rectReads, 1)
+
+	// Sub-pixel jitter rounding to the same integer coords does not re-read layout or resend.
+	c.fire(110.2, 220.8)
 	assert.equal(c.moves.length, 1)
+	assert.equal(c.rectReads, 1)
+
+	c.context.topic = null
+	c.fire(120, 230)
+	assert.equal(c.moves.length, 1)
+
 	c.context.topic = '@t/acme/board:second'
-	c.fire()
+	c.fire(110.4, 220.6)
+	assert.equal(c.moves.length, 2)
 	assert.equal(c.moves[1].topic, c.context.topic)
+	assert.equal(c.rectReads, 1)
 })
 
 test('a retained participant topic stays unavailable until a fresh attach is connected', () => {
