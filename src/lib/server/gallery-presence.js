@@ -15,7 +15,20 @@ local forgotten = redis.call('EXISTS', KEYS[5])
 if forgotten == 1 then redis.call('PEXPIRE', KEYS[5], 90000) end
 if forgotten == 0 and profile ~= '' and ARGV[4] ~= generation
     and not redis.call('ZSCORE', KEYS[3], worker) then
-  return {2, generation}
+  -- A pending first write may have crossed an unrelated erasure. Only
+  -- accept it when every rotation since its observed generation is known.
+  local cursor = generation
+  local verified = false
+  for _, record in ipairs(redis.call('LRANGE', KEYS[7], 0, 31)) do
+    local ok, step = pcall(cjson.decode, record)
+    if not ok or type(step) ~= 'table' or type(step[1]) ~= 'string'
+        or type(step[3]) ~= 'string' or #step[3] ~= 40 or type(step[4]) ~= 'number'
+        or step[2] ~= cursor or now - step[4] >= 45000 or now < step[4] then break end
+    if step[3] == redis.sha1hex(step[1] .. ':' .. user) then break end
+    cursor = step[1]
+    if cursor == ARGV[4] then verified = true; break end
+  end
+  if not verified then return {2, generation} end
 end
 if profile ~= '' and forgotten == 0 then
   redis.call('ZADD', KEYS[3], expires, worker)
@@ -62,6 +75,15 @@ return 1
 `
 
 const FORGET = `
+local previous = redis.call('GET', KEYS[6])
+if previous then
+  local t = redis.call('TIME')
+  local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+  local record = {previous, ARGV[2], redis.sha1hex(previous .. ':' .. ARGV[1]), now}
+  redis.call('LPUSH', KEYS[7], cjson.encode(record))
+  redis.call('LTRIM', KEYS[7], 0, 31)
+  redis.call('PEXPIRE', KEYS[7], 45000)
+end
 redis.call('SET', KEYS[5], '1', 'PX', 90000)
 redis.call('SET', KEYS[6], ARGV[2])
 redis.call('DEL', KEYS[3])
@@ -73,7 +95,7 @@ return removed
 
 export function createGalleryPresence({ redis, countBoard, now = () => performance.now() }) {
 	const db = redis.redis
-	if (!db.writeGalleryMember) db.defineCommand('writeGalleryMember', { numberOfKeys: 6, lua: WRITE_MEMBER })
+	if (!db.writeGalleryMember) db.defineCommand('writeGalleryMember', { numberOfKeys: 7, lua: WRITE_MEMBER })
 	const worker = crypto.randomUUID()
 	const base = redis.key('gallery:{presence}:')
 	const online = base + 'online'
@@ -99,7 +121,7 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 	let lastWarning = -Infinity
 
 	function keys(id) {
-		return [online, profileKey(id), base + 'owners:' + id, versionKey, base + 'forgot:' + id, base + 'generation']
+		return [online, profileKey(id), base + 'owners:' + id, versionKey, base + 'forgot:' + id, base + 'generation', base + 'rotations']
 	}
 
 	function open(ws) {
@@ -322,7 +344,7 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 				entry.profile = ''
 			}
 			const generation = crypto.randomUUID()
-			return db.eval(FORGET, 6, ...keys(id), id, generation).then(removed => {
+			return db.eval(FORGET, 7, ...keys(id), id, generation).then(removed => {
 				currentGeneration = generation
 				return removed
 			})

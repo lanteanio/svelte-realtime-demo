@@ -67,6 +67,10 @@ test.describe('forget me ends the session', () => {
 				expect(await session(redis, cookie)).toEqual({ hash: 0, slot: null })
 
 				// Another visitor keeps its socket and its session.
+				if (stranger.ws.readyState === WebSocket.CLOSED) {
+					const { code, reason } = await stranger.closed
+					throw new Error(`The other visitor's connection closed with ${code}: ${reason}`)
+				}
 				expect(stranger.ws.readyState).toBe(WebSocket.OPEN)
 				await expect(callRpc(stranger.ws, 'demos/chaos/myChaosState', [])).resolves.toMatchObject({ id: expect.any(String) })
 				expect((await session(redis, strangerCookie)).hash).toBe(1)

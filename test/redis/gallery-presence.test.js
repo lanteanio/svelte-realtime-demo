@@ -85,6 +85,7 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	second.close(c)
 	await second.refresh()
 	assert.deepEqual(await second.initial('recipients'), [])
+
 	assert.equal(await second.initial('online'), 0)
 
 	// A crashed worker's final index and profile may both expire before
@@ -117,4 +118,36 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	assert.deepEqual(closed.at(-1), [delayedId, 1012, 'presence_reconnect'])
 	await second.refresh()
 	assert.deepEqual(await second.initial('recipients'), [])
+
+	// First writes queued before a rotation are safe only when the history
+	// proves this identity was never erased. No session cookie is required.
+	const incoming = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
+	for (const identity of incoming) first.open(socket(identity))
+	for (const identity of [crypto.randomUUID(), incoming[1], crypto.randomUUID()]) {
+		await second.purgeUser(null, identity)
+	}
+	await redis.redis.del(redis.key('gallery:{presence}:forgot:' + incoming[1]))
+	const before = closed.length
+	await first.refresh()
+	await second.refresh()
+	assert.deepEqual(closed.slice(before), [[incoming[1], 1012, 'presence_reconnect']])
+	assert.deepEqual((await second.initial('recipients')).map(p => p.id).sort(), [incoming[0], incoming[2]].sort())
+
+	const waiting = crypto.randomUUID()
+	first.open(socket(waiting))
+	for (let i = 0; i < 33; i++) await second.purgeUser(null, crypto.randomUUID())
+	const history = redis.key('gallery:{presence}:rotations')
+	assert.equal(await redis.redis.llen(history), 32)
+	await first.refresh()
+	assert.deepEqual(closed.at(-1), [waiting, 1012, 'presence_reconnect'])
+
+	const tooOld = crypto.randomUUID()
+	first.open(socket(tooOld))
+	await second.purgeUser(null, crypto.randomUUID())
+	const step = JSON.parse(await redis.redis.lindex(history, 0))
+	step[3] -= 46000
+	await redis.redis.lset(history, 0, JSON.stringify(step))
+	await second.purgeUser(null, crypto.randomUUID())
+	await first.refresh()
+	assert.deepEqual(closed.at(-1), [tooOld, 1012, 'presence_reconnect'])
 })
