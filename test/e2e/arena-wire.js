@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test'
 import { isAppWebSocket } from './helpers.js'
 
 // Observe the production binary path without changing negotiated capabilities.
@@ -55,6 +56,17 @@ export function watchArena(page) {
 		})
 	})
 	return record
+}
+
+// The own dot is visible at world centre before the initial sync applies.
+// Read both coordinates in one browser turn so a new spawn cannot split them.
+export async function waitForSpawn(page, wire) {
+	await expect.poll(() => wire.ownSpawn, { message: 'join reply missing own position', timeout: 15_000 }).not.toBeNull()
+	const spot = wire.ownSpawn
+	await expect.poll(() => page.getByTestId('arena-me').evaluate(node => ({
+		x: Number(node.dataset.x), y: Number(node.dataset.y)
+	})), { message: 'own dot never reached its reported spawn', timeout: 15_000 }).toEqual(spot)
+	return spot
 }
 
 export async function location(page, kind) {

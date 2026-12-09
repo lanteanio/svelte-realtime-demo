@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage, waitForWS, watchWire } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
 import { countWebSocketMessages, sampleRemoteMotion } from './arena-motion.js'
+import { watchArena, waitForSpawn } from './arena-wire.js'
 
 // A `border` class paints nothing if its colour is transparent, so asking
 // whether an element HAS a border class answers a different question from
@@ -145,6 +146,7 @@ test.describe('/demos/arena', () => {
 	// entity is - so drawing it is half the job and pinning that it tracks the
 	// camera is the other half.
 	test('the minimap draws the camera interest circle, and it tracks the camera rather than the entity', async ({ page }) => {
+		const wire = watchArena(page)
 		await open(page)
 		const circle = page.getByTestId('arena-minimap-interest')
 		const mapMe = page.getByTestId('arena-minimap-me')
@@ -156,7 +158,7 @@ test.describe('/demos/arena', () => {
 		// Derive the map's scale from the page rather than restating the
 		// 2400x1600 -> 180x120 numbers here. A test carrying its own copy of
 		// them agrees with a resized map that has silently become wrong.
-		const world = await position(page)
+		const world = await waitForSpawn(page, wire)
 		const me0 = await attrs(mapMe, 'cx', 'cy')
 		const scale = me0.cx / world.x
 		expect(scale, 'could not derive the minimap scale from the page').toBeGreaterThan(0)

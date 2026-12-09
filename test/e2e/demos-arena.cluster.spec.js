@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
-import { watchArena } from './arena-wire.js'
+import { watchArena, waitForSpawn } from './arena-wire.js'
 import { waitForWS } from './helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -29,17 +29,10 @@ async function x(page) {
 	return Number(await page.getByTestId('arena-me').getAttribute('data-x'))
 }
 
-// Aim at the position in the join reply. Reading x and y in separate
-// browser turns can combine the placeholder x with the joined y.
 async function openJoined(page, origin) {
 	const wire = watchArena(page)
 	await openAt(page, origin)
-	await expect.poll(() => wire.ownSpawn, { message: 'join reply missing own position', timeout: 15_000 }).not.toBeNull()
-	const spot = wire.ownSpawn
-	await expect.poll(() => page.getByTestId('arena-me').evaluate(node => ({
-		x: Number(node.dataset.x), y: Number(node.dataset.y)
-	})), { message: 'own dot never reached its reported spawn', timeout: 15_000 }).toEqual(spot)
-	return spot
+	return waitForSpawn(page, wire)
 }
 
 async function camera(page) {
