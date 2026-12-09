@@ -224,6 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The navbar reports when online presence is unavailable and restores the count on the same connection after Redis admission recovers. Board readiness checks wait for the connected canvas independently of that count.
+- The replay pause test now checks for changes after the pause takes effect while another visitor continues to receive events.
 - The field performance browser test checks an idle navigation and a measured interaction separately, so a qualifying click on a slower machine is counted correctly.
 
 - Large-board arrangement tests now verify that PostgreSQL inserted all 331 notes before opening the board, so a cached empty snapshot cannot hide the fixture.
