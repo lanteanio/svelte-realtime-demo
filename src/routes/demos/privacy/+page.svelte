@@ -10,6 +10,7 @@
 <script>
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount } from 'svelte'
+	import { status } from 'svelte-adapter-uws/client'
 	import { submitMood, roundInfo, rawMood, privateMood, inviteCompanions } from '$live/demos/privacy'
 
 	let { data } = $props()
@@ -17,27 +18,25 @@
 	const me = $derived(visitor.current ?? data.identity)
 
 	let raw = $state(/** @type {{ sum: number, n: number, avg: number } | undefined} */ (undefined))
-	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number, released: boolean } | undefined} */ (undefined))
-
-	$effect(() => {
-		const offs = [
-			rawMood.round.subscribe((v) => { raw = v ?? undefined }),
-			privateMood.round.subscribe((v) => { protectedState = v ?? undefined })
-		]
-		return () => { for (const off of offs) off() }
-	})
+	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number, released?: boolean } | undefined} */ (undefined))
 
 	let round = $state(/** @type {{ roundId: number, distinct: number, k: number, everPublished: boolean, resetInSeconds: number } | null} */ (null))
 	let lastError = $state('')
 	let submitting = $state(false)
 	let submittedScore = $state(/** @type {number | null} */ (null))
+	let connected = false
+	let connection = 0
 
 	async function refreshRound() {
+		if (!connected) return
+		const requestConnection = connection
 		try {
-			round = await roundInfo()
+			const info = await roundInfo()
+			if (requestConnection !== connection) return
+			round = info
 			tickedReset = round.resetInSeconds
 		} catch (err) {
-			lastError = err?.message ?? String(err)
+			if (requestConnection === connection) lastError = err?.message ?? String(err)
 		}
 	}
 
@@ -49,12 +48,35 @@
 	let tickedReset = $state(/** @type {number | null} */ (null))
 
 	onMount(() => {
-		refreshRound()
+		const offRaw = rawMood.round.subscribe(v => { raw = v ?? undefined })
+		// Subscribing may synchronously replay a cached value from an earlier
+		// visit. Wait for this socket's delivery before pairing it with roundInfo.
+		const offProtected = privateMood.round.subscribe(v => {
+			if (connected) protectedState = v ?? undefined
+		})
+		const offStatus = status.subscribe(next => {
+			// A hidden tab can suspend a still-live socket.
+			const open = next === 'open' || next === 'suspended'
+			if (connected === open) return
+			connected = open
+			connection++
+			if (connected) void refreshRound()
+			else {
+				round = null
+				protectedState = undefined
+				tickedReset = null
+			}
+		})
 		const poll = setInterval(refreshRound, 5000)
 		const tick = setInterval(() => {
 			if (tickedReset !== null && tickedReset > 0) tickedReset -= 1
 		}, 1000)
 		return () => {
+			connected = false
+			connection++
+			offStatus()
+			offRaw()
+			offProtected()
 			clearInterval(poll)
 			clearInterval(tick)
 		}
@@ -228,7 +250,8 @@
 					<span class="text-xs opacity-50">k = 3, Laplace noise</span>
 				</div>
 				<div data-testid="pv-protected-value-area">
-					{#if protectedState?.released === true}
+					<!-- Older workers serve three fields and confirm release through their own round RPC. -->
+					{#if protectedState && (protectedState.released === true || (protectedState.released === undefined && round?.everPublished === true))}
 						<p class="text-4xl font-bold tabular-nums" data-testid="pv-protected-value">{fmt(protectedState.avg)}</p>
 						<!-- "noisy average of a noisy N submissions" parsed as a
 						     typo and buried the actual point: the COUNT is noised
