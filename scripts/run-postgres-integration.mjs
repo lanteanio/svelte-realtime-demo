@@ -2,11 +2,10 @@ import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { readdir } from 'node:fs/promises'
+import { postgresImage } from './test-images.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const name = `srd-undo-postgres-${process.pid}-${Date.now()}`
-const image = process.env.TEST_POSTGRES_IMAGE
-	|| 'postgres:17-alpine@sha256:5a6fcbc5d93831991d2386fa634509b3c49a1ac5ffb70c13c2322840f821d7e7'
 let child
 let interrupted = false
 for (const signal of ['SIGINT', 'SIGTERM']) {
@@ -38,7 +37,7 @@ try {
 	// Docker allocates the loopback port, avoiding a probe-then-bind race.
 	await run('docker', ['run', '--detach', '--rm', '--name', name,
 		'--label', 'srdemo.test=note-undo', '--publish', '127.0.0.1::5432',
-		'--env', 'POSTGRES_PASSWORD=test', '--env', 'POSTGRES_DB=stickynotes', image], { capture: true })
+		'--env', 'POSTGRES_PASSWORD=test', '--env', 'POSTGRES_DB=stickynotes', postgresImage], { capture: true })
 	const address = await run('docker', ['port', name, '5432/tcp'], { capture: true })
 	if (!/^127\.0\.0\.1:\d+$/.test(address)) throw new Error(`Unexpected PostgreSQL address: ${address}`)
 	let ready = false

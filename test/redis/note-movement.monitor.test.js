@@ -52,11 +52,21 @@ test('transient shared movement performs zero replay writes and settles final po
 
 	let evalsha = 0
 	let measuredBoard = null
+	let lastMarker
 	const monitor = await monitorClient.monitor()
 	monitor.on('monitor', (_time, args) => {
+		if (args[0]?.toLowerCase() === 'echo') lastMarker = args[1]
 		if (measuredBoard && args[0]?.toLowerCase() === 'evalsha' && args.some(arg => String(arg).includes(measuredBoard))) evalsha++
 	})
 	t.after(() => { monitor.disconnect() })
+
+	// MONITOR delivers on a separate socket. An answered replay read can
+	// still have its Lua command queued for delivery to this observer.
+	async function drainMonitor() {
+		const marker = crypto.randomUUID()
+		await redis.echo(marker)
+		await waitFor(() => lastMarker === marker)
+	}
 
 	for (const writerTenant of [null, 'acme']) {
 		const board = `movement-${crypto.randomUUID()}-${writerTenant ?? 'public'}`
@@ -83,12 +93,13 @@ test('transient shared movement performs zero replay writes and settles final po
 		for (const subscription of moveSubs) subscription.events.length = 0
 		workerPublishes = 0
 		unsequenced.length = 0
+		await drainMonitor()
 		evalsha = 0
 
 		await writer.call('notes/transient', board, { note_id: 'note', x: 100, y: 200 })
 		await writer.call('notes/transient', board, { note_id: 'note', x: 110, y: 220 })
 		await waitFor(() => workerPublishes === 6)
-		await sleep(40)
+		await drainMonitor()
 		assert.equal(evalsha, 0, 'transient drags perform zero Redis replay writes on all scopes')
 		assert.equal(unsequenced.length, 6, 'every active scope receives both unsequenced live deltas')
 		assert.ok(unsequenced.every(call => call.topic.endsWith(movesTopicFor(board))))
@@ -125,10 +136,11 @@ test('transient shared movement performs zero replay writes and settles final po
 	assert.equal(await env.platform.replay.seq(`@t/acme/${soloTopic}`), 0, 'inactive acme scope gets no replay writes')
 	assert.equal(await env.platform.replay.seq(`@t/globex/${soloTopic}`), 0, 'inactive globex scope gets no replay writes')
 	workerPublishes = 0
+	await drainMonitor()
 	evalsha = 0
 	await pubWriter.call('notes/transient', soloBoard, { note_id: 'note', x: 12, y: 34 })
 	await waitFor(() => workerPublishes === 1)
-	await sleep(40)
+	await drainMonitor()
 	assert.equal(evalsha, 0, 'solo public transient move writes zero replay entries and publishes once')
 	await pubWriter.call('notes/settle', soloBoard, { note_id: 'note', x: 12, y: 34 })
 	await waitFor(() => workerPublishes === 2 && evalsha === 1)

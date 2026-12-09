@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { selectOrphans } from './orphan-sweep.mjs'
 import { startProjectReplicas } from './e2e-topology.mjs'
+import { postgresImage, redisImage } from './test-images.mjs'
 import { SESSION_SOURCE_CAPACITY } from '../src/lib/server/session-admission.js'
 
 const tier = process.argv[2]
@@ -43,10 +44,6 @@ const outputDir = `${TEST_RESULTS}/srd-build-${suffix}`
 // on a file that is about to be released. Retrying is the difference between
 // reclaiming the tree now and leaving it for the next run's startup sweep.
 const REMOVE_TREE = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }
-const postgresImage = process.env.TEST_POSTGRES_IMAGE
-	|| 'postgres:17-alpine@sha256:5a6fcbc5d93831991d2386fa634509b3c49a1ac5ffb70c13c2322840f821d7e7'
-const redisImage = process.env.TEST_REDIS_IMAGE
-	|| 'redis:7-alpine@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7'
 const reservedPorts = new Set()
 const postgresPort = await freePort()
 const redisPort = await freePort()
