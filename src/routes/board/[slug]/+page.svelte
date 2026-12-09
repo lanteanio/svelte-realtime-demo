@@ -426,11 +426,69 @@
 		return state.promise
 	}
 
-	// --- Z-ordering ---
-	// Clicking a note brings it to the front by setting z_index = max + 1.
+	function handleEdit(noteId, fields) {
+		return editNote(boardId, noteId, fields).catch(error => reportNoteError(error?.message ?? 'Could not update the note'))
+	}
+
 	function bringToFront(noteId) {
-		const maxZ = Math.max(0, ...($notesStore ?? []).map(n => n.z_index ?? 0))
-		focusNote(boardId, noteId, maxZ + 1)
+		let otherMax = -Infinity
+		let current
+		for (const item of $notesStore ?? []) {
+			const z = item.z_index ?? 0
+			if (item.note_id === noteId) current = z
+			else otherMax = Math.max(otherMax, z)
+		}
+		if (current !== undefined && current <= otherMax) focusNote(boardId, noteId, Math.max(0, otherMax) + 1)
+	}
+
+	let viewport = $state.raw(null)
+	function setViewport(bounds) { viewport = bounds }
+	const cullNotes = $derived(($notesStore?.length ?? 0) > 100)
+	// Preserve the scroll range while the farthest notes are unmounted.
+	const extent = $derived.by(() => {
+		let x = 0, y = 0
+		if (!cullNotes) return { x, y }
+		for (const note of $notesStore) {
+			x = Math.max(x, note.x)
+			y = Math.max(y, note.y)
+		}
+		return { x, y }
+	})
+
+	function inViewport(x, y) {
+		if (!cullNotes) return true
+		if (!viewport) return false
+		// 256px of overscan plus room for the card on the leading edges.
+		return x >= viewport.x - 512 && x <= viewport.x + viewport.w + 256
+			&& y >= viewport.y - 512 && y <= viewport.y + viewport.h + 256
+	}
+
+	// Mount an offscreen Tab stop before moving focus. The browser then scrolls
+	// the focused control into view, just as it does on a small board.
+	let keyboardTarget = $state(null)
+	async function handleBoardTab(event) {
+		if (!cullNotes || event.key !== 'Tab' || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return
+		const canvas = event.currentTarget
+		const note = event.target.closest('[data-note-id]')
+		let index = 0
+		if (note) {
+			const controls = note.querySelectorAll('textarea, button')
+			if (event.shiftKey ? event.target !== note : event.target !== controls[controls.length - 1]) return
+			index = $notesStore.findIndex(item => item.note_id === note.dataset.noteId) + (event.shiftKey ? -1 : 1)
+		} else if (event.target !== canvas || event.shiftKey) return
+
+		const next = $notesStore[index]
+		if (!next) return
+		const selector = `[data-note-id="${next.note_id}"]`
+		if (canvas.querySelector(selector)) return
+		event.preventDefault()
+		keyboardTarget = next.note_id
+		await tick()
+		const mounted = canvas.querySelector(selector)
+		const controls = mounted?.querySelectorAll('textarea, button')
+		const target = event.shiftKey && controls?.length ? controls[controls.length - 1] : mounted
+		target?.focus()
+		keyboardTarget = null
 	}
 
 	// --- Arrangement feedback ---
@@ -525,20 +583,28 @@
 		background={$settingsStore?.background ?? '#f5f5f4'}
 		ondblclick={handleCanvasDoubleClick}
 		topic={boardTopic}
+		onviewport={setViewport}
+		onkeydown={handleBoardTab}
 		noteCount={($notesStore?.length ?? 0) + (draft ? 1 : 0)}
 	>
+		{#if cullNotes}
+			<div aria-hidden="true" class="pointer-events-none absolute w-52 h-60" style:left="{extent.x}px" style:top="{extent.y}px"></div>
+		{/if}
 		{#each $notesStore ?? [] as note (note.note_id)}
-			{@const pos = localPositions.get(note.note_id) ?? livePositions.get(note.note_id)}
+			{@const local = localPositions.get(note.note_id)}
+			{@const pos = local ?? livePositions.get(note.note_id)}
 			<StickyNote
 				{note}
 				x={pos ? pos.x : note.x}
 				y={pos ? pos.y : note.y}
 				zIndex={note.z_index ?? 0}
-				onMove={(x, y) => handleMove(note.note_id, x, y)}
-				onMoveEnd={(x, y) => { void handleMoveEnd(note.note_id, x, y) }}
-				onEdit={(fields) => editNote(boardId, note.note_id, fields).catch(error => reportNoteError(error?.message ?? 'Could not update the note'))}
-				onDelete={() => handleDelete(note.note_id)}
-				onFocus={() => bringToFront(note.note_id)}
+				movingRemotely={!local && !!pos}
+				visible={keyboardTarget === note.note_id || inViewport(pos?.x ?? note.x, pos?.y ?? note.y)}
+				onMove={handleMove}
+				onMoveEnd={handleMoveEnd}
+				onEdit={handleEdit}
+				onDelete={handleDelete}
+				onFocus={bringToFront}
 			/>
 		{/each}
 

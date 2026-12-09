@@ -8,12 +8,19 @@ export function isBoardUndoShortcut(event) {
 
 /** Update once immediately, then while a deadline is live through its expiry. */
 export function startUndoCountdown(deadlines, update) {
-	const end = deadlines.reduce((latest, value) => Math.max(latest, value), 0)
 	let timer
 	function tick() {
 		const now = Date.now()
 		update(now)
-		if (now < end) timer = setTimeout(tick, Math.min(250, end - now))
+		const shown = deadlines.find(deadline => deadline > now)
+		if (shown === undefined) return
+		const nextSecond = (shown - now) % 1000 || 1000
+		// Hidden receipts can expire between two ticks of the visible one.
+		let delay = nextSecond
+		for (const deadline of deadlines) {
+			if (deadline > now) delay = Math.min(delay, deadline - now)
+		}
+		timer = setTimeout(tick, delay)
 	}
 	tick()
 	return () => clearTimeout(timer)

@@ -19,7 +19,7 @@
 	// hooks.message dispatch wired in hooks.ws.js (onUnhandled).
 	import { move as moveCursor, reportViewport } from 'svelte-adapter-uws/plugins/cursor/client'
 
-	let { children, background, topic, ondblclick, noteCount = 0 } = $props()
+	let { children, background, topic, ondblclick, onkeydown, onviewport, noteCount = 0 } = $props()
 
 	/** @type {HTMLDivElement | undefined} */
 	let canvasEl
@@ -70,7 +70,7 @@
 	}
 
 	function pushViewport(force = false) {
-		if (!topic || !(viewW > 0 && viewH > 0)) return
+		if (!(viewW > 0 && viewH > 0)) return
 		const x = Math.round(scrollLeft)
 		const y = Math.round(scrollTop)
 		const w = Math.round(viewW)
@@ -90,7 +90,8 @@
 		lastViewportY = y
 		lastViewportW = w
 		lastViewportH = h
-		reportViewport(topic, { x, y, w, h, zoom: 1 })
+		onviewport?.({ x, y, w, h })
+		if (topic) reportViewport(topic, { x, y, w, h, zoom: 1 })
 	}
 
 	/** @param {HTMLDivElement} node */
@@ -160,18 +161,21 @@
 	}
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<!-- touch-manipulation kills double-tap zoom so a double-tap can create a
-     note instead of zooming the page (and drops the legacy tap delay). -->
+<!-- A large canvas is a keyboard scroll stop so offscreen notes remain reachable.
+     touch-manipulation lets a double-tap create a note without zooming the page. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	use:trackCanvas
 	data-testid="board-canvas"
-	tabindex="-1"
+	role="region"
+	aria-label="Board canvas"
+	tabindex={noteCount > 100 ? 0 : -1}
 	class="relative w-full min-h-0 flex-1 overflow-auto touch-manipulation"
 	style:background
 	onpointerenter={onPointerEnter}
 	onpointermove={onPointerMove}
 	{ondblclick}
+	{onkeydown}
 >
 	{#if noteCount === 0}
 		<div class="absolute inset-0 flex items-center justify-center pointer-events-none">

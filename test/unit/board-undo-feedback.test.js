@@ -51,13 +51,14 @@ test('undo countdown is idle without a live deadline and stops exactly at the la
 	}
 	const now = Date.now()
 	const updates = []
-	startUndoCountdown([now + 250, now + 510], (value) => updates.push(value))
+	startUndoCountdown([now + 2250, now + 2510], (value) => updates.push(value))
 	t.mock.timers.tick(250)
-	t.mock.timers.tick(250)
-	t.mock.timers.tick(10)
-	assert.deepEqual(updates, [now, now + 250, now + 500, now + 510])
+	t.mock.timers.tick(1000)
+	t.mock.timers.tick(1000)
+	t.mock.timers.tick(260)
+	assert.deepEqual(updates, [now, now + 250, now + 1250, now + 2250, now + 2510])
 	t.mock.timers.tick(10_000)
-	assert.equal(updates.length, 4)
+	assert.equal(updates.length, 5)
 })
 
 test('disposing or replacing undo deadlines cancels the previous countdown', (t) => {

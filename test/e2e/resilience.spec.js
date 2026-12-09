@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import pg from 'pg'
+import { notePosition as renderedPosition } from './board-helpers.js'
 import { createBoard, createNote, getNotes, waitForBoardReady, waitForWS } from './helpers.js'
 
 const execFileAsync = promisify(execFile)
@@ -33,29 +34,25 @@ test.describe.serial('Local dependency resilience', () => {
 		await createNote(page, 250, 220)
 		await expect(getNotes(page).first()).toBeVisible()
 
-		// Prime the per-note move cache, then prove that position is durable before
-		// taking PostgreSQL away. The outage move can therefore use the hot path.
-		const primedPosition = await dragNote(page, 40, 30)
+		// Finishing a drag persists the row and evicts its move cache entry.
+		// Keep the pointer held so this exercises buffering on a warm note.
+		const note = getNotes(page).first()
+		const box = await note.boundingBox()
+		const start = await notePosition(note)
+		const x = box.x + 30, y = box.y + 30
+		await page.mouse.move(x, y)
+		await page.mouse.down()
+		await page.mouse.move(x + 40, y + 30, { steps: 4 })
 		const slug = boardPath.split('/').filter(Boolean).at(-1)
-		await waitForDurablePosition(slug, primedPosition)
+		await waitForDurablePosition(slug, { x: start.x + 40, y: start.y + 30 })
 
 		let stopped = false
-		let outagePosition
+		const outagePosition = { x: start.x + 160, y: start.y + 110 }
 		try {
-			// The move cache evicts a clean entry after 10s idle. Refresh it right
-			// before the outage so that idle timer cannot expire during the stop and
-			// (unbounded) down-status polling and force the outage move onto the
-			// cold, Postgres-dependent ownership path.
-			const rewarmPosition = await dragNote(page, 20, 15)
-			await waitForDurablePosition(slug, rewarmPosition)
-
 			await stopContainer(harness.postgresContainer)
 			stopped = true
-
-			// Issue the buffered move while the cache entry is still warm, before the
-			// slow readiness polling below can age it past the eviction TTL.
-			outagePosition = await dragNote(page, 120, 80)
-			expect(outagePosition).not.toEqual(rewarmPosition)
+			await page.mouse.move(x + 160, y + 110, { steps: 8 })
+			await expect.poll(() => notePosition(note)).toEqual(outagePosition)
 
 			await waitForDependencyStatus(request, 'postgres', 'down')
 
@@ -73,6 +70,7 @@ test.describe.serial('Local dependency resilience', () => {
 		await waitForDependencyStatus(request, 'postgres', 'ok')
 		await waitForOverallReadiness(request, 'ok')
 		await waitForDurablePosition(slug, outagePosition)
+		await page.mouse.up()
 
 		await page.reload()
 		await waitForBoardReady(page)
@@ -220,27 +218,9 @@ async function waitForOverallReadiness(request, expected) {
 	}).toBe(expected)
 }
 
-async function dragNote(page, dx, dy) {
-	const note = getNotes(page).first()
-	const box = await note.boundingBox()
-	if (!box) throw new Error('Cannot drag a note without a bounding box')
-	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-	await page.mouse.down()
-	await page.mouse.move(
-		box.x + box.width / 2 + dx,
-		box.y + box.height / 2 + dy,
-		{ steps: 8 }
-	)
-	await page.mouse.up()
-	await page.waitForTimeout(750)
-	return notePosition(note)
-}
-
 async function notePosition(note) {
-	return note.evaluate((element) => ({
-		x: Number.parseInt(element.style.left, 10),
-		y: Number.parseInt(element.style.top, 10)
-	}))
+	const { left, top } = await renderedPosition(note)
+	return { x: left, y: top }
 }
 
 function positionKey(position) {

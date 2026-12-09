@@ -95,12 +95,16 @@ export async function dragNote(page, note, dx, dy) {
 }
 
 export async function notePosition(note) {
-	return note.evaluate((element) => ({
-		left: Number.parseInt(element.style.left, 10),
-		top: Number.parseInt(element.style.top, 10),
-		z: Number.parseInt(element.style.zIndex, 10) || 0,
-		background: element.style.background
-	}))
+	return note.evaluate((element) => {
+		const transform = getComputedStyle(element).transform
+		const matrix = new DOMMatrix(transform === 'none' ? undefined : transform)
+		return {
+			left: Number.parseFloat(element.style.left) + matrix.m41,
+			top: Number.parseFloat(element.style.top) + matrix.m42,
+			z: Number.parseInt(element.style.zIndex, 10) || 0,
+			background: element.style.background
+		}
+	})
 }
 
 export async function positions(page) {

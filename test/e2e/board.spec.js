@@ -26,12 +26,13 @@ import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 test.describe.configure({ mode: 'serial' })
 
 function watchFinishCalls(page) {
-	const calls = { sent: 0, completed: 0 }
+	const calls = { sent: 0, completed: 0, focused: 0 }
 	page.on('websocket', socket => {
 		const finishCalls = new Set()
 		socket.on('framesent', frame => {
 			try {
 				const message = JSON.parse(frame.payload)
+				if (message.rpc === 'boards/notes/focusNote') calls.focused++
 				if (message.rpc === 'boards/notes/finishNoteMove') {
 					finishCalls.add(message.id)
 					calls.sent++
@@ -117,6 +118,78 @@ test.describe('/board/[slug]', () => {
 		await page.reload()
 		await expect(boardCanvas(page)).toBeVisible()
 		await expect(boardNotes(page)).toHaveCount(0)
+	})
+
+	test('large boards keep the active note mounted and scroll to distant notes', async ({ page }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable local PostgreSQL harness')
+		const path = await createFreshBoard(page, `Large board ${Date.now()}`)
+		const url = new URL(process.env.DATABASE_URL)
+		expect(['127.0.0.1', 'localhost', '[::1]']).toContain(url.hostname)
+		const db = new pg.Pool({ connectionString: url.href })
+		try {
+			await db.query(`
+				INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner, created_at)
+				SELECT board_id, 'Grid note ' || i || CASE WHEN i = 1 THEN repeat(' long text', 150) ELSE '' END,
+				       50 + (CASE WHEN i = 1 THEN 15 ELSE i % 16 END) * 250,
+				       50 + (CASE WHEN i = 1 THEN 7 ELSE i / 16 END) * 250,
+				       '#fef08a', 'Visitor', i, capacity_owner, now() + i * interval '1 millisecond'
+				FROM board, generate_series(0, 127) i WHERE slug = $1
+			`, [path.split('/').at(-1)])
+			await page.goto('/')
+			await openBoard(page, path)
+			const canvas = boardCanvas(page)
+			const first = boardNotes(page).filter({ has: page.getByText('Grid note 0', { exact: true }) })
+			const last = noteWithText(page, 'Grid note 127')
+			await expect(first).toHaveCount(1)
+			await expect(last).toHaveCount(0)
+
+			const second = boardNotes(page).filter({ hasText: 'Grid note 1 long text' })
+			await expect(second).toHaveCount(0)
+			await first.getByRole('button', { name: 'Delete note' }).focus()
+			await page.keyboard.press('Tab')
+			await expect(second).toBeFocused()
+			await expect(second).toBeInViewport()
+			await page.keyboard.press('Shift+Tab')
+			await expect(first.getByRole('button', { name: 'Delete note' })).toBeFocused()
+			await expect(first).toBeInViewport()
+
+			await first.focus()
+			await first.press('F2')
+			const editor = page.getByRole('textbox', { name: 'Edit note text' })
+			await expect(editor).toBeFocused()
+			await canvas.evaluate(node => node.scrollTo(node.scrollWidth, node.scrollHeight))
+			await expect(last).toBeInViewport()
+			await expect(editor).toBeFocused()
+			await editor.blur()
+			await expect(editor).toHaveCount(0)
+			await expect(first).toHaveCount(0)
+
+			await last.focus()
+			await canvas.evaluate(node => node.scrollTo(0, 0))
+			await expect(first).toBeInViewport()
+			await expect(last).toBeFocused()
+			await last.blur()
+			await expect(last).toHaveCount(0)
+
+			const box = await first.boundingBox()
+			await page.mouse.move(box.x + 30, box.y + 30)
+			await page.mouse.down()
+			await page.mouse.move(box.x + 85, box.y + 63, { steps: 4 })
+			await expect.poll(() => first.evaluate(node => [node.style.left, node.style.top,
+				new DOMMatrixReadOnly(getComputedStyle(node).transform).m41])).toEqual(['50px', '50px', 55])
+			const scroll = await canvas.evaluate(node => {
+				node.scrollTo(node.scrollWidth, node.scrollHeight)
+				return { x: node.scrollLeft, y: node.scrollTop }
+			})
+			await expect(last).toBeInViewport()
+			await expect(first).toHaveCount(1)
+			await page.mouse.up()
+			await expect.poll(() => first.evaluate(node => [node.style.left, node.style.top, node.style.transform]))
+				.toEqual([`${105 + scroll.x}px`, `${83 + scroll.y}px`, ''])
+		} finally {
+			try { await db.query('DELETE FROM board WHERE slug = $1', [path.split('/').at(-1)]) }
+			finally { await db.end() }
+		}
 	})
 
 	test('note CRUD, color, focus z-order, drag, activity, and persistence have real outcomes', async ({ page }) => {
@@ -266,6 +339,7 @@ test.describe('/board/[slug]', () => {
 	})
 
 	test('all four arrangement actions produce bounded deterministic layouts and the menu closes', async ({ page }) => {
+		const calls = watchFinishCalls(page)
 		await createFreshBoard(page, `Board arrange ${Date.now()}`)
 		const a = await createNoteAt(page, 100, 120)
 		await editNote(a, 'Arrange A')
@@ -284,8 +358,12 @@ test.describe('/board/[slug]', () => {
 		])
 		await expect(activityTicker(page)).toContainText('rearranged the board')
 
+		const before = { ...calls }
 		await noteWithText(page, 'Arrange C').click({ force: true })
-		await expect.poll(async () => (await notePosition(noteWithText(page, 'Arrange C'))).z).toBeGreaterThan(2)
+		await expect.poll(() => calls.completed).toBeGreaterThan(before.completed)
+		expect(calls.focused).toBe(before.focused)
+		await noteWithText(page, 'Arrange A').click({ force: true })
+		await expect.poll(async () => (await notePosition(noteWithText(page, 'Arrange A'))).z).toBeGreaterThan(2)
 		await clickFabAction(page, 'Tidy z-order')
 		await expect.poll(() => positions(page)).toEqual([
 			{ left: 40, top: 40, z: 0 },

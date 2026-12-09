@@ -140,16 +140,14 @@ test.describe.serial('Note Operations', () => {
 		await waitForBoardReady(page);
 
 		// Create a second note
-		await createNote(page, 250, 250);
+		await createNote(page, 40, 40);
 		expect(await getNotes(page).count()).toBe(2);
 
 		// Click the first note - it should get a higher z-index
 		const firstNote = getNotes(page).first();
-		const zBefore = await firstNote.evaluate((el) => parseInt(el.style.zIndex) || 0);
+		const secondZ = await getNotes(page).nth(1).evaluate((el) => Number(el.style.zIndex));
 		await firstNote.click();
-		await page.waitForTimeout(500);
-		const zAfter = await firstNote.evaluate((el) => parseInt(el.style.zIndex) || 0);
-		expect(zAfter).toBeGreaterThanOrEqual(zBefore);
+		await expect.poll(() => firstNote.evaluate((el) => Number(el.style.zIndex))).toBeGreaterThan(secondZ);
 	});
 
 	test('delete a note', async ({ page }) => {

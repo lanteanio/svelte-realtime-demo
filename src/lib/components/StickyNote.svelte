@@ -14,16 +14,22 @@
 	publishes events to all connected clients.
 -->
 <script>
-	import { tick } from 'svelte'
+	import { onDestroy, tick } from 'svelte'
 	import { Palette, X } from 'lucide-svelte'
-	let { note, x = note.x, y = note.y, zIndex = 1, onMove, onMoveEnd, onEdit, onDelete, onFocus } = $props()
+	let { note, x = note.x, y = note.y, zIndex = 1, visible = true, movingRemotely = false, onMove, onMoveEnd, onEdit, onDelete, onFocus } = $props()
 	let dragging = $state(false)
 	let editing = $state(false)
 	let editValue = $state('')
 	let originalContent = ''
 	let surface = $state()
 	let showColors = $state(false)
-	let offset = $state({ x: 0, y: 0 })
+	let hasFocus = $state(false)
+	let anchorX = $state(0)
+	let anchorY = $state(0)
+	const left = $derived(dragging ? anchorX : movingRemotely ? note.x : x)
+	const top = $derived(dragging ? anchorY : movingRemotely ? note.y : y)
+	let offsetX = 0
+	let offsetY = 0
 
 	const NOTE_COLORS = ['#fef08a', '#bbf7d0', '#bfdbfe', '#fbcfe8', '#fed7aa', '#e9d5ff']
 
@@ -42,45 +48,81 @@
 	// monitor, 120Hz on a 120Hz monitor) which keeps us well clear of
 	// the pressure floor. Same pattern Canvas uses for cursor capture.
 
-	let pendingMove = null
-	let lastMove = null
-	let moveRafScheduled = false
+	let moveFrame = null
+	let lastX = 0, lastY = 0
+	let clientX = 0, clientY = 0
+	let pointerId = null
+	let scrollArea
+	let scrollX = 0, scrollY = 0
 
 	function flushMove() {
-		moveRafScheduled = false
-		if (!pendingMove) return
-		const { x, y } = pendingMove
-		pendingMove = null
-		onMove(x, y)
+		moveFrame = null
+		const nextX = Math.round(clientX - offsetX + scrollX)
+		const nextY = Math.round(clientY - offsetY + scrollY)
+		if (nextX === lastX && nextY === lastY) return
+		lastX = nextX
+		lastY = nextY
+		onMove(note.note_id, lastX, lastY)
 	}
 
+	function scheduleMove() {
+		if (moveFrame === null) moveFrame = requestAnimationFrame(flushMove)
+	}
+
+	function readScroll() {
+		scrollX = scrollArea.scrollLeft
+		scrollY = scrollArea.scrollTop
+	}
+
+	function onScroll() {
+		readScroll()
+		scheduleMove()
+	}
+
+	function stopTracking() {
+		scrollArea?.removeEventListener('scroll', onScroll)
+		if (moveFrame !== null) cancelAnimationFrame(moveFrame)
+		moveFrame = null
+	}
+
+	onDestroy(stopTracking)
+
 	function onPointerDown(e) {
-		if (editing) return
-		onFocus()
+		if (editing || dragging) return
+		onFocus(note.note_id)
+		anchorX = lastX = x
+		anchorY = lastY = y
+		scrollArea = e.currentTarget.parentElement
+		clientX = e.clientX
+		clientY = e.clientY
+		readScroll()
+		offsetX = clientX - x + scrollX
+		offsetY = clientY - y + scrollY
+		scrollArea.addEventListener('scroll', onScroll, { passive: true })
+		pointerId = e.pointerId
 		dragging = true
-		offset = { x: e.clientX - x, y: e.clientY - y }
-		lastMove = { x, y }
-		e.currentTarget.setPointerCapture(e.pointerId)
+		e.currentTarget.setPointerCapture(pointerId)
 	}
 
 	function onPointerMove(e) {
-		if (!dragging) return
-		lastMove = { x: e.clientX - offset.x, y: e.clientY - offset.y }
-		pendingMove = lastMove
-		if (!moveRafScheduled) {
-			moveRafScheduled = true
-			requestAnimationFrame(flushMove)
-		}
+		if (!dragging || e.pointerId !== pointerId) return
+		clientX = e.clientX
+		clientY = e.clientY
+		scheduleMove()
 	}
 
-	function finishDrag() {
-		if (!dragging) return
+	function finishDrag(e) {
+		if (!dragging || e.pointerId !== pointerId) return
+		stopTracking()
+		readScroll()
+		if (e.type === 'pointerup') {
+			clientX = e.clientX
+			clientY = e.clientY
+		}
+		flushMove()
 		dragging = false
-		// Flush any pending move so the final landing position lands
-		// on the server even if termination races the rAF callback.
-		if (pendingMove) flushMove()
-		const final = lastMove ?? { x, y }
-		onMoveEnd?.(final.x, final.y)
+		pointerId = null
+		onMoveEnd?.(note.note_id, lastX, lastY)
 	}
 
 	// --- Edit handling ---
@@ -115,7 +157,7 @@
 	function stopEditing(save) {
 		if (!editing) return
 		editing = false
-		if (save && editValue.trim() && editValue !== originalContent) onEdit({ content: editValue })
+		if (save && editValue.trim() && editValue !== originalContent) onEdit(note.note_id, { content: editValue })
 	}
 
 	async function onEditorKey(e) {
@@ -151,8 +193,8 @@
 		e.preventDefault()
 		const nextX = Math.max(0, x + dx)
 		const nextY = Math.max(0, y + dy)
-		onMove(nextX, nextY)
-		onMoveEnd?.(nextX, nextY)
+		onMove(note.note_id, nextX, nextY)
+		onMoveEnd?.(note.note_id, nextX, nextY)
 	}
 
 	// Close the color picker when clicking anywhere else.
@@ -164,14 +206,18 @@
 	})
 </script>
 
+{#if visible || dragging || editing || hasFocus}
 <!-- The group is a focus stop for keyboard editing and moving the whole note. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	bind:this={surface}
 	class="absolute w-52 min-h-36 max-h-60 rounded-lg shadow-md shadow-black/20 select-none border border-black/15
 				 transition-shadow hover:shadow-lg hover:shadow-black/30 group flex flex-col text-black touch-none"
-	style:left="{x}px"
-	style:top="{y}px"
+	style:left="{left}px"
+	style:top="{top}px"
+	style:transform={dragging || movingRemotely ? `translate3d(${x - left}px, ${y - top}px, 0)` : undefined}
+	style:will-change={dragging || movingRemotely ? 'transform' : undefined}
+	style:contain="layout style"
 	style:background={note.color}
 	style:cursor={editing ? 'auto' : dragging ? 'grabbing' : 'grab'}
 	style:z-index={dragging ? 999 : zIndex}
@@ -179,6 +225,9 @@
 	role="group"
 	aria-label="Sticky note"
 	data-testid="board-note"
+	data-note-id={note.note_id}
+	onfocusin={() => { hasFocus = true }}
+	onfocusout={(event) => { hasFocus = event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget) }}
 	onpointerdown={onPointerDown}
 	onpointermove={onPointerMove}
 	onpointerup={finishDrag}
@@ -222,7 +271,7 @@
 		<button
 			type="button"
 			class="w-6 h-6 flex items-center justify-center rounded-full text-black/60 hover:text-black hover:bg-black/10 transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-			onclick={() => onDelete()}
+			onclick={() => onDelete(note.note_id)}
 			aria-label="Delete note"
 		><X size={14} /></button>
 	</div>
@@ -237,9 +286,10 @@
 					class="w-6 h-6 rounded-full border-2 hover:scale-125 transition-transform pointer-coarse:w-11 pointer-coarse:h-11 {note.color === c ? 'border-black/30' : 'border-black/10'}"
 					style:background={c}
 					aria-label="Set color to {c}"
-					onclick={() => { onEdit({ color: c }); showColors = false }}
+					onclick={() => { onEdit(note.note_id, { color: c }); showColors = false }}
 				></button>
 			{/each}
 		</div>
 	{/if}
 </div>
+{/if}

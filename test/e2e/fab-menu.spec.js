@@ -200,13 +200,25 @@ test.describe('FAB arrangements on a large board', () => {
 		}
 	}
 
-	const storedPositions = async (slug) => new Set((await query(`
+	const storedPositions = (slug) => query(`
 		SELECT n.x, n.y FROM note AS n JOIN board AS b ON b.board_id = n.board_id WHERE b.slug = $1
-	`, [slug])).map((note) => `${note.x},${note.y}`)).size;
+	`, [slug]);
 
-	const shownPositions = (page) => getNotes(page).evaluateAll((notes) =>
-		new Set(notes.map((note) => `${note.style.left},${note.style.top}`)).size
-	);
+	async function verifyRenderedPositions(page, positions) {
+		const seen = new Set();
+		const canvas = page.getByTestId('board-canvas');
+		for (const { x, y } of positions) {
+			const key = `${x},${y}`;
+			if (seen.has(key)) continue;
+			await canvas.evaluate((node, point) => node.scrollTo(point.x, point.y), { x, y });
+			await expect.poll(async () => {
+				const visible = await getNotes(page).evaluateAll(notes => notes.map(note =>
+					`${parseFloat(note.style.left)},${parseFloat(note.style.top)}`));
+				for (const position of visible) seen.add(position);
+				return seen.has(key);
+			}, { message: `note at ${key}` }).toBe(true);
+		}
+	}
 
 	for (const label of ['Re-arrange by color', 'Group by author']) {
 		test(`${label} gives every note a place of its own`, async ({ page }) => {
@@ -218,8 +230,9 @@ test.describe('FAB arrangements on a large board', () => {
 				await clickFabAction(page, label);
 				// Seeded on one spot, so a distinct position per note is the layout
 				// having been written: an arrangement that fails writes nothing.
-				await expect.poll(() => storedPositions(slug), { timeout: 15_000, message: 'stored positions' }).toBe(BULK + AUTHORS);
-				await expect.poll(() => shownPositions(page), { timeout: 15_000, message: 'positions on the page' }).toBe(BULK + AUTHORS);
+				await expect.poll(async () => new Set((await storedPositions(slug)).map(({ x, y }) => `${x},${y}`)).size,
+					{ timeout: 15_000, message: 'stored positions' }).toBe(BULK + AUTHORS);
+				await verifyRenderedPositions(page, await storedPositions(slug));
 				await expect(page.getByTestId('arrange-error')).toHaveCount(0);
 				expect(pageErrors).toEqual([]);
 			});

@@ -429,6 +429,7 @@ test('Canvas drops $state from canvasEl, tracks geometry/viewport without wsStat
 	assert.equal(source.includes('wsStatus'), false, 'Canvas must not bypass board participation via wsStatus')
 
 	const reported = []
+	const viewports = []
 	const moves = []
 	const windowListeners = new Map()
 	const nodeListeners = new Map()
@@ -448,6 +449,7 @@ test('Canvas drops $state from canvasEl, tracks geometry/viewport without wsStat
 
 	const scope = vm.createContext({
 		topic: 'board:alpha',
+		onviewport: (bounds) => viewports.push({ ...bounds }),
 		canvasEl: undefined,
 		rectLeft: 0,
 		rectTop: 0,
@@ -513,6 +515,10 @@ test('Canvas drops $state from canvasEl, tracks geometry/viewport without wsStat
 	scope.topic = null
 	runTopicEffect()
 	const beforeReconnectReports = reported.length
+	domNode.scrollLeft = 430
+	nodeListeners.get('scroll')()
+	assert.deepEqual(viewports.at(-1), { x: 430, y: 90, w: 1280, h: 768 })
+	assert.equal(reported.length, beforeReconnectReports)
 	scope.topic = 'board:alpha'
 	runTopicEffect()
 	assert.equal(reported.length, beforeReconnectReports + 1, 'reconnect re-reports viewport once acknowledged')

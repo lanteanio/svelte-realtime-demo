@@ -223,7 +223,13 @@ test.describe('Collaborative deletion undo', () => {
 			await expect(callRpc(owner, 'boards/notes/undoNoteDeletion', [board.board_id, receipt.token])).resolves.toMatchObject({ note_id: note.note_id, content: 'Keep this' })
 			await expect(callRpc(owner, 'boards/notes/undoNoteDeletion', [board.board_id, receipt.token])).rejects.toThrow('CONFLICT')
 			const expired = await callRpc(owner, 'boards/notes/deleteNote', [board.board_id, note.note_id])
-			await page.waitForTimeout(expired.remainingMs + 100)
+			const pending = () => callRpc(owner, 'boards/notes/pendingNoteDeletions', [board.board_id])
+			await expect(pending()).resolves.toContainEqual(expect.objectContaining({ token: expired.token }))
+			expect(expired.remainingMs).toBeGreaterThan(0)
+			expect(expired.remainingMs).toBeLessThanOrEqual(30_000)
+			await page.waitForTimeout(expired.remainingMs)
+			// PostgreSQL owns expiry and can run on a different clock from the browser.
+			await expect.poll(pending, { timeout: 5000 }).toEqual([])
 			await expect(callRpc(owner, 'boards/notes/undoNoteDeletion', [board.board_id, expired.token])).rejects.toThrow('CONFLICT')
 			await expect(callRpc(owner, 'boards/notes/pendingNoteDeletions', [board.board_id])).resolves.toEqual([])
 		} finally {
