@@ -50,11 +50,10 @@ import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { leader, redis, registry } from '$lib/server/redis'
 import { metrics } from '$lib/server/metrics'
-import { createNotificationQueue } from '$lib/server/notification-queue'
+import { createNotificationQueue, NOTIFICATION_ACTIVITY_KEY as ACTIVITY_KEY, NOTIFICATION_ACTIVITY_CAP as ACTIVITY_CAP } from '$lib/server/notification-queue'
 import { publishToEveryScope } from '$lib/server/tenants'
 
 const PUSH_TIMEOUT_MS = 8000
-const ACTIVITY_CAP = 50
 const MAX_TEXT_LEN = 200
 const MAX_SCHEDULE_SEC = 120
 // Identities are UUIDs (src/lib/server/identity-session.js), so anything
@@ -98,7 +97,6 @@ function publicFailure(err) {
 }
 
 const SCHEDULED_KEY = 'demos:notifications:scheduled'
-const ACTIVITY_KEY = 'demos:notifications:activity'
 
 let queue = null
 function scheduledQueue() {
@@ -194,7 +192,7 @@ async function deliveryPath(toUserId) {
  * Returns a flat object the sender's RPC can render in its outcome
  * banner without re-throwing.
  */
-async function deliverPush(entry, ctx, recordOutcome = appendActivity) {
+async function deliverPush(entry, ctx) {
 	const { id, fromUserName, fromUserColor, toUserId, toUserName, text } = entry
 	const path = await deliveryPath(toUserId)
 	try {
@@ -205,7 +203,7 @@ async function deliverPush(entry, ctx, recordOutcome = appendActivity) {
 			{ timeoutMs: PUSH_TIMEOUT_MS }
 		)
 		const ack = reply?.ack === 'dismiss' ? 'dismiss' : 'ok'
-		await recordOutcome({
+		await appendActivity({
 			id: crypto.randomUUID(),
 			ts: Date.now(),
 			kind: ack === 'dismiss' ? 'dismissed' : 'delivered',
@@ -220,7 +218,7 @@ async function deliverPush(entry, ctx, recordOutcome = appendActivity) {
 	} catch (err) {
 		const failure = publicFailure(err)
 		deliveryFailures.inc({ outcome: failure.kind })
-		await recordOutcome({
+		await appendActivity({
 			id: crypto.randomUUID(),
 			ts: Date.now(),
 			kind: failure.kind,
@@ -400,8 +398,8 @@ export const recentActivity = live.stream(
  *
  * Taking is at most once. If Redis runs the take but its reply is lost,
  * or the worker stops before announcing the entries, as many as one batch
- * can disappear without a push or deletion event. Reloading the page
- * reconciles it with the shared queue.
+ * can miss the push and live events. The activity loader still reads the
+ * fired receipt that Redis committed with removal from the shared queue.
  *
  * Single-flight; cluster-singleton via configureCron({ leader }) wired
  * in src/hooks.ws.js init.
@@ -409,30 +407,25 @@ export const recentActivity = live.stream(
 export const tickScheduler = live.cron('* * * * * *', TOPICS.demoNotificationsScheduled, async (ctx) => {
 	// An entry a concurrent cancel removed first is not returned here, so
 	// its 'deleted' is the cancel's to publish.
-	const due = await scheduledQueue().takeDue(Date.now())
-	await Promise.all(due.map(async (entry) => {
+	const instance = (leader.instanceId ?? 'local').slice(0, 8)
+	let due
+	try {
+		due = await scheduledQueue().takeDue(Date.now(), undefined, instance)
+	} catch {
+		// The driver error may include notification payloads. A lost reply
+		// cannot establish whether the claim committed; only a reply permits dispatch.
+		throw new Error('Could not claim due notifications')
+	}
+	for (const id of due.removed) announce(TOPICS.demoNotificationsScheduled, 'deleted', { id })
+	for (const row of due.evicted) if (row?.id) announce(TOPICS.demoNotificationsActivity, 'deleted', { id: row.id })
+	for (const receipt of due.receipts) announce(TOPICS.demoNotificationsActivity, 'created', receipt)
+	for (const entry of due.entries) deliverPush(entry, ctx).catch(() => {})
+
+	function announce(topic, event, data) {
 		try {
-			publishToEveryScope(ctx, TOPICS.demoNotificationsScheduled, 'deleted', { id: entry.id })
+			publishToEveryScope(ctx, topic, event, data)
 		} catch {
-			console.error('[notifications] Could not announce a fired notification')
+			console.error('[notifications] Could not announce a claimed notification')
 		}
-		const announced = appendActivity({
-			id: crypto.randomUUID(),
-			ts: Date.now(),
-			kind: 'fired',
-			pushId: entry.id,
-			fromUserName: entry.fromUserName,
-			toUserName: entry.toUserName,
-			text: entry.text
-		}, ctx).catch(() => {
-			// Redis errors can include the command arguments and notification text.
-			console.error('[notifications] Could not record a fired notification')
-		})
-		// Start the push now. Its outcome belongs after this entry's fired row.
-		deliverPush(entry, ctx, async (outcome, context) => {
-			await announced
-			await appendActivity(outcome, context)
-		}).catch(() => {})
-		await announced
-	}))
+	}
 })

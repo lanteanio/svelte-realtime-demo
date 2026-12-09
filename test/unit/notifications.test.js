@@ -12,11 +12,18 @@ async function handlers() {
 	let cancelled = null
 	let purged = []
 	let failedActivityWrites = 0
+	let claimError
 	// The queue's own bounds are exercised against real Redis in
 	// test/redis/notification-queue.test.js; here it only records calls.
 	const queue = {
 		enqueue: async entry => { calls.queued.push(entry); return enqueueOutcome },
-		takeDue: async () => { const due = dueEntries; dueEntries = []; return due },
+		takeDue: async () => {
+			if (claimError) throw claimError
+			const entries = dueEntries
+			dueEntries = []
+			const receipts = entries.map(({ id }) => ({ id: 'fired:' + id, pushId: id, kind: 'fired' }))
+			return { removed: entries.map(entry => entry.id), entries, receipts, evicted: entries.length ? [{ id: 'old' }] : [] }
+		},
 		cancel: async () => cancelled,
 		purge: async () => purged,
 		list: async () => []
@@ -32,7 +39,7 @@ async function handlers() {
 		push: async (...args) => { calls.pushes.push(args); if (pushError) throw pushError; return pushResult }
 	})
 	const deps = {
-		live, LiveError,
+		live, LiveError, ACTIVITY_KEY: 'activity', ACTIVITY_CAP: 50,
 		TOPICS: { demoNotificationsScheduled: 'scheduled', demoNotificationsActivity: 'activity' },
 		leader: { instanceId: 'worker-one' },
 		registry: { instanceId: 'worker-one', lookup: async id => { calls.lookups.push(id); return { instanceId: 'worker-one' } } },
@@ -80,6 +87,7 @@ async function handlers() {
 		failPush: error => { pushError = error },
 		refuseEnqueue: outcome => { enqueueOutcome = outcome },
 		due: entries => { dueEntries = entries },
+		failClaim: error => { claimError = error },
 		cancelReturns: entry => { cancelled = entry },
 		purgeReturns: entries => { purged = entries },
 		delayActivity: gate => { activityGate = gate },
@@ -175,7 +183,9 @@ test('the scheduler fires what the queue hands it as due', async () => {
 			['globex', 'scheduled', 'deleted', { id: entry.id }]
 		]
 	)
-	assert.equal(h.calls.activity[0].kind, 'fired')
+	assert.deepEqual(h.calls.published.filter(([topic]) => topic === 'activity').slice(0, 2).map(([topic, event, data]) => [topic, event, data]), [
+		['activity', 'deleted', { id: 'old' }], ['activity', 'created', { id: 'fired:' + entry.id, pushId: entry.id, kind: 'fired' }]
+	])
 	await new Promise(resolve => setImmediate(resolve))
 	assert.equal(h.calls.pushes[0][0].userId, h.args.recipientId)
 })
@@ -232,7 +242,7 @@ test('the largest entry validated input can build fits the queue entry limit', a
 	assert.ok(bytes <= NOTIFICATION_QUEUE_LIMITS.entryBytes, `${bytes} bytes`)
 })
 
-test('a failed activity write for one due entry does not strand the other due entries', async () => {
+test('a failed outcome write for one claimed entry does not strand the other due pushes', async () => {
 	const h = await handlers()
 	const ids = ['c1111111-1111-4111-8111-111111111111', 'c2222222-2222-4222-8222-222222222222', 'c3333333-3333-4333-8333-333333333333']
 	h.due(ids.map((id) => scheduled(id)))
@@ -274,7 +284,7 @@ test('cancel and purge announce what the queue removed', async () => {
 	])
 })
 
-test('a slow activity write does not delay the other due pushes', async () => {
+test('a slow outcome write does not delay the other claimed pushes', async () => {
 	const h = await handlers()
 	const entries = Array.from({ length: 3 }, () => scheduled(crypto.randomUUID()))
 	h.due(entries)
@@ -284,7 +294,7 @@ test('a slow activity write does not delay the other due pushes', async () => {
 	try {
 		await new Promise(resolve => setImmediate(resolve))
 		assert.equal(h.calls.pushes.length, entries.length)
-		assert.deepEqual(h.calls.activity.map(row => row.kind), ['fired', 'fired', 'fired'])
+		assert.equal(h.calls.published.filter(([topic, event, row]) => topic === 'activity' && event === 'created' && row.kind === 'fired').length, entries.length)
 		assert.deepEqual(h.calls.published.filter(([topic]) => topic === 'scheduled').map(([, , data]) => data.id), entries.map(item => item.id))
 	} finally {
 		release()
@@ -294,14 +304,12 @@ test('a slow activity write does not delay the other due pushes', async () => {
 	assert.equal(h.calls.activity.filter(row => row.kind === 'delivered').length, entries.length)
 })
 
-test('activity-write diagnostics omit notification text and Redis command arguments', async (t) => {
+test('a failed claim dispatches nothing and diagnostics omit Redis arguments', async () => {
 	const h = await handlers()
 	const marker = 'private text from the Redis command'
-	const failed = Object.assign(new Error(marker), { command: { name: 'lpush', args: [marker] } })
-	const logged = t.mock.method(console, 'error', () => {})
 	h.due([scheduled(crypto.randomUUID())])
-	h.failActivityWrites(1, failed)
-	await h.module.tickScheduler(h.ctx)
-	assert.equal(logged.mock.callCount(), 1)
-	assert.deepEqual(logged.mock.calls[0].arguments, ['[notifications] Could not record a fired notification'])
+	h.failClaim(Object.assign(new Error(marker), { command: { name: 'eval', args: [marker] } }))
+	await assert.rejects(h.module.tickScheduler(h.ctx), { message: 'Could not claim due notifications' })
+	assert.deepEqual(h.calls.pushes, [])
+	assert.deepEqual(h.calls.published, [])
 })

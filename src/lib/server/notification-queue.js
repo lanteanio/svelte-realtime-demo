@@ -18,6 +18,9 @@
  * No `$lib` imports: the Redis integration suite runs this module directly.
  */
 
+export const NOTIFICATION_ACTIVITY_KEY = 'demos:notifications:activity'
+export const NOTIFICATION_ACTIVITY_CAP = 50
+
 export const NOTIFICATION_QUEUE_LIMITS = Object.freeze({
 	/** Pending entries across every sender. */
 	entries: 200,
@@ -44,14 +47,17 @@ export const NOTIFICATION_QUEUE_LIMITS = Object.freeze({
 // an entry deleted outside these scripts frees its slot when its id is
 // next removed.
 const REMOVE = `
-local function remove(id)
+local function release(id)
 	redis.call('ZREM', KEYS[2], id)
 	local sender = redis.call('HGET', KEYS[4], id)
 	if sender then
 		redis.call('HDEL', KEYS[4], id)
 		if redis.call('HINCRBY', KEYS[3], sender, -1) <= 0 then redis.call('HDEL', KEYS[3], sender) end
 	end
+end
+local function remove(id)
 	local raw = redis.call('HGET', KEYS[1], id)
+	release(id)
 	if raw then redis.call('HDEL', KEYS[1], id) end
 	return raw
 end
@@ -70,16 +76,72 @@ for i = 1, 4 do redis.call('EXPIRE', KEYS[i], ARGV[7]) end
 return 'OK'
 `
 
-// ARGV: now (ms), limit. Once the index is empty nothing indexed is
-// pending, so whatever is left in the other three keys is dropped.
-export const TAKE_DUE = `${REMOVE}
-local out = {}
-for _, id in ipairs(redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', ARGV[1], 'LIMIT', 0, ARGV[2])) do
-	local raw = remove(id)
-	if raw then table.insert(out, raw) end
+// Redis scripts are atomic with respect to other clients, but a runtime
+// error does not roll back earlier writes. Check types, sender counts and
+// every receipt before touching either the queue or its shared activity list.
+export const TAKE_DUE = String.raw`${REMOVE}
+local types = {'hash', 'zset', 'hash', 'hash', 'list'}
+for i, expected in ipairs(types) do
+	local actual = redis.call('TYPE', KEYS[i]).ok
+	if actual ~= 'none' and actual ~= expected then return redis.error_reply('Unexpected notification storage type') end
+end
+
+-- Older queue rows can contain a lone escaped UTF-16 surrogate. JavaScript
+-- accepts those rows; Redis cjson requires a pair. Repair only lone surrogates
+-- in the display receipt and return the original JSON for the actual push.
+local function decodeEntry(raw)
+	local ok, entry = pcall(cjson.decode, raw)
+	if ok then return entry end
+	local repaired = raw:gsub([=[\(.)]=], function(c)
+		if c == [=[\]=] then return [=[\u005c]=] end
+		return [=[\]=] .. c
+	end)
+	repaired = repaired:gsub([=[\u[dD][89aAbB]%x%x\u[dD][c-fC-F]%x%x]=], function(pair)
+		return cjson.decode('"' .. pair .. '"')
+	end)
+	repaired = repaired:gsub([=[\u[dD][89a-fA-F]%x%x]=], [=[\ufffd]=])
+	ok, entry = pcall(cjson.decode, repaired)
+	if ok then return entry end
+end
+
+local ids = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', ARGV[1], 'LIMIT', 0, ARGV[2])
+local entries, receipts = {}, {}
+for _, id in ipairs(ids) do
+	local sender = redis.call('HGET', KEYS[4], id)
+	if sender then
+		local count = redis.call('HGET', KEYS[3], sender)
+		if count and (#count > 15 or not count:match('^[1-9]%d*$')) then
+			return redis.error_reply('Invalid notification sender count')
+		end
+	end
+	if redis.call('HSTRLEN', KEYS[1], id) <= tonumber(ARGV[5]) then
+		local raw = redis.call('HGET', KEYS[1], id)
+		local row = raw and decodeEntry(raw)
+		-- cjson can decode non-finite numbers that JSON.parse refuses; its
+		-- encoder rejects them anywhere in the row, before we issue a receipt.
+		if type(row) == 'table' and row.id == id and pcall(cjson.encode, row)
+			and type(row.fromUserName) == 'string'
+			and type(row.toUserId) == 'string' and type(row.toUserName) == 'string' and type(row.text) == 'string' then
+			local receipt = cjson.encode({id = 'fired:' .. id, ts = tonumber(ARGV[1]), kind = 'fired',
+				pushId = id, fromUserName = row.fromUserName, toUserName = row.toUserName, text = row.text, instance = ARGV[3]})
+			table.insert(entries, raw)
+			table.insert(receipts, receipt)
+		end
+	end
+end
+
+local evicted = {}
+if #receipts > 0 then
+	redis.call('LPUSH', KEYS[5], unpack(receipts))
+	evicted = redis.call('LRANGE', KEYS[5], ARGV[4], -1)
+	redis.call('LTRIM', KEYS[5], 0, tonumber(ARGV[4]) - 1)
+end
+for _, id in ipairs(ids) do
+	release(id)
+	redis.call('HDEL', KEYS[1], id)
 end
 if redis.call('ZCARD', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1], KEYS[3], KEYS[4]) end
-return out
+return {ids, entries, receipts, evicted}
 `
 
 // ARGV: id.
@@ -133,7 +195,7 @@ function parseAll(raws) {
  * @param {import('ioredis').Redis} client
  * @param {string} [prefix]
  */
-export function createNotificationQueue(client, prefix = 'demos:notifications:scheduled', limits = NOTIFICATION_QUEUE_LIMITS) {
+export function createNotificationQueue(client, prefix = 'demos:notifications:scheduled', limits = NOTIFICATION_QUEUE_LIMITS, activityKey = NOTIFICATION_ACTIVITY_KEY) {
 	const keys = [prefix, `${prefix}:due`, `${prefix}:senders`, `${prefix}:owners`]
 	const run = (script, ...args) => client.eval(script, keys.length, ...keys, ...args)
 	return {
@@ -146,9 +208,13 @@ export function createNotificationQueue(client, prefix = 'demos:notifications:sc
 			if (Buffer.byteLength(raw) > limits.entryBytes) return 'ENTRY_TOO_LARGE'
 			return run(ENQUEUE, entry.id, raw, entry.fromUserId, entry.fireAt, limits.entries, limits.perSender, limits.ttlSeconds)
 		},
-		/** Remove and return up to `limit` entries whose fireAt has passed. */
-		async takeDue(now = Date.now(), limit = limits.batch) {
-			return parseAll(await run(TAKE_DUE, now, limit))
+		/** Claim a bounded batch and record its fired receipts in the same Redis script. */
+		async takeDue(now = Date.now(), limit = limits.batch, instance = 'local') {
+			const batch = Math.max(0, Math.min(limits.batch, Math.trunc(limit)))
+			const [removed, entries, receipts, evicted] = /** @type {string[][]} */ (await client.eval(
+				TAKE_DUE, 5, ...keys, activityKey, now, batch, instance, NOTIFICATION_ACTIVITY_CAP, limits.entryBytes
+			))
+			return { removed, entries: parseAll(entries), receipts: parseAll(receipts), evicted: parseAll(evicted) }
 		},
 		/** Pending slots, serialized payload bytes and time past the earliest deadline. */
 		async stats(now = Date.now()) {

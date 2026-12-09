@@ -399,6 +399,7 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent activity ({activityList.length})</h2>
 			<p class="text-xs opacity-70" data-testid="activity-wiring-note">
+				A fired entry records the scheduler claiming a due notification. A later outcome shows whether the recipient replied.
 				Each entry names the worker that handled that step, and marks how
 				the push reached its recipient. Those are two different pieces of
 				cluster machinery. Differing worker ids on a schedule and its
