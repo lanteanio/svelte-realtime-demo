@@ -50,7 +50,9 @@ if [ "$FAIL_SMOKE" = 1 ] && [ ! -f "$PWD/smoke-failed" ]; then
 fi
 `, { mode: 0o755 })
 			const run = spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; test "$(command -v docker)" = "$PWD/bin/docker" && test "$(command -v git)" = "$PWD/bin/git" && test "$(command -v node)" = "$PWD/bin/node" && exec bash scripts/deploy.sh'], {
-				cwd: fixture, encoding: 'utf8', timeout: 15_000,
+				// The outer deadline includes starting each Git Bash process on Windows.
+				// The readiness and rollback checks below have their own deadlines.
+				cwd: fixture, encoding: 'utf8', timeout: 60_000,
 				env: {
 					...process.env, COMPOSE_FILE: 'ambient.yml', DEPLOY_BASE_URL: 'https://example.test', APP_REPLICAS: '1',
 					DEPLOY_TIMEOUT_SECONDS: mode === 'health timeout' ? '0' : '3',
