@@ -1,8 +1,9 @@
 import { createCircuitBreaker } from 'svelte-adapter-uws-extensions/breaker'
 
+export const REDIS_BREAKER_RESET_MS = 30_000
 const BREAKER_OPTIONS = {
 	failureThreshold: 5,
-	resetTimeout: 30000
+	resetTimeout: REDIS_BREAKER_RESET_MS
 }
 
 export function createRealtimeBreaker() {

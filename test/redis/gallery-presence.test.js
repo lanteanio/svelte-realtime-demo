@@ -59,6 +59,20 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	await second.refresh()
 	assert.deepEqual(frames, [], 'unchanged counts and rosters stay silent')
 
+	// A joining subscriber loads the current count even when the previous
+	// publication was refused. It still needs the return to the older count.
+	refuse = 'online'
+	second.close(c)
+	await second.refresh()
+	second.options('online').onSubscribe({}, 'online')
+	assert.equal(await second.initial('online'), 1)
+	refuse = ''
+	second.open(c)
+	frames.length = 0
+	await second.refresh()
+	assert.deepEqual(frames.filter(frame => frame.topic === 'online'), [{ topic: 'online', event: 'set', data: 2 }])
+	second.options('online').onUnsubscribe({}, 'online')
+
 	first.close(a)
 	await first.refresh()
 	count = 0

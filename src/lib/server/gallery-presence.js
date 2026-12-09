@@ -249,7 +249,11 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 			if (generation) currentGeneration = generation
 			if (audiences.online.size) lastCount = count
 			for (const [topic, audience] of audiences.online) {
-				if (audience.sent !== count && emit(topic, 'set', count)) audience.sent = count
+				if (audience.sent === count) continue
+				// A new subscriber can load this count even if the publish fails.
+				// Retry the next sample, including a return to the earlier count.
+				audience.sent = undefined
+				if (emit(topic, 'set', count)) audience.sent = count
 			}
 			// The whole count key can expire between samples with no leave write.
 			const rosterStamp = version + ':' + count

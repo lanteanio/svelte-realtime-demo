@@ -28,6 +28,31 @@
 	// rationale live in $lib/configure-app.js.
 	configureApp()
 
+	const onlineStatus = onlineCount.status
+	let globalCount = $state(/** @type {number | undefined} */ (undefined))
+	onMount(() => {
+		const subscribe = () => onlineCount.subscribe(value => { globalCount = value })
+		let unsubscribe = subscribe()
+		let timer
+		const stopWatching = onlineCount.error.subscribe(error => {
+			if (error?.code !== 'SERVICE_UNAVAILABLE' || timer !== undefined) return
+			// A refused stream on an otherwise healthy socket stays failed.
+			// Release just this subscription and respect the admission cooldown.
+			unsubscribe?.()
+			unsubscribe = undefined
+			const delay = Math.min(60_000, Math.max(1000, error.retryAfter ?? 30_000))
+			timer = setTimeout(() => {
+				timer = undefined
+				unsubscribe = subscribe()
+			}, delay + Math.random() * 1000)
+		})
+		return () => {
+			clearTimeout(timer)
+			stopWatching()
+			unsubscribe?.()
+		}
+	})
+
 	onMount(() => {
 		if (!data.fieldPerformance) return
 		let cleanup
@@ -161,11 +186,13 @@
 
 		<div class="navbar-end flex items-center gap-1.5 sm:gap-3 shrink-0 w-auto grow-0 ms-auto">
 			<!-- Global online count (wide desktop only) -->
-			{#if $onlineCount > 0}
+			{#if typeof globalCount === 'number' && $onlineStatus === 'connected' && $status === 'open'}
 				<div class="hidden lg:flex items-center gap-1 text-xs opacity-50">
 					<Globe size={13} />
-					<span>{$onlineCount} online</span>
+					<span>{globalCount} online</span>
 				</div>
+			{:else if $status === 'open' && $onlineStatus === 'error'}
+				<span class="hidden lg:flex text-xs opacity-70" role="status">Presence unavailable</span>
 			{:else if $status === 'connecting' || $status === 'open'}
 				<span class="hidden lg:flex items-center gap-1 whitespace-nowrap text-xs opacity-70" role="status" data-testid="online-loading">
 					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading presence…
