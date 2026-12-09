@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { getCanvas, waitForAppWebSocket, waitForBoardReady, waitForWS } from './helpers.js';
+import { expectOnline, openBoard } from './board-helpers.js';
+import { expectBoardPresence, openHome } from './home-helpers.js';
 
 test.describe('Presence & Cursors', () => {
 	let boardUrl;
@@ -267,20 +269,13 @@ test.describe('Presence & Cursors', () => {
 		const pageA = await ctxA.newPage();
 		const pageB = await ctxB.newPage();
 
-		// User A is on the board
-		await pageA.goto(boardUrl);
-		await waitForBoardReady(pageA);
-		await pageA.waitForTimeout(2000);
-
-		// User B checks the home page
-		await pageB.goto('/');
-		await pageB.waitForTimeout(2000);
-
-		// Should see "X here" badge on the board card
-		const badge = pageB.locator('.badge').filter({ hasText: /here/ });
-		expect(await badge.count()).toBeGreaterThanOrEqual(1);
-
-		await ctxA.close();
-		await ctxB.close();
+		try {
+			await openBoard(pageA, boardUrl);
+			await expectOnline(pageA, 1);
+			await openHome(pageB);
+			await expectBoardPresence(pageB, boardUrl, 1);
+		} finally {
+			await Promise.allSettled([ctxA.close(), ctxB.close()]);
+		}
 	});
 });
