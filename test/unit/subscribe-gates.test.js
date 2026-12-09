@@ -4,7 +4,8 @@ import { join, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseAst } from 'vite'
-import { CircuitBrokenError } from 'svelte-adapter-uws-extensions/breaker'
+import { LiveError } from 'svelte-realtime/server'
+import { CircuitBrokenError, createCircuitBreaker, withBreaker } from 'svelte-adapter-uws-extensions/breaker'
 import { REDIS_BREAKER_RESET_MS } from '../../src/lib/server/redis-breakers.js'
 import { boardHooks, boardBeforeExecute, localRevocation } from '../helpers/board-observer.js'
 import { attachSession } from '../../src/lib/server/session-revocation.js'
@@ -134,6 +135,49 @@ test('an open Redis admission circuit reports the cooldown to a gallery subscrib
 		await assert.rejects(beforeExecute(ws, 'gallery/onlineCount'), {
 			code: 'SERVICE_UNAVAILABLE', retryAfter: REDIS_BREAKER_RESET_MS
 		})
+	}
+})
+
+test('a failed half-open Redis probe retains the cooldown until a later probe succeeds', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
+	const circuit = createCircuitBreaker({ failureThreshold: 1, resetTimeout: REDIS_BREAKER_RESET_MS })
+	const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+	let down = true
+	const budget = { consume: () => withBreaker(circuit, async () => {
+		if (down) throw reset
+		return { allowed: true, resetMs: 0 }
+	}) }
+	const ready = { consume: async () => ({ allowed: true, resetMs: 0 }) }
+	const admit = boardBeforeExecute(ready, localRevocation(), budget)
+	const ws = { getUserData: () => ({ id: 'visitor' }) }
+	const refused = { code: 'SERVICE_UNAVAILABLE', retryAfter: REDIS_BREAKER_RESET_MS }
+	circuit.failure(reset)
+	await assert.rejects(admit(ws, 'gallery/onlineCount'), refused)
+	t.mock.timers.tick(REDIS_BREAKER_RESET_MS)
+	await assert.rejects(admit(ws, 'gallery/onlineCount'), refused)
+	down = false
+	await assert.rejects(admit(ws, 'gallery/onlineCount'), refused)
+	t.mock.timers.tick(REDIS_BREAKER_RESET_MS)
+	await admit(ws, 'gallery/onlineCount')
+})
+
+test('only Redis transport and command availability failures are retryable at admission', async () => {
+	const ready = { consume: async () => ({ allowed: true, resetMs: 0 }) }
+	const ws = { getUserData: () => ({ id: 'visitor' }) }
+	const errors = [
+		[Object.assign(new Error(), { code: 'OPERATION_TIMEOUT', service: 'redis' }), true],
+		[Object.assign(new Error(), { name: 'MaxRetriesPerRequestError' }), true],
+		[Object.assign(new Error(), { code: 'ECONNREFUSED' }), true],
+		[Object.assign(new Error(), { code: 'OPERATION_TIMEOUT', service: 'postgres' }), false],
+		[Object.assign(new Error(), { name: 'ReplyError', message: 'NOPERM' }), false],
+		[Object.assign(new Error(), { name: 'ReplyError', message: 'WRONGTYPE' }), false],
+		[new LiveError('VALIDATION', 'invalid request'), false]
+	]
+	for (const [error, retryable] of errors) {
+		const admit = boardBeforeExecute({ consume: async () => { throw error } }, localRevocation(), ready)
+		const attempt = admit(ws, 'gallery/onlineCount')
+		if (retryable) await assert.rejects(attempt, { code: 'SERVICE_UNAVAILABLE', retryAfter: REDIS_BREAKER_RESET_MS })
+		else await assert.rejects(attempt, actual => actual === error)
 	}
 })
 

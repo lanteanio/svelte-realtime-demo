@@ -257,7 +257,7 @@ test.describe('WebSocket Connection', () => {
 		expect(count).toBeGreaterThanOrEqual(1);
 	});
 
-	test('a temporarily refused navbar count recovers on the same connection', async ({ page }) => {
+	test('a temporarily refused navbar count recovers on the same connection after two cooldowns', async ({ page }) => {
 		let attempts = 0;
 		let connections = 0;
 		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
@@ -268,7 +268,7 @@ test.describe('WebSocket Connection', () => {
 				const message = JSON.parse(payload);
 				const requests = message.batch ?? [message];
 				const request = requests.find(item => item.rpc === 'gallery/onlineCount');
-				if (!request || ++attempts > 1) return server.send(payload);
+				if (!request || ++attempts > 2) return server.send(payload);
 				const other = requests.filter(item => item !== request);
 				if (other.length) server.send(JSON.stringify({ ...message, batch: other }));
 				socket.send(JSON.stringify({ topic: '__rpc', event: request.id, data: {
@@ -279,8 +279,8 @@ test.describe('WebSocket Connection', () => {
 		await page.goto('/');
 		const navbar = page.locator('.navbar');
 		await expect(navbar.getByText('Presence unavailable')).toBeVisible();
-		await expect(navbar.getByText(/^[1-9]\d* online$/)).toBeVisible();
-		expect(attempts).toBe(2);
+		await expect(navbar.getByText(/^[1-9]\d* online$/)).toBeVisible({ timeout: 10_000 });
+		expect(attempts).toBe(3);
 		expect(connections).toBe(1);
 	});
 

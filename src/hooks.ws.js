@@ -15,8 +15,7 @@ import os from 'node:os'
 import { createMessage, LiveError, setCronPlatform, live, pushHooks, unsubscribe as realtimeUnsubscribe, configureCron, _activateDerived, realtime, configureAlarm, configureForget, configureWebhooks } from 'svelte-realtime/server'
 import { wirePublishRateMetrics, connectionMetricsHook } from 'svelte-adapter-uws-extensions/prometheus'
 import { createForgetStore } from 'svelte-adapter-uws-extensions/forget-store'
-import { CircuitBrokenError } from 'svelte-adapter-uws-extensions/breaker'
-import { REDIS_BREAKER_RESET_MS } from '$lib/server/redis-breakers'
+import { isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS } from '$lib/server/redis-breakers'
 import {
 	activateRedisInfrastructure,
 	destroyRedisCoordinators,
@@ -734,7 +733,7 @@ export const message = createMessage({
 			const source = await sourceLimiter.consume(ws)
 			if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network has reached its request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`)
 		} catch (error) {
-			if (error instanceof CircuitBrokenError) {
+			if (isRedisAdmissionUnavailable(error)) {
 				throw new LiveError('SERVICE_UNAVAILABLE', 'Request admission is temporarily unavailable.', { retryAfter: REDIS_BREAKER_RESET_MS })
 			}
 			throw error
