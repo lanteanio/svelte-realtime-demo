@@ -326,6 +326,13 @@ export function newestSince(record, mark) {
 	return heldFrames(seen).at(-1) ?? null;
 }
 
+/** Ordered deliveries still held for a topic since its mark. */
+export function deliveriesSince(record, mark) {
+	const seen = mark?.topic ? record.deliveries.get(mark.topic) : undefined;
+	const delta = (seen?.count ?? 0) - (mark?.count ?? 0);
+	return delta > 0 ? heldFrames(seen).slice(-delta) : [];
+}
+
 /**
  * When the value a topic currently holds arrived, in the record's own time:
  * the later of the topic's last delivery and the last successful stream reply

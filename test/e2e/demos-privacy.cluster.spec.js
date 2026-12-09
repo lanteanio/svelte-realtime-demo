@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { sharedIdentityState, watchWire } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
-import { formatDeliverySince, markDelivery, newestSince } from './wire-report.js'
+import { deliveriesSince, formatDeliverySince, markDelivery, newestSince } from './wire-report.js'
 import {
 	inStableRound,
 	openPrivacy,
@@ -77,21 +77,39 @@ test.describe('cluster: /demos/privacy', () => {
 					return { wire, mark: markDelivery(wire, 'rawMood') }
 				})
 				const latestRaw = () => rawMarks.map(({ wire, mark }) => newestSince(wire, mark)?.data)
-				await submitMood(a, 1)
-				const first = latestRaw()[0]
-				expect(first.n).toBe(initialRaw.n + 1)
-				await expect.poll(latestRaw).toEqual(pages.map(() => first))
-				await submitMood(sameB, 5)
-				const expected = { n: first.n + 1, sum: first.sum + 5 }
-				const countsAndSums = () => latestRaw().map(value => ({ n: value?.n, sum: value?.sum }))
-				await expect.poll(countsAndSums).toEqual(pages.map(() => expected))
-				await waitForDistinct(a, initialRound.distinct + 1)
+				try {
+					await submitMood(a, 1)
+					const first = latestRaw()[0]
+					expect(first.n).toBe(initialRaw.n + 1)
+					if (initialRaw.n === 0) expect(first.sum).toBe(1)
+					await expect.poll(latestRaw).toEqual(pages.map(() => first))
+
+					const secondMarks = rawMarks.map(({ wire }) => markDelivery(wire, 'rawMood'))
+					await submitMood(sameB, 5)
+					const total = { n: first.n + 1, sum: first.sum + 5 }
+					await expect.poll(() => latestRaw().map(value => ({ n: value?.n, sum: value?.sum })))
+						.toEqual(pages.map(() => total))
+					await waitForDistinct(a, initialRound.distinct + 1)
+					await a.waitForTimeout(750)
+					for (const [index, { wire }] of rawMarks.entries()) {
+						let advanced = false
+						for (const { data } of deliveriesSince(wire, secondMarks[index])) {
+							if (!advanced && data.n === first.n && data.sum === first.sum) continue
+							expect(data, observers[index]).toMatchObject(total)
+							advanced = true
+						}
+						expect(advanced, observers[index]).toBe(true)
+						expect((await rawState(pages[index])).n, observers[index]).toBe(total.n)
+					}
+				} catch (error) {
+					const detail = rawMarks.map(({ wire, mark }, i) => observers[i] + '\n' + formatDeliverySince(wire, mark))
+					await test.info().attach('raw-aggregate-deliveries', { body: detail.join('\n\n'), contentType: 'text/plain' })
+					throw error
+				}
 				const afterSameIdentity = await roundState(a)
 				// One identity, two replicas, two submissions, exactly one contributor.
 				expect(afterSameIdentity.distinct).toBe(initialRound.distinct + 1)
 				expect(afterSameIdentity.distinct).toBeLessThan(afterSameIdentity.k)
-				await a.waitForTimeout(750)
-				expect(countsAndSums(), 'a later frame must retain both submissions on every observer').toEqual(pages.map(() => expected))
 				expect(await protectedSnapshot(a)).toBe(held)
 				expect(await protectedSnapshot(sameB)).toBe(held)
 
