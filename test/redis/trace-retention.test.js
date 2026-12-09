@@ -55,7 +55,15 @@ test('absolute expiration is identical on repeated writes and refusals, then cap
 	const stats = await second.stats()
 	assert.equal(stats.bytes, 8)
 	assert.ok(stats.oldestSeconds > 0)
-	await delay(Math.max(0, expires - Date.now()) + 25)
+	// Redis decides when a log expires. The test runner's wall clock can
+	// differ from the Redis host's clock, even for a loopback container.
+	const deadline = performance.now() + 5000
+	for (let ttl = await a.pttl(key('a')); ttl !== -2; ttl = await a.pttl(key('a'))) {
+		assert.ok(ttl >= 0, 'the log retains its expiry')
+		const remaining = deadline - performance.now()
+		assert.ok(remaining > 0, 'Redis expired the first log within five seconds')
+		await delay(Math.min(ttl + 1, remaining))
+	}
 	assert.equal((await second.append('b', null, ['x'])).status, 1)
 	assert.equal(await a.exists(key('a')), 0)
 	assert.equal((await first.stats()).rows, 1)
