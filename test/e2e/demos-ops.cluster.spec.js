@@ -69,12 +69,19 @@ test.describe('cluster: /demos/ops', () => {
 		const pair = await openPair(browser)
 		try {
 			const counter = 'ops-topics-subscribers'
+			// Each dashboard subscribes to the gallery count. Its first Ops
+			// snapshot can arrive before that subscription is registered.
+			for (const dashboard of [pair.a, pair.b]) {
+				await expect.poll(() => integer(dashboard, counter)).toBeGreaterThan(0)
+			}
 			const baselineA = await integer(pair.a, counter)
 			const baselineB = await integer(pair.b, counter)
 			const watch = await pair.ctxA.newPage()
 			await openAlarms(watch, `${INSTANCE_A}/demos/alarms`)
 			await expect.poll(() => integer(pair.a, counter)).toBeGreaterThan(baselineA)
-			await expect.poll(() => integer(pair.b, counter)).toBe(baselineB)
+			const refreshedB = pair.b.getByTestId('ops-refreshed-at')
+			await expect(refreshedB).not.toHaveText(await refreshedB.innerText())
+			expect(await integer(pair.b, counter)).toBe(baselineB)
 			await watch.close()
 			await expect.poll(() => integer(pair.a, counter)).toBe(baselineA)
 		} finally {
