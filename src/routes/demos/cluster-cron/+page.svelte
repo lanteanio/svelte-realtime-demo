@@ -13,12 +13,13 @@
 	pointing at the same Redis (see the panel below for the exact command).
 -->
 <script>
-	import { onMount } from 'svelte'
+	import { status } from 'svelte-adapter-uws/client'
 	import { clusterTicks, myClusterCronState } from '$live/demos/cluster-cron'
 
 	let myInstanceId = $state('')
 	let leaseKey = $state('')
 	let isLeaderNow = $state(false)
+	let stateUnavailable = $state(false)
 	let tickCap = $state(30)
 
 	let ticks = $state([])
@@ -28,12 +29,23 @@
 		return () => off()
 	})
 
-	onMount(async () => {
-		const s = await myClusterCronState()
-		myInstanceId = s?.instanceId ?? ''
-		leaseKey = s?.leaseKey ?? ''
-		isLeaderNow = !!s?.isLeader
-		tickCap = s?.tickCap ?? 30
+	$effect(() => {
+		const connection = $status
+		if (connection === 'suspended') return
+		myInstanceId = ''
+		leaseKey = ''
+		isLeaderNow = false
+		stateUnavailable = false
+		if (connection !== 'open') return
+		let current = true
+		myClusterCronState().then(s => {
+			if (!current) return
+			myInstanceId = s?.instanceId ?? ''
+			leaseKey = s?.leaseKey ?? ''
+			isLeaderNow = !!s?.isLeader
+			tickCap = s?.tickCap ?? 30
+		}).catch(() => { if (current) stateUnavailable = true })
+		return () => { current = false }
 	})
 
 	const sortedTicks = $derived(
@@ -99,7 +111,7 @@
 			<div class="flex flex-wrap gap-3 items-baseline justify-between">
 				<div>
 					<div class="text-xs opacity-60">This instance</div>
-					<div class="font-mono text-sm" data-testid="self-instance-id">{myInstanceId || '...'}</div>
+					<div class="font-mono text-sm" data-testid="self-instance-id">{myInstanceId || (stateUnavailable ? 'Unavailable' : '...')}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Lease key</div>
@@ -111,7 +123,9 @@
 				<div>
 					<div class="text-xs opacity-60">Leader status</div>
 					<div data-testid="self-leader-status">
-						{#if selfIsLeader}
+						{#if !myInstanceId}
+							<span class="badge badge-ghost">{stateUnavailable ? 'unknown' : 'pending'}</span>
+						{:else if selfIsLeader}
 							<span class="badge badge-primary" data-testid="self-leader-badge">leader</span>
 						{:else}
 							<span class="badge badge-ghost">follower</span>

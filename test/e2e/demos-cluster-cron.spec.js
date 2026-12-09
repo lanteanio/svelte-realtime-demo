@@ -5,6 +5,30 @@ const TICK_CAP = 30
 const TARGET_HOST = new URL(process.env.BASE_URL || 'http://127.0.0.1:3000').hostname
 const REMOTE_TARGET = !['localhost', '127.0.0.1', '[::1]'].includes(TARGET_HOST)
 
+test('the instance reading recovers when its first connection closes during the request', async ({ page }) => {
+	let interrupted = false
+	let reads = 0
+	await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+		const server = socket.connectToServer()
+		socket.onMessage(message => {
+			if (typeof message === 'string' && message.includes('"demos/cluster-cron/myClusterCronState"')) {
+				reads++
+				if (!interrupted) {
+					interrupted = true
+					socket.close({ code: 1012, reason: 'Replica restarting' })
+					server.close()
+					return
+				}
+			}
+			server.send(message)
+		})
+	})
+	await openClusterCron(page)
+	expect(interrupted).toBe(true)
+	expect(reads).toBeGreaterThanOrEqual(2)
+	await expect(page.getByTestId('lease-key')).not.toHaveText('...')
+})
+
 async function openClusterCron(page) {
 	await page.goto('/demos/cluster-cron')
 	await waitForWS(page)

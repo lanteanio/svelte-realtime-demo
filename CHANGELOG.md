@@ -223,6 +223,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The cluster cron page refreshes its worker identity and lease after a reconnect, including when its first request lost the connection. The leader badge reports a pending or unknown reading until the worker answers.
 - An optimistic todo now keeps a single row when its server confirmation arrives before the add RPC returns, including during a five-item add.
 - Browser tests now handle a delayed flash sale and a product update in the same frame, recognize batched tenant-pad snapshots, and reorder control updates without forwarding the firehose through the test runner.
 - Database and browser tests select native PostgreSQL and Redis images on ARM64. The drag replay test waits for the Redis monitor to catch up before measuring writes.
