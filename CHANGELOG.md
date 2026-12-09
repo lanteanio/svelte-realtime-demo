@@ -225,6 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Forgetting one visitor keeps unrelated sockets connected when their first gallery update is pending. A worker still requires a reconnect if it cannot establish that the pending visitor survived every intervening erasure.
 - The cluster cron page refreshes its worker identity and lease after a reconnect, including when its first request lost the connection. The leader badge reports a pending or unknown reading until the worker answers.
+- A visitor watching the privacy demo now sees a protected value released on another replica, including after reconnecting. An empty or erased aggregate still shows the held state.
 - An optimistic todo now keeps a single row when its server confirmation arrives before the add RPC returns, including during a five-item add.
 - Browser tests now handle a delayed flash sale and a product update in the same frame, recognize batched tenant-pad snapshots, and reorder control updates without forwarding the firehose through the test runner.
 - Database and browser tests select native PostgreSQL and Redis images on ARM64. The drag replay test waits for the Redis monitor to catch up before measuring writes.

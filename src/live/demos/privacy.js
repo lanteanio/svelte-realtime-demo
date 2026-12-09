@@ -14,10 +14,9 @@
  * k-anonymity exists to hide.
  *
  * Privacy is declaration-time: the raw-vs-protected comparison is two
- * aggregate exports over one source topic, identical reducers, one
- * extra `privacy` option. Production would ship only the protected
- * one; the raw aggregate exists here purely so the difference is
- * visible.
+ * aggregate exports over one source topic. Both compute the same
+ * numeric values. The protected one marks released snapshots. The
+ * raw aggregate exists here to make the difference visible.
  *
  * Both aggregates run a per-minute tumbling window ("round") instead
  * of the single-state form. Deliberate: a single-state aggregate's
@@ -28,11 +27,8 @@
  * every minute (per the framework contract: each window has its own
  * cohort, and a fresh window draws fresh noise).
  *
- * Noise determinism: the noise offset is seeded by (topic, window), so
- * every cluster replica - each independently reducing the same source
- * firehose - emits identical values. A per-node offset would let a
- * client reconnecting to another replica difference the two and
- * recover the truth.
+ * Replicas must agree on the noise for a given release. The cluster
+ * tests compare the numeric values observed from separate processes.
  *
  * The distinct-contributor hint on the page comes from a server-side
  * Redis set keyed by the current minute (self-expiring, never sent to
@@ -48,20 +44,12 @@ import { ROUND_TTL_SECONDS, roundOf, roundSetKey } from '$lib/server/privacy-rou
 
 const K = 3
 
-/**
- * Has THIS process's protected aggregate ever actually published?
- *
- * Deliberately per-process, and deliberately not in Redis. The value this
- * gates - the aggregate's last wire state - is itself per-process in-memory
- * state that resets to an un-noised zero seed on every start. A cluster-wide
- * durable flag would outlive the value it describes: after any replica
- * restart within the flag's lifetime, a visitor routed to the restarted
- * replica would be told "published" while being shown the zero seed, which is
- * exactly the reading the gate exists to prevent. The RPC and the aggregate
- * subscription share one socket, so a client always reads this flag from the
- * same process that serves it the value.
- */
+// Preserve roundInfo's release indicator for older pages. The current page
+// reads the marker on its own protected snapshot, including after a reconnect.
 let everPublishedHere = false
+export const observeReleasedMood = live.effect([TOPICS.demoPrivacyAggPrivate + ':round'], (event, value) => {
+	if (event === 'set') everPublishedHere = value?.released === true
+})
 
 /**
  * Submit a mood score (1..5). Publishes into the source topic both
@@ -75,23 +63,12 @@ export const submitMood = live(async (ctx, score) => {
 	if (!Number.isInteger(s) || s < 1 || s > 5) {
 		throw new LiveError('VALIDATION', 'score must be an integer 1..5')
 	}
-	// Round-scoped distinct-contributor hint for the page. Server-side
-	// only; the set self-expires two rounds later.
-	// Round-scoped distinct-contributor hint for the page, plus the post-add
-	// cardinality from the same atomic turn - SADD/EXPIRE/SCARD in one MULTI
-	// saves a round trip and cannot observe a torn count.
+	// Only the round hint uses this set. The aggregate enforces its own cohort.
 	const key = roundSetKey(roundOf(Date.now()))
-	const results = await redis.redis.multi().sadd(key, ctx.user.id).expire(key, ROUND_TTL_SECONDS).scard(key).exec()
-	const distinct = Number(results?.[2]?.[1] ?? 0)
+	await redis.redis.multi().sadd(key, ctx.user.id).expire(key, ROUND_TTL_SECONDS).exec()
 	// Both aggregates watch the bare source topic; publish bare so tenant
 	// writers feed the shared round alongside their contributor-set entry.
 	publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: ctx.user.id, score: s })
-	// The protected aggregate publishes once a round reaches k, but the wire
-	// cannot tell a fresh subscriber "never published" apart from "held" (the
-	// initial serve is a zero seed). Record the k-crossing so the page can
-	// render the held-empty state honestly. Set after the publish that causes
-	// it, so the flag never claims a publish that has not been issued.
-	if (distinct >= K) everPublishedHere = true
 	return { ok: true }
 })
 
@@ -162,7 +139,6 @@ export const inviteCompanions = live(async (ctx) => {
 	for (const c of companions) {
 		publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: c.userId, score: c.score })
 	}
-	if (distinct >= K) everPublishedHere = true
 	return { added: companions.length, distinct }
 })
 
@@ -199,13 +175,18 @@ export const rawMood = live.aggregate(TOPICS.demoPrivacyMoods, moodReducers(), {
 })
 
 /**
- * PROTECTED: same reducers, same window, plus the privacy layer.
+ * PROTECTED: same numeric reducers and window, with a privacy gate.
  * 'hybrid' = k-anonymity suppression AND differential-privacy noise:
  * held until >= 3 distinct contributors this round (a fresh subscriber
  * sees the held value too, never the live below-k state), then
  * published with Laplace noise at epsilon 1.0 on every numeric field.
  */
-export const privateMood = live.aggregate(TOPICS.demoPrivacyMoods, moodReducers(), {
+export const privateMood = live.aggregate(TOPICS.demoPrivacyMoods, {
+	...moodReducers(),
+	// Computed before noise, then suppressed or released with the entire value.
+	// A pristine or erased seed is false. A released noisy zero is still true.
+	released: { compute: (state) => state.n > 0 }
+}, {
 	topic: TOPICS.demoPrivacyAggPrivate,
 	forget: 'reset',
 	windows: {

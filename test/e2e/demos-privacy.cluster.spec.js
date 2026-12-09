@@ -25,6 +25,30 @@ const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localho
 test.skip(!process.env.INSTANCE_B, 'privacy cluster coverage requires two explicit replica targets')
 
 test.describe('cluster: /demos/privacy', () => {
+	test('a read-only replica shows a protected release produced on another replica', async ({ browser }) => {
+		test.setTimeout(150_000)
+		const observerContext = await browser.newContext({ baseURL: INSTANCE_A })
+		const writerContext = await browser.newContext({ baseURL: INSTANCE_B })
+		try {
+			const observer = await observerContext.newPage()
+			const writer = await writerContext.newPage()
+			const wire = watchWire(observer)
+			await Promise.all([openPrivacy(observer), openPrivacy(writer)])
+			await inStableRound(writer, async () => {
+				const mark = markDelivery(wire, 'privateMood')
+				await submitMood(writer, 4)
+				await writer.getByTestId('pv-invite').click()
+				await expect.poll(() => Boolean(newestSince(wire, mark)), { timeout: 10_000 }).toBe(true)
+				await waitForProtected(observer)
+				// A later subscriber gets the protected snapshot without a local write.
+				await observer.reload()
+				await waitForProtected(observer)
+			})
+		} finally {
+			await Promise.allSettled([observerContext.close(), writerContext.close()])
+		}
+	})
+
 	test('one cloned identity counts once across replicas, then two fresh identities cross k consistently', async ({ browser }) => {
 		// Sized for the retry: a crossing costs about two rounds before the
 		// second attempt starts. The below-k assertions after it are the point

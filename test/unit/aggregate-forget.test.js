@@ -36,20 +36,23 @@ for (const name of ['rawMood', 'privateMood']) {
 		const aggregate = declaration('privacy', name)
 		env.register('privacy', { [name]: aggregate })
 		configureForget({ platform: env.platform })
+		const seed = name === 'privateMood' ? { sum: 0, n: 0, avg: 0, released: false } : { sum: 0, n: 0, avg: 0 }
+		assert.deepEqual(await aggregate.__windowStreams.round(), seed)
 		for (const userId of ['visitor', 'companion-a', 'companion-b']) {
 			env.platform.publish(TOPICS.demoPrivacyMoods, 'submitted', { userId, score: 4 })
 		}
 		const populated = await aggregate.__windowStreams.round()
 		assert.equal(typeof populated.n, 'number')
-		assert.notDeepEqual(populated, { sum: 0, n: 0, avg: 0 })
+		assert.notDeepEqual(populated, seed)
+		if (name === 'privateMood') assert.equal(populated.released, true)
 		const result = await live.forget('visitor')
 		assert.equal(result.ok, true)
-		assert.deepEqual(await aggregate.__windowStreams.round(), { sum: 0, n: 0, avg: 0 })
+		assert.deepEqual(await aggregate.__windowStreams.round(), seed)
 		env.platform.publish(TOPICS.demoPrivacyMoods, 'submitted', { userId: 'new-visitor', score: 2 })
 		// The protected aggregate holds its clean value until a fresh cohort
 		// reaches k; the raw aggregate starts counting from zero immediately.
 		assert.deepEqual(await aggregate.__windowStreams.round(), name === 'privateMood'
-			? { sum: 0, n: 0, avg: 0 } : { sum: 2, n: 1, avg: 2 })
+			? seed : { sum: 2, n: 1, avg: 2 })
 	})
 }
 

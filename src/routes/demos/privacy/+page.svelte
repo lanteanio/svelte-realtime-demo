@@ -17,7 +17,7 @@
 	const me = $derived(visitor.current ?? data.identity)
 
 	let raw = $state(/** @type {{ sum: number, n: number, avg: number } | undefined} */ (undefined))
-	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number } | undefined} */ (undefined))
+	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number, released: boolean } | undefined} */ (undefined))
 
 	$effect(() => {
 		const offs = [
@@ -228,15 +228,7 @@
 					<span class="text-xs opacity-50">k = 3, Laplace noise</span>
 				</div>
 				<div data-testid="pv-protected-value-area">
-					<!-- The initial serve is an un-noised zero seed, not a real
-					     publish; without the everPublished gate a pristine server
-					     shows "0.00 (last published value)" for a publish that
-					     never happened. `round` stays null until its RPC returns,
-					     and that RPC is slower than the aggregate's in-memory
-					     serve, so the gate holds rather than assuming: a
-					     permissive fallback would flash the seed for exactly
-					     that window, which is the reading being prevented. -->
-					{#if protectedState !== undefined && round?.everPublished === true}
+					{#if protectedState?.released === true}
 						<p class="text-4xl font-bold tabular-nums" data-testid="pv-protected-value">{fmt(protectedState.avg)}</p>
 						<!-- "noisy average of a noisy N submissions" parsed as a
 						     typo and buried the actual point: the COUNT is noised

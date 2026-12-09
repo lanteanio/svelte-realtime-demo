@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { expectTouchTarget, openTouchPage } from './helpers.js'
+import { expectTouchTarget, openTouchPage, watchWire } from './helpers.js'
+import { markDelivery } from './wire-report.js'
 import {
 	assertSameRound,
 	inStableRound,
@@ -27,6 +28,25 @@ import {
 test.describe.configure({ mode: 'serial' })
 
 test.describe('/demos/privacy', () => {
+	test('a released noisy zero and an empty seed render differently', async ({ page }) => {
+		let deliver
+		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+			socket.connectToServer()
+			deliver = (topic, released) => socket.send(JSON.stringify({
+				topic, event: 'set', data: { avg: 0, n: 0, sum: 0, released }
+			}))
+		})
+		const wire = watchWire(page)
+		await openPrivacy(page)
+		await expect.poll(() => markDelivery(wire, 'privateMood').topic).toBeTruthy()
+		const { topic } = markDelivery(wire, 'privateMood')
+		deliver(topic, true)
+		await expect(page.getByTestId('pv-protected-value')).toHaveText('0.00')
+		await expect(page.getByTestId('pv-protected-n')).toHaveText('0.0')
+		deliver(topic, false)
+		await expect(page.getByTestId('pv-protected-held')).toBeVisible()
+	})
+
 	test('a page that lives through a tumble counts its first submission of the new round', async ({ page }) => {
 		test.setTimeout(180_000)
 		await openPrivacy(page)

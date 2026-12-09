@@ -63,6 +63,7 @@ test('privacy submissions from a tenant writer publish on the bare aggregate sou
 	const barePublished = []
 	const scopedPublished = []
 	const live = Object.assign((handler) => handler, {
+		effect: (_topics, handler) => handler,
 		aggregate: (_topic, reducers, options) => ({ reducers, options })
 	})
 	const mod = await evalModule('../../src/live/demos/privacy.js', {
@@ -100,6 +101,11 @@ test('privacy submissions from a tenant writer publish on the bare aggregate sou
 	}
 	await mod.submitMood(tenantCtx, 4)
 	await mod.inviteCompanions(tenantCtx)
+	assert.equal((await mod.roundInfo()).everPublished, false)
+	mod.observeReleasedMood('set', { released: true, avg: 0, n: 0, sum: 0 })
+	assert.equal((await mod.roundInfo()).everPublished, true)
+	mod.observeReleasedMood('set', { released: false, avg: 0, n: 0, sum: 0 })
+	assert.equal((await mod.roundInfo()).everPublished, false)
 	assert.deepEqual(scopedPublished, [])
 	assert.deepEqual(barePublished, [
 		['demos:privacy:moods', 'submitted', { userId: 'u-acme', score: 4 }],
