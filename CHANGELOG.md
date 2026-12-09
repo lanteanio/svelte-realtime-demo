@@ -224,6 +224,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Visitors whose identity lookup is temporarily refused now see their confirmed name after the service recovers, without reloading the page.
 - The News, Notifications, and Shooter cluster tests now observe client entry requests from the start of navigation. A failed entry download can use the existing single recovery reload.
 
 - The navbar reports when online presence is unavailable and restores the count on the same connection after Redis admission recovers. Board readiness checks wait for the connected canvas independently of that count.
