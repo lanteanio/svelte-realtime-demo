@@ -1,7 +1,8 @@
 import { expect } from '@playwright/test'
-import { waitForWS } from './helpers.js'
+import { waitForWS, watchWire } from './helpers.js'
 
 export async function openOps(page, target = '/demos/ops') {
+	watchWire(page)
 	await page.goto(target)
 	await waitForWS(page)
 	await expect(page.getByTestId('ops-headline-card')).toBeVisible()

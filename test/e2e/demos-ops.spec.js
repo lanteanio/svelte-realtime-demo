@@ -244,6 +244,23 @@ test.describe('/demos/ops', () => {
 		}
 	})
 
+	test('the dashboard reconnects after its initial app entry fails to load', async ({ page }) => {
+		let documents = 0
+		let failedEntries = 0
+		page.on('request', request => {
+			if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents++
+		})
+		await page.route('**/_app/immutable/entry/app.*.js', route => {
+			if (documents > 1) return route.continue()
+			failedEntries++
+			return route.abort('connectionfailed')
+		})
+
+		await openOps(page)
+		expect(failedEntries).toBeGreaterThan(0)
+		expect(documents).toBe(2)
+	})
+
 	test('the DLQ workbench link navigates out and browser Back restores the live dashboard', async ({ page }) => {
 		await openOps(page)
 		const source = page.getByRole('link', { name: 'ops.js' })
