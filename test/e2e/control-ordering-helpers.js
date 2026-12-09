@@ -23,65 +23,60 @@ export function controlOrderingTests({ cluster = false } = {}) {
 				if (item.input) await expect(page.getByTestId(item.input)).toHaveValue(String(value), { timeout: 10000 })
 				else await expect(page.getByTestId('bias-' + value)).toHaveClass(/btn-primary/, { timeout: 10000 })
 			}
-			let armed = false
-			let held = null
-			let released = false
-			let forwarded = 0
 			try {
 				for (const origin of [originA, originB, originB]) contexts.push(await browser.newContext({ baseURL: origin }))
 				a = await contexts[0].newPage()
 				const b = await contexts[1].newPage()
 				const w = await contexts[2].newPage()
-				await w.routeWebSocket(/\/ws(\?|$)/, (ws) => {
-					const server = ws.connectToServer()
-					ws.onMessage((message) => server.send(message))
-					server.onMessage((message) => {
-						let frame
-						try { frame = typeof message === 'string' ? JSON.parse(message) : null } catch {}
-						const events = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
-						if (!events.some((event) => event?.topic === item.topic)) return ws.send(message)
-						const others = events.filter((event) => event?.topic !== item.topic)
-						if (others.length) ws.send(JSON.stringify({ ...frame, events: others }))
-						for (const event of events.filter((event) => event?.topic === item.topic)) {
-							if (armed && !held && event.data?.[item.field] === item.older) { held = event; continue }
-							if (held && !released && event.data?.[item.field] === item.newer) {
-								// One frame forces set-merge to expose only the older payload.
-								ws.send(JSON.stringify({ type: 'batch', events: [event, held] }))
-								forwarded += 2
-								released = true
-							} else {
-								ws.send(JSON.stringify(event))
-								forwarded++
-							}
-						}
-					})
-				})
-				await w.addInitScript((topic) => {
-					const Base = window.WebSocket
-					window.__orderedControlFrames = 0
-					window.WebSocket = class extends Base {
+				// Reorder only the two actual control events in the observer browser.
+				// Proxying every unrelated firehose event through the test runner
+				// can stall Chromium teardown after the ordering checks have passed.
+				await w.addInitScript(({ topic, field, older, newer }) => {
+					const state = window.__controlOrder = { armed: false, held: false, delivered: false }
+					const NativeSocket = window.WebSocket
+					window.WebSocket = class extends NativeSocket {
 						constructor(...args) {
 							super(...args)
-							this.addEventListener('message', (message) => {
-								try {
-									const frame = JSON.parse(message.data)
-									const events = frame?.type === 'batch' ? frame.events : [frame]
-									window.__orderedControlFrames += events.filter((event) => event?.topic === topic).length
-								} catch {}
+							let pending
+							this.addEventListener('message', evt => {
+								if (!evt.isTrusted || !state.armed || state.delivered || typeof evt.data !== 'string') return
+								let frame
+								try { frame = JSON.parse(evt.data) } catch { return }
+								const events = frame?.type === 'batch' ? frame.events : [frame]
+								if (!Array.isArray(events) || !events.some(e => e?.topic === topic && [older, newer].includes(e.data?.[field]))) return
+								const deliver = []
+								for (const e of events) {
+									if (!pending && !state.delivered && e?.topic === topic && e.data?.[field] === older) {
+										pending = e
+										state.held = true
+									} else {
+										deliver.push(e)
+										if (pending && e?.topic === topic && e.data?.[field] === newer) {
+											deliver.push(pending)
+											pending = undefined
+											state.delivered = true
+										}
+									}
+								}
+								evt.stopImmediatePropagation()
+								if (deliver.length) {
+									this.dispatchEvent(new MessageEvent('message', {
+										data: JSON.stringify({ type: 'batch', events: deliver }), origin: evt.origin
+									}))
+								}
 							})
 						}
 					}
-				}, item.topic)
+				}, item)
 				for (const page of [a, b, w]) { await page.goto(item.path); await waitForWS(page) }
 				await act(a, item.initial)
 				await check(w, item.initial)
 				await check(b, item.initial)
-				armed = true
+				await w.evaluate(() => { window.__controlOrder.armed = true })
 				await act(a, item.older)
-				await expect.poll(() => held !== null, { timeout: 10000 }).toBe(true)
+				await expect.poll(() => w.evaluate(() => window.__controlOrder.held), { timeout: 10000 }).toBe(true)
 				await act(b, item.newer)
-				await expect.poll(() => released, { timeout: 10000 }).toBe(true)
-				await expect.poll(() => w.evaluate(() => window.__orderedControlFrames), { timeout: 10000 }).toBe(forwarded)
+				await expect.poll(() => w.evaluate(() => window.__controlOrder.delivered), { timeout: 10000 }).toBe(true)
 				await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 				await check(w, item.newer)
 				await check(a, item.newer)

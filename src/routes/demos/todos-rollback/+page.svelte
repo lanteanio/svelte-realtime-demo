@@ -88,7 +88,7 @@
 			addTodo.createOptimistic(
 				todosStream,
 				[{ id, text, forceFail }],
-				(current) => [...current, { id, text, done: false, ts: Date.now() }]
+				{ event: 'created', data: { id, text, done: false, ts: Date.now() } }
 			)
 		)
 	}
@@ -103,7 +103,7 @@
 				addTodo.createOptimistic(
 					todosStream,
 					[{ id, text, forceFail }],
-					(current) => [...current, { id, text, done: false, ts: Date.now() }]
+					{ event: 'created', data: { id, text, done: false, ts: Date.now() } }
 				)
 			)
 		})

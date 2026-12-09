@@ -79,7 +79,12 @@ test.describe('/demos/tenants', () => {
 				for (const frame of envelopes([payload])) {
 					if (frame?.topic !== '__rpc') continue
 					if (frame.data?.attach && frame.data.topic === 'demos:tenants:pad') attachments.add(frame.event)
-					else if (attachments.has(frame.event) && frame.data?.ok) snapshot = frame.data.data
+					else {
+						const replies = frame.event === '__batch' ? frame.data.batch : [frame.data]
+						for (const reply of replies) {
+							if (reply?.ok && attachments.has(reply.id ?? frame.event)) snapshot = reply.data
+						}
+					}
 				}
 			})
 		})

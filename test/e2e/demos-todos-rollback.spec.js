@@ -37,14 +37,35 @@ async function clearAll(page) {
 
 test.describe('/demos/todos-rollback', () => {
 	test('an add applies optimistically and the server confirms it (Force-fail OFF)', async ({ page }) => {
+		const text = uniq('add')
+		let acknowledge
+		const errors = []
+		page.on('pageerror', error => errors.push(error.message))
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const upstream = socket.connectToServer()
+			upstream.onMessage(frame => {
+				if (typeof frame !== 'string') return socket.send(frame)
+				const message = JSON.parse(frame)
+				// This form sends one RPC. Let its created event reach the store
+				// while the optimistic mutation is still waiting for its reply.
+				if (message.topic === '__rpc' && message.data?.ok && message.data.data?.text === text) {
+					acknowledge = () => socket.send(frame)
+				} else socket.send(frame)
+			})
+		})
 		await open(page)
 		await expect(page.getByTestId('force-fail-toggle')).not.toBeChecked()
 
-		const text = uniq('add')
-		await page.getByTestId('todo-input').fill(text)
+		await page.getByTestId('todo-input').fill('  ' + text + '  ')
 		await page.getByTestId('add-button').click()
 
 		const li = page.getByTestId('todos').locator('li', { hasText: text })
+		await expect.poll(() => Boolean(acknowledge)).toBe(true)
+		// The server trims the draft. Seeing the exact trimmed label proves
+		// the keyed server row replaced the placeholder before the reply.
+		await expect(li.getByRole('checkbox')).toHaveAttribute('aria-label', 'Done: ' + text)
+		expect(errors).toEqual([])
+		acknowledge()
 		await expect(li).toHaveCount(1, { timeout: 10_000 })
 		await expect(page.getByTestId('todo-input')).toHaveValue('')
 		// It survives past the round-trip (a rejected add would have rolled back).

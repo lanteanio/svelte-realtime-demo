@@ -137,16 +137,23 @@ test.describe('/demos/flash-sales', () => {
 		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 			const upstream = socket.connectToServer()
 			upstream.onMessage((frame) => {
-				const message = String(frame)
-				if (hold && message.includes('demos:flash-sales:sales') && message.includes('"created"')) {
-					heldSale = () => socket.send(frame)
-				} else if (hold && message.includes('demos:flash-sales:products') && message.includes('"stock":4')) {
-					const olderFrame = message.replace(/,"revision":\d+/, '')
-					legacyUpdate = olderFrame !== message
-					socket.send(olderFrame)
-				} else {
-					socket.send(frame)
+				if (!hold || typeof frame !== 'string') return socket.send(frame)
+				const message = JSON.parse(frame)
+				const batched = message.type === 'batch' && Array.isArray(message.events)
+				const deliver = []
+				for (const event of batched ? message.events : [message]) {
+					if (event.topic === 'demos:flash-sales:sales' && event.event === 'created') {
+						heldSale = () => socket.send(JSON.stringify(event))
+						continue
+					}
+					if (event.topic === 'demos:flash-sales:products' && event.event === 'updated' &&
+						event.data?.id === 'phone' && event.data.stock === 4 && Object.hasOwn(event.data, 'revision')) {
+						delete event.data.revision
+						legacyUpdate = true
+					}
+					deliver.push(event)
 				}
+				if (deliver.length) socket.send(JSON.stringify(batched ? { ...message, events: deliver } : deliver[0]))
 			})
 		})
 		await reset(page)
