@@ -383,7 +383,8 @@ export const scheduledNotifications = live.stream(
 export const recentActivity = live.stream(
 	TOPICS.demoNotificationsActivity,
 	async () => listActivity(),
-	{ merge: 'crud', key: 'id' }
+	// Match Redis LPUSH, including receipts from a single tick that share a timestamp.
+	{ merge: 'crud', key: 'id', prepend: true }
 )
 
 /**

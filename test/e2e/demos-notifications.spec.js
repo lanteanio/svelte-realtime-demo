@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { NOTIFICATION_ACTIVITY_KEY } from '../../src/lib/server/notification-queue.js'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
@@ -50,6 +52,50 @@ async function selectRecipient(a, bId) {
 }
 
 test.describe('/demos/notifications', () => {
+	test('receipts from one scheduler tick keep their live order after reload', async ({ page, browser }) => {
+		const url = process.env.REDIS_URL
+		const isolated = url && new URL(url).hostname === '127.0.0.1' &&
+			/^srd-test-redis-\d+-\d+$/.test(process.env.TEST_REDIS_CONTAINER ?? '')
+		test.skip(!isolated, 'synchronizing deadlines requires the disposable loopback Redis')
+		const { redis } = createRedisClient({ url, autoShutdown: false })
+		const recipient = await browser.newContext()
+		try {
+			await open(page)
+			const inbox = await recipient.newPage()
+			await open(inbox)
+			await selectRecipient(page, await getMyId(inbox))
+			await page.getByTestId('schedule-input').fill('30')
+			const prefix = `batch-${RUN}-`
+			const ids = []
+			for (const suffix of ['first', 'second']) {
+				const message = prefix + suffix
+				await page.getByTestId('text-input').fill(message)
+				await page.getByTestId('send-button').click()
+				const cancel = page.getByTestId('scheduled-item').filter({ hasText: message }).getByRole('button')
+				await expect(cancel).toBeVisible()
+				ids.push((await cancel.getAttribute('data-testid')).slice('scheduled-cancel-'.length))
+			}
+			// Make both existing entries due in the same Redis command. The real
+			// scheduler, delivery, activity stream and snapshot loader run normally.
+			expect(await redis.zadd('demos:notifications:scheduled:due', 'XX', 'CH', 0, ids[0], 0, ids[1])).toBe(2)
+			const fired = page.getByTestId('activity-item').filter({ hasText: prefix })
+				.filter({ has: page.getByTestId('activity-kind').filter({ hasText: /^fired$/ }) })
+			await expect(fired).toHaveCount(2)
+			const retained = (await redis.lrange(NOTIFICATION_ACTIVITY_KEY, 0, -1)).map(raw => JSON.parse(raw))
+				.filter(row => row.kind === 'fired' && ids.includes(row.pushId))
+			expect(retained).toHaveLength(2)
+			expect(retained[0].ts).toBe(retained[1].ts)
+			const order = retained.map(row => row.text)
+			await expect(fired).toContainText(order)
+			await page.reload()
+			await waitForWS(page)
+			await expect(fired).toContainText(order)
+		} finally {
+			await recipient.close()
+			await redis.quit()
+		}
+	})
+
 	// The worker chip and the delivery badge report two DIFFERENT pieces of
 	// cluster machinery, and the note credited the wrong one: it said that a
 	// schedule and its fire landing on different workers was the connection
