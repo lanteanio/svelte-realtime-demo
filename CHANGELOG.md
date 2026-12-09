@@ -224,6 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The field performance browser test checks an idle navigation and a measured interaction separately, so a qualifying click on a slower machine is counted correctly.
+
 - Large-board arrangement tests now verify that PostgreSQL inserted all 331 notes before opening the board, so a cached empty snapshot cannot hide the fixture.
 
 - Forgetting one visitor keeps unrelated sockets connected when their first gallery update is pending. A worker still requires a reconnect if it cannot establish that the pending visitor survived every intervening erasure.

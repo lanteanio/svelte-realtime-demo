@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
-import { waitForWS } from './helpers.js'
+import { openTouchPage, waitForWS } from './helpers.js'
 
 test('authorized scrape responses are private and cannot be stored', async ({ request }) => {
 	const headers = { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN }
@@ -12,7 +12,7 @@ test('authorized scrape responses are private and cannot be stored', async ({ re
 	}
 })
 
-test('opt-in collection exports aggregate browser performance without identity fields', async ({ page }) => {
+test('opt-in collection exports aggregate browser performance without identity fields', async ({ page, browser, baseURL }) => {
 	const apiResponses = []
 	page.on('response', response => {
 		if (response.url().includes('/api/field-performance')) apiResponses.push([response.request().method(), response.status()])
@@ -24,7 +24,7 @@ test('opt-in collection exports aggregate browser performance without identity f
 	expect(rejected.status()).toBe(400)
 	const direct = await page.request.post('/api/field-performance', {
 		data: {
-			schemaVersion: 1, device: 'desktop', connection: 'unknown',
+			schemaVersion: 1, device: 'tablet', connection: 'unknown',
 			metrics: {
 				lcp: { eligible: true, value: 1000 },
 				inp: { eligible: false, value: null },
@@ -34,14 +34,56 @@ test('opt-in collection exports aggregate browser performance without identity f
 	})
 	expect(direct.status()).toBe(202)
 
-	await page.goto('/')
-	await waitForWS(page)
-	await page.waitForLoadState('networkidle')
-	await page.getByPlaceholder("Filter demos (try 'lock', 'push', 'cron')...").fill('counter')
-	await page.locator('label.swap').click()
-	const beacon = page.waitForResponse(response => response.url().includes('/api/field-performance') && response.request().method() === 'POST')
-	await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')))
-	expect((await beacon).status()).toBe(202)
+	async function openNavigation(target) {
+		await target.goto(baseURL)
+		await waitForWS(target)
+		await target.waitForLoadState('networkidle')
+	}
+	async function finishNavigation(target) {
+		const beacon = target.waitForResponse(response => response.url().includes('/api/field-performance') && response.request().method() === 'POST')
+		const connection = await target.evaluate(() => {
+			window.dispatchEvent(new PageTransitionEvent('pagehide'))
+			return navigator.connection?.effectiveType ?? 'unknown'
+		})
+		expect((await beacon).status()).toBe(202)
+		return connection
+	}
+
+	// No input on this navigation: Chromium cannot generate an eligible interaction.
+	const passive = await openTouchPage(browser)
+	try {
+		await openNavigation(passive.page)
+		await finishNavigation(passive.page)
+	} finally {
+		await passive.context.close()
+	}
+
+	await openNavigation(page)
+	// A fast click may fall below the collector's 40 ms Event Timing threshold.
+	// Give this trusted click a measurable handler and independently observe when
+	// Chromium reports it before the collector snapshots the navigation.
+	const themeSwitch = page.locator('label.swap')
+	await themeSwitch.evaluate(label => {
+		label.addEventListener('click', () => {
+			const until = performance.now() + 80
+			while (performance.now() < until) { /* simulate synchronous click work */ }
+		}, { once: true })
+		const observer = new PerformanceObserver(list => {
+			for (const entry of list.getEntries()) {
+				if (entry.interactionId && entry.name === 'click') {
+					label.dataset.observedClickMs = String(entry.duration)
+					observer.disconnect()
+					break
+				}
+			}
+		})
+		observer.observe({ type: 'event', durationThreshold: 40 })
+	})
+	await themeSwitch.click()
+	await expect(themeSwitch).toHaveAttribute('data-observed-click-ms', /^\d+$/)
+	const clickMs = Number(await themeSwitch.getAttribute('data-observed-click-ms'))
+	expect(clickMs).toBeGreaterThanOrEqual(72)
+	const connection = await finishNavigation(page)
 
 	let output
 	await expect.poll(async () => {
@@ -51,16 +93,23 @@ test('opt-in collection exports aggregate browser performance without identity f
 		if (response.status() !== 200) return 0
 		output = await response.json()
 		return output.segments.reduce((total, segment) => total + segment.navigationCount, 0)
-	}).toBe(2, JSON.stringify(apiResponses))
+	}).toBe(3, JSON.stringify(apiResponses))
 	expect(output.schemaVersion).toBe(1)
 	expect(output.datasetKind).toBe('field')
 	expect(output.coverage.geography).toEqual(['unknown'])
-	const segment = output.segments.find(row => row.connection === '4g')
+	const passiveSegment = output.segments.find(row => row.device === 'mobile')
+	expect(passiveSegment.navigationCount).toBe(1)
+	expect(passiveSegment.metrics.inp).toEqual({ eligibleCount: 0, missingCount: 0, distribution: [] })
+	const segment = output.segments.find(row => row.device === 'desktop')
+	expect(segment.connection).toBe(connection)
 	expect(segment.navigationCount).toBe(1)
 	expect(segment.metrics.lcp.eligibleCount).toBe(1)
-	expect(segment.metrics.inp.eligibleCount).toBe(0)
+	expect(segment.metrics.inp.eligibleCount).toBe(1)
+	expect(segment.metrics.inp.missingCount).toBe(0)
+	expect(segment.metrics.inp.distribution).toHaveLength(1)
+	expect(segment.metrics.inp.distribution[0].count).toBe(1)
+	expect(segment.metrics.inp.distribution[0].value).toBeGreaterThanOrEqual(clickMs)
 	expect(segment.metrics.cls.eligibleCount).toBe(1)
-	expect(segment.metrics.inp.distribution).toEqual([])
 	expect(JSON.stringify(output)).not.toContain('identity')
 	expect(JSON.stringify(output)).not.toContain('visitor-id')
 })
