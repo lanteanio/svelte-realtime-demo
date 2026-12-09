@@ -24,8 +24,8 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 		frames.push({ topic, event, data })
 		return true
 	} }
-	first.start(platform)
-	second.start(platform)
+	await first.start(platform)
+	await second.start(platform)
 	t.after(async () => {
 		await Promise.all([first.stop(), second.stop()])
 		const keys = await redis.redis.keys(prefix + '*')
@@ -34,7 +34,11 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	})
 
 	const id = crypto.randomUUID()
-	const socket = (identity) => ({ getUserData: () => ({ id: identity, name: 'visitor', color: 'blue' }) })
+	const closed = []
+	const socket = (identity) => ({
+		getUserData: () => ({ id: identity, name: 'visitor', color: 'blue' }),
+		end: (code, reason) => closed.push([identity, code, reason])
+	})
 	const a = socket(id), b = socket(id), c = socket(crypto.randomUUID())
 	first.open(a)
 	second.open(b)
@@ -75,8 +79,8 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	second.close(b)
 	// Redis can expire a profile before the last owner's close arrives.
 	// Removing its outstanding count lease must still invalidate the roster.
-	const profileKey = redis.key('gallery:{presence}:profiles')
-	await redis.redis.call('HPEXPIRE', profileKey, 1, 'FIELDS', 1, c.getUserData().id)
+	const profileKey = user => redis.key('gallery:{presence}:profile:' + user)
+	await redis.redis.pexpire(profileKey(c.getUserData().id), 1)
 	await new Promise(resolve => setTimeout(resolve, 10))
 	second.close(c)
 	await second.refresh()
@@ -91,9 +95,26 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	await second.refresh()
 	assert.equal((await second.initial('recipients')).length, 1)
 	await redis.redis.pexpire(redis.key('gallery:{presence}:online'), 1)
-	await redis.redis.pexpire(profileKey, 1)
+	await redis.redis.pexpire(profileKey(id), 1)
 	await new Promise(resolve => setTimeout(resolve, 10))
 	await second.refresh()
 	assert.deepEqual(await second.initial('recipients'), [])
 	assert.deepEqual(frames.at(-1), { topic: 'recipients', event: 'set', data: [] })
+
+	// A partitioned holder can miss both a forget and its short-lived
+	// marker. Its late renewal must require a newly authenticated socket.
+	await second.purgeUser(null, id)
+	await redis.redis.del(redis.key('gallery:{presence}:forgot:' + id))
+	clock += 91000
+	await first.refresh()
+	assert.deepEqual(closed, [[id, 1012, 'presence_reconnect']])
+	const delayed = socket(crypto.randomUUID())
+	first.open(delayed)
+	const delayedId = delayed.getUserData().id
+	await second.purgeUser(null, delayedId)
+	await redis.redis.del(redis.key('gallery:{presence}:forgot:' + delayedId))
+	await first.refresh()
+	assert.deepEqual(closed.at(-1), [delayedId, 1012, 'presence_reconnect'])
+	await second.refresh()
+	assert.deepEqual(await second.initial('recipients'), [])
 })

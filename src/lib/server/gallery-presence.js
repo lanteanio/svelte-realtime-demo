@@ -5,55 +5,79 @@ local user, worker, profile = ARGV[1], ARGV[2], ARGV[3]
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local expires = now + 45000
+local generation = redis.call('GET', KEYS[6])
+if not generation then
+  generation = worker .. ':' .. t[1] .. ':' .. t[2]
+  redis.call('SET', KEYS[6], generation)
+end
 redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', now)
 local forgotten = redis.call('EXISTS', KEYS[5])
 if forgotten == 1 then redis.call('PEXPIRE', KEYS[5], 90000) end
+if forgotten == 0 and profile ~= '' and ARGV[4] ~= generation
+    and not redis.call('ZSCORE', KEYS[3], worker) then
+  return {2, generation}
+end
 if profile ~= '' and forgotten == 0 then
   redis.call('ZADD', KEYS[3], expires, worker)
   redis.call('PEXPIRE', KEYS[3], 45000)
-  if redis.call('HGET', KEYS[2], user) ~= profile then
+  if redis.call('GET', KEYS[2]) ~= profile then
     redis.call('INCR', KEYS[4])
   end
-  redis.call('HSET', KEYS[2], user, profile)
-  redis.call('HPEXPIRE', KEYS[2], 45000, 'FIELDS', 1, user)
+  redis.call('SET', KEYS[2], profile, 'PX', 45000)
 else
   redis.call('ZREM', KEYS[3], worker)
 end
 local last = redis.call('ZREVRANGE', KEYS[3], 0, 0, 'WITHSCORES')
 if #last == 0 then
-  local profileRemoved = redis.call('HDEL', KEYS[2], user)
+  local profileRemoved = redis.call('DEL', KEYS[2])
   local memberRemoved = redis.call('ZREM', KEYS[1], user)
   if profileRemoved + memberRemoved > 0 then redis.call('INCR', KEYS[4]) end
 else
   redis.call('ZADD', KEYS[1], last[2], user)
   redis.call('PEXPIRE', KEYS[1], 45000)
 end
-return forgotten
+return {forgotten, generation}
 `
 
 const READ_COUNT = `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 if redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now) > 0 then redis.call('INCR', KEYS[2]) end
-return {redis.call('ZCARD', KEYS[1]), redis.call('GET', KEYS[2]) or '0'}
+return {redis.call('ZCARD', KEYS[1]), redis.call('GET', KEYS[2]) or '0', redis.call('GET', KEYS[3]) or ''}
+`
+
+const ACTIVE_IDS = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+return redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. now, '+inf')
+`
+
+const RENEW_BOARDS = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+for i,id in ipairs(ARGV) do redis.call('ZADD', KEYS[1], now + 45000, id) end
+redis.call('PEXPIRE', KEYS[1], 45000)
+return 1
 `
 
 const FORGET = `
 redis.call('SET', KEYS[5], '1', 'PX', 90000)
+redis.call('SET', KEYS[6], ARGV[2])
 redis.call('DEL', KEYS[3])
 local memberRemoved = redis.call('ZREM', KEYS[1], ARGV[1])
-local removed = redis.call('HDEL', KEYS[2], ARGV[1])
+local removed = redis.call('DEL', KEYS[2])
 if removed + memberRemoved > 0 then redis.call('INCR', KEYS[4]) end
 return removed
 `
 
-export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
+export function createGalleryPresence({ redis, countBoard, now = () => performance.now() }) {
 	const db = redis.redis
-	if (!db.writeGalleryMember) db.defineCommand('writeGalleryMember', { numberOfKeys: 5, lua: WRITE_MEMBER })
+	if (!db.writeGalleryMember) db.defineCommand('writeGalleryMember', { numberOfKeys: 6, lua: WRITE_MEMBER })
 	const worker = crypto.randomUUID()
 	const base = redis.key('gallery:{presence}:')
 	const online = base + 'online'
-	const profiles = base + 'profiles'
+	const profileKey = id => base + 'profile:' + id
 	const versionKey = base + 'revision'
 	const boards = base + 'boards'
 	const users = new Map()
@@ -63,6 +87,7 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 	const socketBoards = new WeakMap()
 	const activeBoards = new Map()
 	const audiences = { online: new Map(), boards: new Map(), recipients: new Map() }
+	let currentGeneration = null
 	let nextRenew = 0
 	let timer
 	let inFlight
@@ -74,7 +99,7 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 	let lastWarning = -Infinity
 
 	function keys(id) {
-		return [online, profiles, base + 'owners:' + id, versionKey, base + 'forgot:' + id]
+		return [online, profileKey(id), base + 'owners:' + id, versionKey, base + 'forgot:' + id, base + 'generation']
 	}
 
 	function open(ws) {
@@ -82,7 +107,7 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 		if (!id) return
 		let entry = users.get(id)
 		if (!entry) {
-			entry = { sockets: new Set(), profile: JSON.stringify({ id, name, color }) }
+			entry = { sockets: new Set(), generation: currentGeneration, profile: JSON.stringify({ id, name, color }) }
 			users.set(id, entry)
 			dirty.add(id)
 		}
@@ -138,25 +163,35 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 						possibleLeaseUntil.delete(id)
 						continue
 					}
+					// A delayed registration cannot recreate an erased profile.
+					// The Redis lease or the generation observed before this
+					// socket joined must still match, even after a long outage.
 					writes.push({ id, entry })
-					batch.writeGalleryMember(...keys(id), id, worker, entry?.profile ?? '')
+					batch.writeGalleryMember(...keys(id), id, worker, entry?.profile ?? '', entry?.generation ?? '')
 				}
-				if (boardIds.length) {
-					// Set and expire together: a disconnected pipeline must
-					// never create permanent board-index fields.
-					batch.eval(`for i,id in ipairs(ARGV) do
-						redis.call('HSET', KEYS[1], id, '1')
-						redis.call('HPEXPIRE', KEYS[1], 45000, 'FIELDS', 1, id)
-					end return 1`, 1, boards, ...boardIds)
-				}
+				if (boardIds.length) batch.eval(RENEW_BOARDS, 1, boards, ...boardIds)
 				const replies = await batch.exec()
 				for (let i = 0; i < replies.length; i++) {
-					const [error, forgotten] = replies[i]
+					const [error, reply] = replies[i]
 					if (error) throw error
 					const write = writes[i]
 					if (!write) continue
-					if (forgotten && write.entry) write.entry.forgotten = true
-					if (forgotten || !write.entry) possibleLeaseUntil.delete(write.id)
+					const [status, generation] = reply
+					currentGeneration = generation
+					if (write.entry) {
+						write.entry.generation = generation
+						if (status) {
+							write.entry.forgotten = true
+							write.entry.profile = ''
+						}
+						if (status === 2) {
+							if (users.get(write.id) === write.entry) users.delete(write.id)
+							for (const ws of write.entry.sockets) {
+								try { ws.end(1012, 'presence_reconnect') } catch { /* closed during the Redis read */ }
+							}
+						}
+					}
+					if (status || !write.entry) possibleLeaseUntil.delete(write.id)
 				}
 			} catch (error) {
 				for (let i = offset; i < pending.length; i++) {
@@ -171,7 +206,7 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 	}
 
 	async function boardRows() {
-		const candidates = await db.hkeys(boards)
+		const candidates = await db.eval(ACTIVE_IDS, 1, boards)
 		const rows = await Promise.all(candidates.map(async id => {
 			const count = await countBoard('board:' + id)
 			if (count > 0) return { id, count }
@@ -188,7 +223,8 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 	async function sample() {
 		await flush()
 		if (audiences.online.size || audiences.recipients.size) {
-			const [count, version] = await db.eval(READ_COUNT, 2, online, versionKey)
+			const [count, version, generation] = await db.eval(READ_COUNT, 3, online, versionKey, base + 'generation')
+			if (generation) currentGeneration = generation
 			if (audiences.online.size) lastCount = count
 			for (const [topic, audience] of audiences.online) {
 				if (audience.sent !== count && emit(topic, 'set', count)) audience.sent = count
@@ -196,9 +232,14 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 			// The whole count key can expire between samples with no leave write.
 			const rosterStamp = version + ':' + count
 			if (audiences.recipients.size && rosterStamp !== lastVersion) {
-				const rows = await db.hvals(profiles)
+				const ids = await db.eval(ACTIVE_IDS, 1, online)
+				const roster = []
+				for (let i = 0; i < ids.length; i += 128) {
+					const rows = await db.mget(...ids.slice(i, i + 128).map(profileKey))
+					for (const raw of rows) if (raw !== null) roster.push(JSON.parse(raw))
+				}
 				if (audiences.recipients.size) {
-					lastProfiles = rows.map(raw => JSON.parse(raw))
+					lastProfiles = roster
 					lastVersion = rosterStamp
 				}
 			}
@@ -274,8 +315,19 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 			if (kind === 'recipients') return lastProfiles ?? []
 			return Array.from(lastBoards ?? [], ([id, count]) => ({ id, count }))
 		},
-		purgeUser(_tenant, id) { return db.eval(FORGET, 5, ...keys(id), id) },
-		start(platform) {
+		purgeUser(_tenant, id) {
+			const entry = users.get(id)
+			if (entry) {
+				entry.forgotten = true
+				entry.profile = ''
+			}
+			const generation = crypto.randomUUID()
+			return db.eval(FORGET, 6, ...keys(id), id, generation).then(removed => {
+				currentGeneration = generation
+				return removed
+			})
+		},
+		async start(platform) {
 			if (timer) return
 			// Publications target subscribers on this worker. Every worker reads
 			// the same cluster membership, including a worker without a writer.
@@ -286,6 +338,9 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 				console.warn('[presence] Gallery counts could not refresh. The next tick will retry.')
 			}), 1000)
 			timer.unref?.()
+			const generationKey = base + 'generation'
+			currentGeneration = await db.eval(`redis.call('SET', KEYS[1], ARGV[1], 'NX')
+				return redis.call('GET', KEYS[1])`, 1, generationKey, crypto.randomUUID())
 		},
 		async stop() {
 			clearInterval(timer)

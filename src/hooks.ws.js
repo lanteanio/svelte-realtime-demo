@@ -362,7 +362,7 @@ export async function init({ platform }) {
 	// rejects boot.
 	await activateTaskInfrastructure()
 	activateRedisInfrastructure()
-	galleryPresence.start(platform)
+	await awaitBestEffort('gallery presence start', () => galleryPresence.start(platform))
 	await startLocalHealthServer()
 	// Stash the replay extension on the source platform so realtime's
 	// auto-replay routing (svelte-realtime next.21) can find the buffer
