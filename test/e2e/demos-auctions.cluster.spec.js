@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { setSessionTenant } from './tenants-helpers.js'
+import { envelopes } from './visitor-sockets.js'
 
 const RUN = `cluster-${Date.now()}`
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -14,7 +15,31 @@ async function openAt(page, origin) {
 	await expect(page.getByTestId('push-ready')).toBeAttached({ timeout: 10_000 })
 }
 
-async function waitForBidder(seller) {
+function watchRecipientIds(seller) {
+	const ids = new Set()
+	seller.on('websocket', socket => {
+		socket.on('framereceived', ({ payload }) => {
+			for (const frame of envelopes([payload])) {
+				const updates = frame?.topic === '__rpc'
+					? (frame.event === '__batch' ? frame.data.batch : [frame.data])
+					: [frame]
+				for (const update of updates) {
+					if (update?.topic?.split('/').at(-1) !== 'gallery:recipients' || !Array.isArray(update.data)) continue
+					ids.clear()
+					for (const profile of update.data) ids.add(profile.id)
+				}
+			}
+		})
+	})
+	return ids
+}
+
+async function waitForBidder(seller, recipients, bidder) {
+	const id = await bidder.getByTestId('my-id').getAttribute('data-user-id')
+	expect(id).toBeTruthy()
+	// A recently disconnected visitor can keep the button count positive
+	// before the new bidder appears in this seller's recipient snapshot.
+	await expect.poll(() => recipients.has(id), { timeout: 10_000 }).toBe(true)
 	await expect.poll(
 		async () => (await seller.getByTestId('list-submit').textContent()) ?? '',
 		{ timeout: 10_000 }
@@ -35,10 +60,11 @@ test.describe('cluster: /demos/auctions', () => {
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const recipients = watchRecipientIds(a)
 		try {
 			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex')])
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
-			await waitForBidder(a)
+			await waitForBidder(a, recipients, b)
 			const item = `lot-${RUN}-sold`
 			await list(a, item, { duration: 8 })
 			const card = b.getByTestId('inbox-card').filter({ hasText: item })
@@ -67,9 +93,10 @@ test.describe('cluster: /demos/auctions', () => {
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const recipients = watchRecipientIds(a)
 		try {
 			await Promise.all([openAt(a, INSTANCE_A), openAt(b, INSTANCE_B)])
-			await waitForBidder(a)
+			await waitForBidder(a, recipients, b)
 			const item = `lot-${RUN}-pass`
 			await list(a, item)
 			const card = b.getByTestId('inbox-card').filter({ hasText: item })
@@ -93,9 +120,11 @@ test.describe('cluster: /demos/auctions', () => {
 			const a = await seller.newPage()
 			const b = await seller.newPage()
 			const watcher = await bidder.newPage()
+			const recipientsA = watchRecipientIds(a)
+			const recipientsB = watchRecipientIds(b)
 			await openAt(a, INSTANCE_A)
 			await Promise.all([openAt(b, INSTANCE_B), openAt(watcher, INSTANCE_B)])
-			await Promise.all([waitForBidder(a), waitForBidder(b)])
+			await Promise.all([waitForBidder(a, recipientsA, watcher), waitForBidder(b, recipientsB, watcher)])
 			const label = 'cap-' + RUN
 			for (const [i, page] of [a, b, a].entries()) {
 				const name = label + '-' + i

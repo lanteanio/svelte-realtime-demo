@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The auction cluster tests wait until the seller can see the intended bidder. The Redis gallery test controls its background refresh while it simulates a paused worker.
 - The Ops cluster test waits for both dashboards to subscribe and takes a fresh reading on the other worker after opening a stream.
 - A two-replica browser test keeps the gallery open through two minutes of shared board edits and verifies occupancy after an observer misses a departure while disconnected.
 - Forget me pins the visitor shown by the live connection across retries, confines other known sockets after an uncertain session deletion, and reports when the browser could not confirm cookie removal.

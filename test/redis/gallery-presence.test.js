@@ -4,6 +4,9 @@ import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { createGalleryPresence } from '../../src/lib/server/gallery-presence.js'
 
 test('gallery counts deduplicate replicas and repair refused deliveries', async (t) => {
+	// Explicit refreshes bracket each Redis operation and simulate a paused worker.
+	// Keep the background sampler from renewing its lease during the 33 rotations.
+	t.mock.timers.enable({ apis: ['setInterval'] })
 	if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 	const prefix = 'test:gallery:' + crypto.randomUUID() + ':'
 	const redis = createRedisClient({ url: process.env.REDIS_TEST_URL, keyPrefix: prefix })
