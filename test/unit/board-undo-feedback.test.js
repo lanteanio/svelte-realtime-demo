@@ -61,6 +61,16 @@ test('undo countdown is idle without a live deadline and stops exactly at the la
 	assert.equal(updates.length, 5)
 })
 
+test('fractional receipt deadlines wake only once per displayed second', (t) => {
+	t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+	const schedule = t.mock.method(globalThis, 'setTimeout')
+	const updates = []
+	startUndoCountdown([3500.5], now => updates.push(now))
+	for (const ms of [500, 1, 999, 1, 999, 1]) t.mock.timers.tick(ms)
+	assert.deepEqual(updates, [1000, 1501, 2501, 3501])
+	assert.deepEqual(schedule.mock.calls.map(call => call.arguments[1]), [501, 1000, 1000])
+})
+
 test('disposing or replacing undo deadlines cancels the previous countdown', (t) => {
 	t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
 	const old = []

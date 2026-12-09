@@ -20,7 +20,8 @@ export function startUndoCountdown(deadlines, update) {
 		for (const deadline of deadlines) {
 			if (deadline > now) delay = Math.min(delay, deadline - now)
 		}
-		timer = setTimeout(tick, delay)
+		// PostgreSQL receipt times can include a fraction of a millisecond.
+		timer = setTimeout(tick, Math.ceil(delay))
 	}
 	tick()
 	return () => clearTimeout(timer)
