@@ -15,7 +15,9 @@
 	is exhausted; a target moving along the ray can still be hit.
 -->
 <script>
+	import { movementInput } from '$lib/movement-input'
 	import MovePad from '$lib/components/MovePad.svelte'
+	import { shooterState, clientCommandCodec } from '../../../live/demos/shooter-wire.js'
 	import { shooter } from '$live/demos/shooter'
 	import { apply, RANGE_W, RANGE_H, HITBOX_R, SHOT_MAX_DIST } from '../../../live/demos/shooter.shared.js'
 
@@ -23,12 +25,13 @@
 
 	const view = shooter.smooth({
 		apply,
+		wire: { state: shooterState, command: clientCommandCodec },
 		initial: { x: RANGE_W / 2, y: RANGE_H / 2, hp: 3, score: 0 }
 	})
-	const pendingShots = new Set()
+	const pendingTimers = new Set()
 	$effect(() => () => {
-		for (const timer of pendingShots) clearTimeout(timer)
-		pendingShots.clear()
+		for (const timer of pendingTimers) clearTimeout(timer)
+		pendingTimers.clear()
 		view.destroy()
 	})
 
@@ -46,13 +49,16 @@
 			shotsFired += 1
 			addFlash(angle)
 		}
-		if (lagMs > 0) {
-			const timer = setTimeout(() => {
-				pendingShots.delete(timer)
-				send()
-			}, lagMs)
-			pendingShots.add(timer)
-		} else send()
+		if (lagMs > 0) schedule(send, lagMs)
+		else send()
+	}
+
+	function schedule(callback, ms) {
+		const timer = setTimeout(() => {
+			pendingTimers.delete(timer)
+			callback()
+		}, ms)
+		pendingTimers.add(timer)
 	}
 
 	// --- One-shot visuals: muzzle flash lines and hit sparks ---
@@ -69,13 +75,13 @@
 			x2: x1 + Math.cos(angle) * SHOT_MAX_DIST,
 			y2: y1 + Math.sin(angle) * SHOT_MAX_DIST
 		}]
-		setTimeout(() => { flashes = flashes.filter((f) => f.id !== id) }, 150)
+		schedule(() => { flashes = flashes.filter((f) => f.id !== id) }, 150)
 	}
 
 	function addSpark(at) {
 		const id = ++fxId
 		sparks = [...sparks, { id, x: at.x, y: at.y }]
-		setTimeout(() => { sparks = sparks.filter((s) => s.id !== id) }, 400)
+		schedule(() => { sparks = sparks.filter((s) => s.id !== id) }, 400)
 	}
 
 	// Immediate click receipt, separate from the shot itself: with lag on the
@@ -89,7 +95,7 @@
 	function addClickRing(x, y) {
 		const id = ++fxId
 		clickRings = [...clickRings, { id, x, y }]
-		setTimeout(() => { clickRings = clickRings.filter((r) => r.id !== id) }, 300)
+		schedule(() => { clickRings = clickRings.filter((r) => r.id !== id) }, 300)
 	}
 
 	// Hit events ride the channel, not state: onHit's emitEvent lands here
@@ -131,7 +137,7 @@
 	function fireAtNearest() {
 		let best = null
 		let bestD = Infinity
-		for (const [, s] of targets) {
+		for (const [, s] of entities.targets) {
 			const dx = s.x - view.local.x
 			const dy = s.y - view.local.y
 			const d = dx * dx + dy * dy
@@ -146,7 +152,6 @@
 	}
 
 	// --- Movement: held keys drained by a ~30Hz rAF-gated loop ---
-	const held = new Set()
 
 	function keyFor(e) {
 		switch (e.key) {
@@ -186,40 +191,29 @@
 		}
 		const k = keyFor(e)
 		if (!k) return
-		held.add(k)
+		movement.press(k)
 		e.preventDefault()
 	}
 
 	function onKeyup(e) {
 		const k = keyFor(e)
-		if (k) held.delete(k)
+		if (k) movement.release(k)
 	}
 
-	$effect(() => {
-		let raf
-		let last = 0
-		const loop = (ts) => {
-			raf = requestAnimationFrame(loop)
-			if (ts - last < 33) return
-			last = ts
-			if (held.size === 0) return
-			let dx = 0
-			let dy = 0
-			if (held.has('left')) dx -= STEP
-			if (held.has('right')) dx += STEP
-			if (held.has('up')) dy -= STEP
-			if (held.has('down')) dy += STEP
-			if (dx !== 0 || dy !== 0) view.command({ type: 'move', dx, dy })
-		}
-		raf = requestAnimationFrame(loop)
-		return () => cancelAnimationFrame(raf)
+	const movement = movementInput((x, y) => {
+		if (x || y) view.command({ type: 'move', dx: x * STEP, dy: y * STEP })
 	})
+	$effect(() => () => movement.clear())
 
-	const targets = $derived([...view.remote].filter(([, s]) => s.npc))
-	const others = $derived([...view.remote].filter(([, s]) => !s.npc))
+	const entities = $derived.by(() => {
+		const targets = []
+		const others = []
+		for (const entry of view.remote) (entry[1].npc ? targets : others).push(entry)
+		return { targets, others }
+	})
 </script>
 
-<svelte:window onkeydown={onKeydown} onkeyup={onKeyup} />
+<svelte:window onkeydown={onKeydown} onkeyup={onKeyup} onblur={movement.clear} />
 
 <div class="max-w-5xl mx-auto p-8 space-y-4">
 	<header>
@@ -257,7 +251,7 @@
 					{#each flashes as f (f.id)}
 						<line x1={f.x1} y1={f.y1} x2={f.x2} y2={f.y2} class="stroke-warning" stroke-width="1.5" opacity="0.8" />
 					{/each}
-					{#each targets as [key, s] (key)}
+					{#each entities.targets as [key, s] (key)}
 						<circle
 							cx={s.x} cy={s.y} r={HITBOX_R}
 							class="fill-secondary stroke-secondary-content/40"
@@ -267,7 +261,7 @@
 							data-key={key}
 						/>
 					{/each}
-					{#each others as [key, s] (key)}
+					{#each entities.others as [key, s] (key)}
 						<circle cx={s.x} cy={s.y} r="9" class="fill-accent" data-testid="sh-other" data-key={key} />
 					{/each}
 					{#each sparks as sp (sp.id)}
@@ -301,8 +295,8 @@
 				<p class="text-xs opacity-50">WASD / arrows to move; click the arena or press Space to shoot.</p>
 				<MovePad
 					idPrefix="sh-move"
-					onpress={(direction) => held.add(direction)}
-					onrelease={(direction) => held.delete(direction)}
+					onpress={movement.press}
+					onrelease={movement.release}
 				/>
 			</div>
 		</div>

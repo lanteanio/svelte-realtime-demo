@@ -73,8 +73,11 @@ declare module "$live/demos/alarms" {
 }
 
 declare module "$live/demos/arena" {
+  import type { StreamStore, RpcError } from 'svelte-realtime/client';
   import type { CurrentReadable } from 'svelte-realtime/client';
+
   export const population: (...args: any[]) => Promise<any>;
+  export const populationCount: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const arena: { status: import('svelte-realtime/client').CurrentReadable<string>, smooth: (...args: any[]) => import('svelte-realtime/smooth').SmoothEntity, [member: string]: any };
   export const empty: CurrentReadable<undefined>;
 }

@@ -9,15 +9,14 @@ export function isCardRecord(value) {
  * replica reads the columns in the same order, so the first entry wins.
  * The underlying CRDT is only changed by an explicit edit.
  * @param {unknown[][]} lists
- * @param {{get: (id: string) => unknown}} cards
  * @returns {string[][]}
  */
-export function cardIdsByColumn(lists, cards) {
+export function cardIdsByColumn(lists) {
 	const seen = new Set()
 	return lists.map((list) => {
 		const ids = []
 		for (const id of list) {
-			if (typeof id !== 'string' || seen.has(id) || !isCardRecord(cards.get(id))) continue
+			if (typeof id !== 'string' || seen.has(id)) continue
 			seen.add(id)
 			ids.push(id)
 		}

@@ -37,6 +37,9 @@
 
 	const room = lounge.room()
 	const peers = $derived(me ? room.others.filter(person => person.key !== me.id) : [])
+	const peersByKey = $derived(new Map(peers.map(peer => [peer.key, {
+		name: peer.data?.name ?? 'anon', color: peer.color, ink: labelColorOn(peer.color)
+	}])))
 	const peerCursors = $derived(me ? room.cursors.filter(cursor => cursor.key !== me.id) : [])
 	const feed = lounge.data()
 	const feedError = feed.error
@@ -62,8 +65,7 @@
 	/** Resolve a roster key to a display name (self included). */
 	function nameFor(key) {
 		if (me?.id === key) return `${me.name} (you)`
-		const peer = peers.find((p) => p.key === key)
-		return peer?.data?.name ?? 'anon'
+		return peersByKey.get(key)?.name ?? 'anon'
 	}
 
 	const lockHolderName = $derived(lockHolder != null ? nameFor(lockHolder) : null)
@@ -81,16 +83,37 @@
 	// One cursor publish per animation frame, no matter how fast the
 	// pointer moves. Coordinates are normalized to the canvas so dots
 	// land on the same relative spot in differently sized windows.
-	let rafPending = false
-	function onPointerMove(e) {
-		if (rafPending) return
-		rafPending = true
-		const rect = e.currentTarget.getBoundingClientRect()
-		const x = Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 1000
-		const y = Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 1000
-		requestAnimationFrame(() => {
-			rafPending = false
-			room.move({ x, y })
+	let frame = null
+	let pointerX = 0
+	let pointerY = 0
+	let width = 0
+	let height = 0
+
+	function measureCanvas(node) {
+		const resize = () => { width = node.clientWidth; height = node.clientHeight }
+		resize()
+		const observer = new ResizeObserver(resize)
+		observer.observe(node)
+		return {
+			destroy() {
+				observer.disconnect()
+				if (frame !== null) cancelAnimationFrame(frame)
+			}
+		}
+	}
+
+	function onPointerMove(event) {
+		// All children ignore pointer events. Offsets stay relative to the
+		// canvas padding edge even when a scroll or layout shift moves it.
+		pointerX = event.offsetX
+		pointerY = event.offsetY
+		if (frame !== null) return
+		frame = requestAnimationFrame(() => {
+			frame = null
+			if (width && height) room.move({
+				x: Math.round(pointerX / width * 1000) / 1000,
+				y: Math.round(pointerY / height * 1000) / 1000
+			})
 		})
 	}
 
@@ -107,18 +130,31 @@
 	async function blurHeadline() {
 		editing = false
 		try {
-			await room.setTyping(false)
+			await stopTyping()
 			await room.releaseLock('headline')
 		} catch (err) {
 			actionError = errText(err)
 		}
 	}
 
-	function inputHeadline() {
-		// Fire-and-forget flag; errors here would only ever be transport
-		// noise, but keep the same guard as every other send path.
-		try { room.setTyping(true) } catch { /* transient flag, ignore */ }
+	let typingTimer = null
+	function stopTyping() {
+		if (typingTimer === null) return
+		clearTimeout(typingTimer)
+		typingTimer = null
+		return room.setTyping(false)
 	}
+
+	function inputHeadline() {
+		if (typingTimer === null) {
+			Promise.resolve(room.setTyping(true)).catch(err => { actionError = errText(err) })
+		} else clearTimeout(typingTimer)
+		typingTimer = setTimeout(() => {
+			Promise.resolve(stopTyping()).catch(err => { actionError = errText(err) })
+		}, 2000)
+	}
+
+	$effect(() => () => clearTimeout(typingTimer))
 
 	async function submitHeadline(e) {
 		e.preventDefault()
@@ -230,7 +266,7 @@
 					<li class="badge gap-1" style:background={me.color} style:color={labelColorOn(me.color)}>{me.name} (you)</li>
 				{/if}
 				{#each peers as person (person.key)}
-					<li class="badge gap-1" style:background={person.color} style:color={labelColorOn(person.color)} data-testid="mp-roster-other">
+					<li class="badge gap-1" style:background={person.color} style:color={peersByKey.get(person.key)?.ink} data-testid="mp-roster-other">
 						{person.data?.name ?? 'anon'}
 					</li>
 				{/each}
@@ -247,17 +283,19 @@
 			<h2 class="section-title card-title">Shared canvas</h2>
 			<div
 				class="relative h-72 rounded bg-base-200 border border-base-300 cursor-crosshair overflow-hidden touch-none select-none"
+				style="container-type: size"
+				use:measureCanvas
 				onpointermove={onPointerMove}
 				data-testid="mp-canvas"
 			>
 				{#each peerCursors as c (c.key)}
 					<div
-						class="absolute pointer-events-none transition-all duration-75"
-						style="left: {(c.x ?? 0) * 100}%; top: {(c.y ?? 0) * 100}%;"
+						class="absolute left-0 top-0 pointer-events-none transition-transform duration-75"
+						style="transform: translate3d({(c.x ?? 0) * 100}cqw, {(c.y ?? 0) * 100}cqh, 0)"
 						data-testid="mp-cursor"
 					>
 						<div class="w-3 h-3 rounded-full border-2 border-base-100 -translate-x-1/2 -translate-y-1/2" style:background={c.color}></div>
-						<div class="text-[10px] font-semibold px-1 rounded whitespace-nowrap" style:background={c.color} style:color={labelColorOn(c.color)}>
+						<div class="text-[10px] font-semibold px-1 rounded whitespace-nowrap" style:background={c.color} style:color={peersByKey.get(c.key)?.color === c.color ? peersByKey.get(c.key)?.ink : labelColorOn(c.color)}>
 							{nameFor(c.key)}
 						</div>
 					</div>

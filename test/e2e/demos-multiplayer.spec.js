@@ -4,6 +4,7 @@ import {
 	REACTION_TOKENS,
 	animationTime,
 	cursorFor,
+	expectCursorPosition,
 	expectNoMultiplayerErrors,
 	isConnected,
 	moveCursor,
@@ -113,6 +114,13 @@ test.describe('/demos/multiplayer', () => {
 			// The typing echo also fires WHERE the typing happens - the
 			// roster line sits a full viewport away on phones.
 			await expect(b.getByTestId('mp-typing-inline')).toContainText(`${nameA} is typing...`)
+			await expect(b.getByTestId('mp-typing')).toHaveText('Nobody is typing.')
+			await expect(b.getByTestId('mp-lock-state')).toContainText(nameA)
+			await inputA.press('End')
+			await inputA.press('!')
+			await expect(b.getByTestId('mp-typing')).toContainText(nameA)
+			await inputA.press('Backspace')
+
 			await a.getByTestId('mp-headline-submit').click()
 			await Promise.all([
 				expect(a.getByTestId('mp-headline-display')).toHaveText(fromA),
@@ -152,12 +160,24 @@ test.describe('/demos/multiplayer', () => {
 			await moveCursor(a, 0.25, 0.35)
 			const cursorAOnB = cursorFor(b, nameA)
 			await expect(cursorAOnB).toBeVisible({ timeout: 10_000 })
-			await expect(cursorAOnB).toHaveAttribute('style', /left: 25%; top: 35%/)
+			await expectCursorPosition(cursorAOnB, 25, 35)
+
+			await a.getByTestId('mp-canvas').evaluate(canvas => {
+				const rect = canvas.getBoundingClientRect()
+				for (const [x, y] of [[0.1, 0.1], [0.82, 0.74]]) {
+					canvas.dispatchEvent(new PointerEvent('pointermove', {
+						bubbles: true,
+						clientX: rect.left + canvas.clientLeft + x * canvas.clientWidth,
+						clientY: rect.top + canvas.clientTop + y * canvas.clientHeight
+					}))
+				}
+			})
+			await expectCursorPosition(cursorAOnB, 82, 74)
 
 			await moveCursor(b, 0.7, 0.65)
 			const cursorBOnA = cursorFor(a, nameB)
 			await expect(cursorBOnA).toBeVisible({ timeout: 10_000 })
-			await expect(cursorBOnA).toHaveAttribute('style', /left: 70%; top: 65%/)
+			await expectCursorPosition(cursorBOnA, 70, 65)
 			await ctxB.close()
 			await expect(a.getByTestId('mp-roster-other').filter({ hasText: nameB })).toHaveCount(0, { timeout: 15_000 })
 			await expect(cursorFor(a, nameB)).toHaveCount(0, { timeout: 15_000 })

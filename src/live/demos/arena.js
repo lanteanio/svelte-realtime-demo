@@ -18,8 +18,7 @@
  *   a hash of the NPC key - no Math.random anywhere in the sim.
  * - interest: { radius, position, lod } is the per-client cull: near
  *   entities every tick, the mid ring every 3rd, the fringe every 6th.
- * - `population` is a plain RPC returning the authoritative catalog size
- *   (tracked from onTick) so the HUD shows an honest denominator.
+ * - The HUD subscribes to catalog size changes from the authority.
  *
  * Cluster note: platform.smooth (wired in src/hooks.ws.js) makes one
  * replica the topic's tick authority; the others forward commands and
@@ -27,14 +26,15 @@
  * its own subscribers - the cull holds on the 4-replica deploy too.
  */
 
-import { live } from 'svelte-realtime/server'
+import { live, publish } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { DEMO_TENANTS } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
-import { apply, drift, spawnFor, hash01 } from './arena.shared.js'
+import { apply, drift, spawnFor, hash01, arenaState } from './arena.shared.js'
 
 const TICK_MS = 50
 const NPC_COUNT = 150
-const POPULATION_KEY = 'demos:arena:population'
+const NPC_KEYS = Array.from({ length: NPC_COUNT }, (_, i) => 'npc:' + i)
 
 /**
  * NPC starting state: shared spawn plus a hash-derived velocity of
@@ -52,28 +52,30 @@ function npcSpawn(key) {
 	}
 }
 
-// Authoritative catalog size, refreshed once per tick on the instance
-// that runs the authority. Mirror changes to Redis so `population()` can
-// answer from any RPC replica; SO_REUSEPORT does not guarantee that the
-// page's RPC lands on the smooth authority process.
-let lastCatalogSize = 0
-let lastStoredCatalogSize = -1
-let cachedPopulation = null
-let cachedPopulationAt = 0
+// SmoothWorld exposes the catalog as a snapshot. Sample it once per second
+// on the authority, regardless of how many clients are watching the HUD.
+const scopes = new Map([null, ...DEMO_TENANTS].map(tenantId => {
+	const prefix = tenantId === null ? '' : `@t/${tenantId}/`
+	return [prefix + TOPICS.demoArenaMain, {
+		tenantId, key: prefix + TOPICS.demoArenaPopulation,
+		sampledAt: -Infinity, storedAt: -Infinity, storedSize: -1, size: 0, storing: false
+	}]
+}))
 
-// The size only moves when a player joins or leaves, so a write per change is
-// enough; `mirrorPopulation` is called from inside a 50ms tick and must never
-// throw into it.
-function mirrorPopulation(size) {
-	if (size === lastStoredCatalogSize) return
-	lastStoredCatalogSize = size
+async function mirrorPopulation(scope, time) {
+	const size = scope.size
+	if (scope.storing || (scope.storedSize === size && time - scope.storedAt < 60_000)) return
+	scope.storing = true
 	try {
-		void redis.redis.set(POPULATION_KEY, String(size)).catch(() => {
-			// Retry on the next tick if Redis was transiently unavailable.
-			lastStoredCatalogSize = -1
-		})
+		await redis.redis.set(scope.key, String(size))
+		if (scope.tenantId === null) publish(TOPICS.demoArenaPopulation, 'set', size)
+		else live.tenant(scope.tenantId).publish(TOPICS.demoArenaPopulation, 'set', size)
+		scope.storedSize = size
+		scope.storedAt = time
 	} catch {
-		lastStoredCatalogSize = -1
+		// Retry at the next sample. The simulation keeps ticking.
+	} finally {
+		scope.storing = false
 	}
 }
 
@@ -84,23 +86,22 @@ export const arena = live.smooth({
 	tickMs: TICK_MS,
 	broadcastHz: 20,
 	onMissing: drift,
-	onTick(world) {
-		for (let i = 0; i < NPC_COUNT; i++) {
-			const key = 'npc:' + i
+	wire: { state: arenaState },
+	onTick(world, time) {
+		for (const key of NPC_KEYS) {
 			if (world.get(key) === undefined) world.ensure(key, npcSpawn(key))
 		}
-		lastCatalogSize = world.catalog().length
-		// The NPCs never rest and the HUD denominator should stay current even
-		// while every player idles - request the next tick always. The mirror
-		// below is the only statement here that can throw, and onTick's return
-		// value decides whether the arena keeps ticking at all, so nothing may
-		// sit between it and the return.
-		mirrorPopulation(lastCatalogSize)
+		const scope = scopes.get(world.topic)
+		if (scope && (time < scope.sampledAt || time - scope.sampledAt >= 1000)) {
+			scope.sampledAt = time
+			scope.size = world.catalog().length
+			void mirrorPopulation(scope, time)
+		}
 		return true
 	},
 	interest: {
 		radius: 420,
-		position: (s) => ({ x: s.x, y: s.y }),
+		position: (s) => s,
 		lod: [
 			{ within: 180, rate: 1 },
 			{ within: 300, rate: 3 },
@@ -109,34 +110,17 @@ export const arena = live.smooth({
 	}
 })
 
-/**
- * Catalog size for the HUD's "receiving X of Y" line. The world object only
- * exists inside the authority tick, so onTick mirrors size changes into Redis
- * and every replica reads the same denominator.
- *
- * The page polls this every 2s per open tab, so the read is cached for one
- * second per process: without it a busy arena turns one HUD line into O(tabs)
- * Redis round trips. A read failure falls back to the local cell rather than
- * rejecting - this RPC could not fail before, and surfacing an infrastructure
- * error in the demo's error line would be a worse answer than a stale count.
- */
-export const population = live(async () => {
-	const now = Date.now()
-	if (cachedPopulation !== null && now - cachedPopulationAt < 1000) return cachedPopulation
-	let shared = null
+async function readPopulation(ctx) {
+	const prefix = ctx.tenantId == null ? '' : `@t/${ctx.tenantId}/`
+	const scope = scopes.get(prefix + TOPICS.demoArenaMain)
+	if (!scope) return 0
 	try {
-		const raw = await redis.redis.get(POPULATION_KEY)
-		if (raw !== null) {
-			const parsed = Number(raw)
-			if (Number.isFinite(parsed) && parsed >= 0) shared = parsed
-		}
-	} catch {
-		shared = null
-	}
-	// Before the first mirrored write this replica may hold 0 while another
-	// holds the real size; prefer whichever is actually populated.
-	const value = shared ?? lastCatalogSize
-	cachedPopulation = value
-	cachedPopulationAt = now
-	return value
-})
+		const raw = await redis.redis.get(scope.key)
+		const shared = raw === null ? NaN : Number(raw)
+		if (Number.isFinite(shared) && shared >= 0) return shared
+	} catch { /* use the local authority's last sample */ }
+	return scope.size
+}
+
+export const population = live(readPopulation)
+export const populationCount = live.stream(TOPICS.demoArenaPopulation, readPopulation, { merge: 'set' })

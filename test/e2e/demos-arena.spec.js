@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage, waitForWS, watchWire } from './helpers.js'
+import { setSessionTenant } from './tenants-helpers.js'
 import { countWebSocketMessages, sampleRemoteMotion } from './arena-motion.js'
 
 // A `border` class paints nothing if its colour is transparent, so asking
@@ -54,6 +55,23 @@ async function camera(page) {
 }
 
 test.describe('/demos/arena', () => {
+	test('the population stream follows joins in the same smooth world', async ({ browser }) => {
+		const contexts = await Promise.all([browser.newContext(), browser.newContext(), browser.newContext()])
+		try {
+			const [a, b, joiner] = await Promise.all(contexts.map(ctx => ctx.newPage()))
+			await Promise.all([setSessionTenant(a, 'acme'), setSessionTenant(b, 'globex'), setSessionTenant(joiner, 'acme')])
+			await Promise.all([open(a), open(b)])
+			await expect.poll(async () => [(await hud(a)).total, (await hud(b)).total], { timeout: 15_000 }).toEqual([150, 150])
+			await open(joiner)
+			await expect.poll(async () => [(await hud(a)).total, (await hud(joiner)).total], { timeout: 15_000 }).toEqual([151, 151])
+			await expect(b.getByTestId('arena-hud')).toContainText('of 150 entities')
+			await contexts[2].close()
+			await expect.poll(async () => (await hud(a)).total, { timeout: 15_000 }).toBe(150)
+		} finally {
+			await Promise.all(contexts.map(ctx => ctx.close()))
+		}
+	})
+
 	test('renders the complete world, own/remote entities, honest HUD math, legend, and controls without errors', async ({ page }) => {
 		const errors = collectErrors(page)
 		await open(page)

@@ -30,7 +30,7 @@
 import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { apply, spawnFor, hash01, RANGE_W, RANGE_H, HITBOX_R, SHOT_MAX_DIST } from './shooter.shared.js'
-import { clientCommandCodec } from './shooter-wire.js'
+import { clientCommandCodec, shooterState } from './shooter-wire.js'
 
 const TICK_MS = 50
 const TARGET_COUNT = 8
@@ -45,6 +45,8 @@ const TARGET_COUNT = 8
 function orbitFor(i) {
 	const key = 'npc:target-' + i
 	return {
+		key,
+		spawn: { ...spawnFor(key), npc: true },
 		cx: 90 + hash01(key, 11) * (RANGE_W - 180),
 		cy: 70 + hash01(key, 12) * (RANGE_H - 140),
 		r: 40 + hash01(key, 13) * 35,
@@ -58,19 +60,17 @@ const ORBITS = Array.from({ length: TARGET_COUNT }, (_, i) => orbitFor(i))
 export const shooter = live.smooth({
 	topic: TOPICS.demoShooterRange,
 	apply,
-	wire: { command: clientCommandCodec },
+	wire: { command: clientCommandCodec, state: shooterState },
 	initial: (key) => spawnFor(key),
 	tickMs: TICK_MS,
 	onTick(world, t) {
 		const ts = t / 1000
-		for (let i = 0; i < TARGET_COUNT; i++) {
-			const key = 'npc:target-' + i
-			const o = ORBITS[i]
-			const cur = world.ensure(key, { ...spawnFor(key), npc: true })
+		for (const o of ORBITS) {
+			const cur = world.ensure(o.key, o.spawn)
 			const a = o.phase + o.w * ts
 			// set() replaces + broadcasts this tick; hp/score ride along
 			// from the current state so damage respawns are not overwritten.
-			world.set(key, {
+			world.set(o.key, {
 				...cur,
 				x: Math.round(o.cx + Math.cos(a) * o.r),
 				y: Math.round(o.cy + Math.sin(a) * o.r)
@@ -81,7 +81,7 @@ export const shooter = live.smooth({
 	},
 	interest: {
 		radius: 800,
-		position: (s) => ({ x: s.x, y: s.y })
+		position: (s) => s
 	},
 	hitTest: {
 		shot: {

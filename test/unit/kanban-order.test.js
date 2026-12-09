@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cardIdsByColumn, removeCardId } from '../../src/lib/kanban-order.js'
+import { cardIdsByColumn, isCardRecord, removeCardId } from '../../src/lib/kanban-order.js'
 
 test('a merged order lists complete cards once and preserves their relative order', () => {
 	const cards = new Map([
@@ -8,10 +8,12 @@ test('a merged order lists complete cards once and preserves their relative orde
 		['pending', null], ['invalid', { title: 7 }]
 	])
 	const lists = [['a', 'pending', 'a', 'invalid', 'b'], ['b', 'c'], ['missing', false]]
-	assert.deepEqual(cardIdsByColumn(lists, cards), [['a', 'b'], ['c'], []])
+	const ordered = cardIdsByColumn(lists)
+	const visible = () => ordered.map(ids => ids.filter(id => isCardRecord(cards.get(id))))
+	assert.deepEqual(visible(), [['a', 'b'], ['c'], []])
 	cards.set('pending', { title: 'Now ready' })
 	cards.set('missing', { title: 'Arrived after its order entry' })
-	assert.deepEqual(cardIdsByColumn(lists, cards), [['a', 'pending', 'b'], ['c'], ['missing']])
+	assert.deepEqual(visible(), [['a', 'pending', 'b'], ['c'], ['missing']])
 })
 
 test('an edit removes all positions for the selected card without shifting its neighbours out', () => {

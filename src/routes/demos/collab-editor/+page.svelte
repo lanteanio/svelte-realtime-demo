@@ -58,7 +58,7 @@
 	})
 
 	let editError = $state('')
-	let localSelections = $state({ offset: null, crdt: null })
+	let localSelections = $state.raw({ offset: null, crdt: null })
 
 	/**
 	 * Common prefix/suffix diff between two document values. Exact for the
@@ -173,7 +173,7 @@
 		try {
 			if (start === end) {
 				room.setSelection(null)
-				localSelections[mode] = null
+				localSelections = { ...localSelections, [mode]: null }
 			} else if (mode === 'crdt') {
 				room.setSelection({ field: 'body', start, end })
 				// Keep the ANCHOR, not the offsets. The numbers are only true of
@@ -182,11 +182,11 @@
 				// other tab re-resolves this selection from its anchor on each
 				// edit, so storing raw offsets here made the acting visitor the
 				// one participant whose own row drifted.
-				localSelections[mode] = { anchor: Array.from(body.anchorRange(start, end)) }
+				localSelections = { ...localSelections, crdt: { anchor: body.anchorRange(start, end) } }
 			} else {
 				const snippet = body.value.slice(start, end)
 				room.setSelection({ start, end, snippet })
-				localSelections[mode] = { start, end, snippet }
+				localSelections = { ...localSelections, offset: { start, end, snippet } }
 			}
 		} catch (err) {
 			editError = err?.message ?? String(err)
@@ -203,17 +203,13 @@
 	}
 
 	/**
-	 * Flatten a room's remote selections into renderable rows. Reads
-	 * room.selections, room.others, and body.value, so calling it from
-	 * the template re-runs it on every roster push and every edit -
-	 * which is exactly what makes the crdt panel's ranges re-glue and
-	 * the offset panel's ranges visibly drift. A row whose publish-time
-	 * snippet no longer matches the text its numbers cover is drifted -
-	 * only offset rows can carry a snippet, so only they can drift.
+	 * Resolve selections against the current document so anchored ranges stay
+	 * on their text and fixed offsets can show the text they now cover.
 	 * @param {import('svelte-realtime/multiplayer').MultiplayerRoom} room
 	 * @param {'offset' | 'crdt'} mode
+	 * @param {Map} peers
 	 */
-	function selectionRows(room, mode) {
+	function selectionRows(room, mode, peers) {
 		const text = body.value
 		const rows = []
 		const local = localSelections[mode]
@@ -225,8 +221,8 @@
 			// made the proof contradict itself for the person most likely to be
 			// watching. The offset row keeps its frozen numbers deliberately:
 			// that drift is the thing that panel exists to show.
-			const resolved = mode === 'crdt' && Array.isArray(local.anchor)
-				? body.resolveRange(new Uint8Array(local.anchor))
+			const resolved = mode === 'crdt' && local.anchor instanceof Uint8Array
+				? body.resolveRange(local.anchor)
 				: local
 			if (resolved) {
 				const start = Math.max(0, Math.min(resolved.start, text.length))
@@ -254,7 +250,7 @@
 			// the drift renders as a wrong-but-visible bar, never a crash.
 			const start = Math.max(0, Math.min(sel.start, text.length))
 			const end = Math.max(start, Math.min(sel.end, text.length))
-			const peer = room.others.find((p) => p.key === key)
+			const peer = peers.get(key)
 			rows.push({
 				key,
 				name: peer?.data?.name ?? 'peer',
@@ -269,17 +265,19 @@
 		return rows
 	}
 
-	/** @param {import('svelte-realtime/multiplayer').MultiplayerRoom} room */
-	function peerCount(room) {
-		return me ? room.others.filter(person => person.key !== me.id).length : 0
+	function indexPeers(room) {
+		return new Map(me ? room.others.filter(p => p.key !== me.id).map(p => [p.key, p]) : [])
 	}
+	const offsetPeers = $derived(indexPeers(offsetView))
+	const crdtPeers = $derived(indexPeers(crdtView))
+	const offsetRows = $derived(selectionRows(offsetView, 'offset', offsetPeers))
+	const crdtRows = $derived(selectionRows(crdtView, 'crdt', crdtPeers))
 
 	function clearDocument() {
 		if (!confirmDestructive('Clear the shared collaborative document?')) return
 		try {
 			if (body.length > 0) body.delete(0, body.length)
-			localSelections.offset = null
-			localSelections.crdt = null
+			localSelections = { offset: null, crdt: null }
 			editError = ''
 		} catch (err) {
 			editError = err?.message ?? String(err)
@@ -343,7 +341,7 @@
 		{/if}
 	</div>
 
-	{#snippet panel(mode, title, room, testPrefix)}
+	{#snippet panel(mode, title, room, testPrefix, rows, peers)}
 		<section class="card bg-base-200" data-testid="{testPrefix}-panel">
 			<div class="card-body py-3 space-y-2">
 				<h2 class="section-title card-title">
@@ -361,11 +359,11 @@
 					data-testid="{testPrefix}-textarea"
 				></textarea>
 				<div class="text-xs opacity-60">
-					{peerCount(room)}
-					{peerCount(room) === 1 ? 'other person' : 'others'} in this room
+					{peers.size}
+					{peers.size === 1 ? 'other person' : 'others'} in this room
 				</div>
 				<div class="space-y-2" data-testid="{testPrefix}-selections">
-					{#each selectionRows(room, mode) as row (row.key)}
+					{#each rows as row (row.key)}
 						<div
 							class="text-xs space-y-1 rounded px-2 py-1 {row.local ? 'border border-primary/40 bg-primary/10' : ''}"
 							data-testid="{testPrefix}-selection-row"
@@ -403,8 +401,8 @@
 	{/snippet}
 
 	<div class="grid grid-cols-1 @5xl:grid-cols-2 gap-4">
-		{@render panel('offset', 'Offset selections (drift)', offsetView, 'collab-offset')}
-		{@render panel('crdt', 'CRDT selections (glued)', crdtView, 'collab-crdt')}
+		{@render panel('offset', 'Offset selections (drift)', offsetView, 'collab-offset', offsetRows, offsetPeers)}
+		{@render panel('crdt', 'CRDT selections (glued)', crdtView, 'collab-crdt', crdtRows, crdtPeers)}
 	</div>
 
 	<aside class="text-xs opacity-50 leading-relaxed space-y-2">

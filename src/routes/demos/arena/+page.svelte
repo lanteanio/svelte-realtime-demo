@@ -13,11 +13,11 @@
 	not where your entity is.
 -->
 <script>
-	import { onMount } from 'svelte'
+	import { movementInput } from '$lib/movement-input'
 	import MovePad from '$lib/components/MovePad.svelte'
 	import { interestReading } from '$lib/interest-reading'
-	import { arena, population } from '$live/demos/arena'
-	import { apply, WORLD_W, WORLD_H } from '../../../live/demos/arena.shared.js'
+	import { arena, populationCount } from '$live/demos/arena'
+	import { apply, arenaState, WORLD_W, WORLD_H } from '../../../live/demos/arena.shared.js'
 
 	// A 900x600 view exposes the 420-unit cull rim at the left/right edges
 	// and the complete 300-unit LOD ring. The former 640x420 view sat wholly
@@ -53,30 +53,13 @@
 	// The client factory takes the SAME pure apply the server declared.
 	// `initial` here is the pre-sync placeholder state; the first sync
 	// reply replaces it with the server's authoritative spawn.
-	const view = arena.smooth({ apply, initial: { x: WORLD_W / 2, y: WORLD_H / 2 } })
+	const view = arena.smooth({ apply, wire: { state: arenaState }, initial: { x: WORLD_W / 2, y: WORLD_H / 2 } })
 	$effect(() => () => view.destroy())
 
-	// --- Population poll (the HUD's honest denominator) ---
-	let total = $state(0)
-	let errorMsg = $state('')
-
-	onMount(() => {
-		let alive = true
-		const tick = async () => {
-			try {
-				const n = await population()
-				if (alive) { total = n; errorMsg = '' }
-			} catch (err) {
-				if (alive) errorMsg = err?.message ?? 'population read failed'
-			}
-		}
-		tick()
-		const timer = setInterval(tick, 2000)
-		return () => { alive = false; clearInterval(timer) }
-	})
+	const total = populationCount
+	const populationError = total.error
 
 	// --- Input: held keys drained by a ~30Hz rAF-gated command loop ---
-	const held = new Set()
 
 	function keyFor(e) {
 		switch (e.key) {
@@ -92,45 +75,24 @@
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
 		const k = keyFor(e)
 		if (!k) return
-		held.add(k)
+		movement.press(k)
 		e.preventDefault()
 	}
 
 	function onKeyup(e) {
 		const k = keyFor(e)
-		if (k) held.delete(k)
+		if (k) movement.release(k)
 	}
 
-	$effect(() => {
-		let raf
-		let last = 0
-		const loop = (ts) => {
-			raf = requestAnimationFrame(loop)
-			if (ts - last < 33) return
-			last = ts
-			// The keys that move the entity keep working in spectate - they
-			// pan the camera instead of going silently dead the moment the
-			// mode that most needs navigation begins.
-			if (spectating && held.size === 0 && camReportPending) {
-				camReportPending = false
-				view.reportCenter(camX, camY)
-				return
-			}
-			if (held.size === 0) return
-			let dx = 0
-			let dy = 0
-			const step = spectating ? PAN_KEY_STEP : STEP
-			if (held.has('left')) dx -= step
-			if (held.has('right')) dx += step
-			if (held.has('up')) dy -= step
-			if (held.has('down')) dy += step
-			if (dx === 0 && dy === 0) return
-			if (spectating) panBy(dx, dy)
-			else view.command({ type: 'move', dx, dy })
-		}
-		raf = requestAnimationFrame(loop)
-		return () => cancelAnimationFrame(raf)
+	const movement = movementInput((x, y) => {
+		if (!x && !y) return
+		if (spectating) panBy(x * PAN_KEY_STEP, y * PAN_KEY_STEP)
+		else view.command({ type: 'move', dx: x * STEP, dy: y * STEP })
+	}, () => {
+		if (spectating && camReportPending) view.reportCenter(camX, camY)
+		camReportPending = false
 	})
+	$effect(() => () => movement.clear())
 
 	// --- Spectate: pan the area of interest instead of the entity ---
 	let spectating = $state(false)
@@ -140,6 +102,7 @@
 	function toggleSpectate() {
 		spectating = !spectating
 		if (spectating) {
+			camReportPending = false
 			camX = Math.round(view.local.x)
 			camY = Math.round(view.local.y)
 			view.reportCenter(camX, camY)
@@ -205,16 +168,17 @@
 		return 1
 	}
 
-	// The numerator is live and the denominator is a 2s poll, so the pair can
+	// The numerator is live and the denominator arrives on a separate stream, so the pair can
 	// contradict itself while the world grows; interestReading states how that
 	// is reconciled and why.
-	const hudReading = $derived(interestReading(view.remote.size, total))
+	const remoteEntities = $derived([...view.remote])
+	const hudReading = $derived(interestReading(view.remote.size, $total))
 	const receiving = $derived(hudReading.receiving)
 	const totalRemote = $derived(hudReading.total)
 	const pctCulled = $derived(hudReading.culled)
 </script>
 
-<svelte:window onkeydown={onKeydown} onkeyup={onKeyup} />
+<svelte:window onkeydown={onKeydown} onkeyup={onKeyup} onblur={movement.clear} />
 
 <div class="max-w-5xl mx-auto p-8 space-y-4">
 	<header>
@@ -229,8 +193,8 @@
 		</p>
 	</header>
 
-	{#if errorMsg}
-		<p class="text-error text-xs" data-testid="arena-error">{errorMsg}</p>
+	{#if $populationError}
+		<p class="text-error text-xs" data-testid="arena-error">{$populationError.message ?? 'population read failed'}</p>
 	{/if}
 
 	<!-- An auto track sizes to the SVG's 300px replaced-element fallback
@@ -271,7 +235,7 @@
 						stroke-width="2" stroke-dasharray="8 7" vector-effect="non-scaling-stroke"
 						data-testid="arena-fringe-ring"
 					/>
-					{#each [...view.remote] as [key, s] (key)}
+					{#each remoteEntities as [key, s] (key)}
 						{#if inView(s)}
 							<circle
 								cx={toX(s.x)} cy={toY(s.y)} r={s.npc ? 5 : 7}
@@ -295,7 +259,7 @@
 					     the received set - the dark rest IS the culling. -->
 					<g transform="translate({VIEW_W - MAP_W - 10}, 10)" data-testid="arena-minimap">
 						<rect width={MAP_W} height={MAP_H} rx="3" class="fill-base-100/80 stroke-base-content/30" />
-						{#each [...view.remote] as [key, s] (key)}
+						{#each remoteEntities as [key, s] (key)}
 							<circle cx={mapX(s.x)} cy={mapY(s.y)} r="1.5" class={remoteKind(s.npc).dot} data-testid="arena-minimap-entity" data-key={key} data-kind={remoteKind(s.npc).id} />
 						{/each}
 						<!-- The camera's interest circle, at world scale. This is the
@@ -353,8 +317,8 @@
 					     and diagonals when two buttons are held. -->
 					<MovePad
 						idPrefix="arena-move"
-						onpress={(direction) => held.add(direction)}
-						onrelease={(direction) => held.delete(direction)}
+						onpress={movement.press}
+						onrelease={movement.release}
 					/>
 				{/if}
 			</div>

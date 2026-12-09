@@ -89,3 +89,13 @@ export function drift(state) {
 	else if (y > WORLD_H) { y = 2 * WORLD_H - y; vy = -vy }
 	return { ...state, x, y, vx, vy }
 }
+
+// Velocity drives the authority's drift. The client interpolates positions.
+export const arenaState = {
+	pack(state) {
+		return state.npc ? { x: state.x, y: state.y, npc: true } : state
+	},
+	unpack(state) {
+		return state
+	}
+}

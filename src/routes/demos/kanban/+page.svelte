@@ -26,7 +26,7 @@
 -->
 <script>
 	import { useVisitorIdentity } from '$lib/visitor-identity'
-	import { tick } from 'svelte'
+	import { tick, untrack } from 'svelte'
 	import { SvelteSet } from 'svelte/reactivity'
 	import { kanban } from '$live/demos/kanban'
 	import { cardIdsByColumn, isCardRecord, removeCardId } from '$lib/kanban-order'
@@ -72,12 +72,17 @@
 	const COLUMN_IDS = ['todo', 'doing', 'done']
 	const COLUMN_LABELS = { todo: 'Todo', doing: 'Doing', done: 'Done' }
 
-	// toArray() is the reactive backing array; reading it inside
-	// $derived re-renders the columns on every remote or local edit.
-	const columns = $derived.by(() => {
-		const ids = cardIdsByColumn(COLUMN_IDS.map((id) => orders[id].toArray()), cards)
-		return COLUMN_IDS.map((id, i) => ({ id, label: COLUMN_LABELS[id], cardIds: ids[i] }))
-	})
+	// Order changes rebuild membership. Each record has a separate validity
+	// signal so replacing a title leaves its column and count intact.
+	const ordered = $derived.by(() =>
+		cardIdsByColumn(COLUMN_IDS.map(id => orders[id].toArray())).map(ids => ids.map(id => {
+			const valid = $derived(isCardRecord(cards.get(id)))
+			return { id, get valid() { return valid } }
+		}))
+	)
+	const columns = $derived(COLUMN_IDS.map((id, i) => ({
+		id, label: COLUMN_LABELS[id], cardIds: ordered[i].filter(card => card.valid).map(card => card.id)
+	})))
 
 	let drafts = $state({ todo: '', doing: '', done: '' })
 	let lastError = $state('')
@@ -216,29 +221,56 @@
 		document.getElementById(`kb-title-${id}`)?.focus()
 	}
 
-	// Brief ring on cards a PEER just moved or renamed: diff each render's
-	// membership+title signature against the previous one, skip ids this tab
-	// touched in the last second, and highlight the rest for a moment.
 	const remoteRing = new SvelteSet()
+	const ringTimers = new Map()
 	const localTouch = new Map()
-	function markLocal(id) { localTouch.set(id, Date.now()) }
-	let prevSignatures = new Map()
+
+	function markLocal(id) {
+		clearTimeout(localTouch.get(id))
+		localTouch.set(id, setTimeout(() => localTouch.delete(id), 1000))
+	}
+
+	function highlight(id) {
+		if (localTouch.has(id)) return
+		remoteRing.add(id)
+		clearTimeout(ringTimers.get(id))
+		ringTimers.set(id, setTimeout(() => {
+			remoteRing.delete(id)
+			ringTimers.delete(id)
+		}, 1200))
+	}
+
+	// Track titles on the individual mounted row. Moving a row mounts a
+	// new node, so compare column membership separately when orders change.
+	function watchTitle(id) {
+		return () => {
+			let previous = untrack(() => cards.get(id)?.title)
+			$effect(() => {
+				const title = cards.get(id)?.title
+				if (title !== previous) untrack(() => highlight(id))
+				previous = title
+			})
+		}
+	}
+
+	let previousColumns = new Map()
 	$effect(() => {
 		const next = new Map()
 		for (const col of columns) {
-			for (const id of col.cardIds) next.set(id, col.id + ':' + (cards.get(id)?.title ?? ''))
+			for (const id of col.cardIds) {
+				const previous = previousColumns.get(id)
+				if (previous && previous !== col.id) untrack(() => highlight(id))
+				next.set(id, col.id)
+			}
 		}
-		const now = Date.now()
-		const changed = []
-		for (const [id, sig] of next) {
-			const old = prevSignatures.get(id)
-			if (old !== undefined && old !== sig && now - (localTouch.get(id) ?? 0) > 1000) changed.push(id)
-		}
-		prevSignatures = next
-		if (changed.length > 0) {
-			for (const id of changed) remoteRing.add(id)
-			setTimeout(() => { for (const id of changed) remoteRing.delete(id) }, 1200)
-		}
+		previousColumns = next
+	})
+
+	$effect(() => () => {
+		for (const timer of localTouch.values()) clearTimeout(timer)
+		for (const timer of ringTimers.values()) clearTimeout(timer)
+		localTouch.clear()
+		ringTimers.clear()
 	})
 
 	function seedSampleCards() {
@@ -344,7 +376,7 @@
 					<ul class="space-y-2 min-h-[8rem]" data-testid="kb-cards-{col.id}">
 						{#each col.cardIds as id (id)}
 							{@const card = cards.get(id)}
-							<li class="card bg-base-200 transition-shadow {remoteRing.has(id) ? 'ring-2 ring-primary/60' : ''}" data-testid="kb-card-{id}">
+							<li {@attach watchTitle(id)} class="card bg-base-200 transition-shadow {remoteRing.has(id) ? 'ring-2 ring-primary/60' : ''}" data-testid="kb-card-{id}">
 								<div class="card-body p-2 gap-1">
 									<div class="flex items-center gap-2">
 										<span

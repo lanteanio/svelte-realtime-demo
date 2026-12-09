@@ -116,6 +116,18 @@ export function cursorFor(page, name) {
 	return page.getByTestId('mp-cursor').filter({ hasText: name })
 }
 
+export async function expectCursorPosition(cursor, x, y) {
+	await expect.poll(() => cursor.evaluate(node => {
+		const canvas = node.parentElement
+		const outer = canvas.getBoundingClientRect()
+		const dot = node.getBoundingClientRect()
+		return [
+			Math.round(100 * (dot.left - outer.left - canvas.clientLeft) / canvas.clientWidth),
+			Math.round(100 * (dot.top - outer.top - canvas.clientTop) / canvas.clientHeight)
+		]
+	}), { timeout: 15_000 }).toEqual([x, y])
+}
+
 export async function moveCursor(page, x, y) {
 	const canvas = page.getByTestId('mp-canvas')
 	// The headline input sits below the canvas, so a test that typed into it

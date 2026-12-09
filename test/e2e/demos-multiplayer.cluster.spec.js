@@ -3,6 +3,7 @@ import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import {
 	animationTime,
 	cursorFor,
+	expectCursorPosition,
 	expectNoMultiplayerErrors,
 	isConnected,
 	moveCursor,
@@ -51,9 +52,9 @@ test.describe('cluster: /demos/multiplayer', () => {
 			await inputB.blur()
 
 			await moveCursor(a, 0.2, 0.3)
-			await expect(cursorFor(b, nameA)).toHaveAttribute('style', /left: 20%; top: 30%/, { timeout: 15_000 })
+			await expectCursorPosition(cursorFor(b, nameA), 20, 30)
 			await moveCursor(b, 0.8, 0.6)
-			await expect(cursorFor(a, nameB)).toHaveAttribute('style', /left: 80%; top: 60%/, { timeout: 15_000 })
+			await expectCursorPosition(cursorFor(a, nameB), 80, 60)
 			await expectNoMultiplayerErrors(a, b)
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close()])

@@ -77,6 +77,7 @@ export const TOPICS = defineTopics({
 	demoKanbanBoard: 'demos:kanban:board',
 	demoOfflineEntries: 'demos:offline:entries',
 	demoArenaMain: 'demos:arena:main',
+	demoArenaPopulation: 'demos:arena:population',
 	demoShooterRange: 'demos:shooter:range',
 	demoLobbiesRoom: (id) => `demos:lobbies:${id}`,
 	demoTenantsPad: 'demos:tenants:pad',

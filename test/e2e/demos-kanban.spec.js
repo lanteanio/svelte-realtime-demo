@@ -183,12 +183,21 @@ test.describe('/demos/kanban', () => {
 				waitInColumn(a, idB, 'doing'),
 				waitInColumn(b, idA, 'doing')
 			])
+			await expect(card(b, idA)).not.toHaveClass(/ring-2/)
+			await expect(card(a, idB)).not.toHaveClass(/ring-2/)
 			await Promise.all([
 				renameCard(a, idA, `e2e-a-renamed-${stamp}`),
 				renameCard(b, idB, `e2e-b-renamed-${stamp}`)
 			])
 			await expect(cardTitle(a, idB)).toHaveText(`e2e-b-renamed-${stamp}`, { timeout: 10_000 })
 			await expect(cardTitle(b, idA)).toHaveText(`e2e-a-renamed-${stamp}`, { timeout: 10_000 })
+			await Promise.all([
+				expect(card(b, idA)).toHaveClass(/ring-2/),
+				expect(card(a, idB)).toHaveClass(/ring-2/),
+				expect(card(a, idA)).not.toHaveClass(/ring-2/),
+				expect(card(b, idB)).not.toHaveClass(/ring-2/)
+			])
+
 		} finally {
 			for (const id of ids) await deleteCard(b, id)
 			await Promise.allSettled([ctxA.close(), ctxB.close()])
