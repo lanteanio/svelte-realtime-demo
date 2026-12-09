@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { sharedIdentityState, watchWire } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
-import { formatDeliverySince, markDelivery } from './wire-report.js'
+import { formatDeliverySince, markDelivery, newestSince } from './wire-report.js'
 import {
 	inStableRound,
 	openPrivacy,
@@ -72,15 +72,26 @@ test.describe('cluster: /demos/privacy', () => {
 				expect(initialRound.distinct).toBeLessThan(initialRound.k - 1)
 				const initialRaw = await windowRawCount(a)
 				const held = await protectedSnapshot(a)
+				const rawMarks = pages.map(page => {
+					const wire = watchWire(page)
+					return { wire, mark: markDelivery(wire, 'rawMood') }
+				})
+				const latestRaw = () => rawMarks.map(({ wire, mark }) => newestSince(wire, mark)?.data)
 				await submitMood(a, 1)
+				const first = latestRaw()[0]
+				expect(first.n).toBe(initialRaw.n + 1)
+				await expect.poll(latestRaw).toEqual(pages.map(() => first))
 				await submitMood(sameB, 5)
+				const expected = { n: first.n + 1, sum: first.sum + 5 }
+				const countsAndSums = () => latestRaw().map(value => ({ n: value?.n, sum: value?.sum }))
+				await expect.poll(countsAndSums).toEqual(pages.map(() => expected))
 				await waitForDistinct(a, initialRound.distinct + 1)
 				const afterSameIdentity = await roundState(a)
 				// One identity, two replicas, two submissions, exactly one contributor.
 				expect(afterSameIdentity.distinct).toBe(initialRound.distinct + 1)
-				expect((await rawState(a)).n).toBeGreaterThanOrEqual(initialRaw.n + 2)
 				expect(afterSameIdentity.distinct).toBeLessThan(afterSameIdentity.k)
 				await a.waitForTimeout(750)
+				expect(countsAndSums(), 'a later frame must retain both submissions on every observer').toEqual(pages.map(() => expected))
 				expect(await protectedSnapshot(a)).toBe(held)
 				expect(await protectedSnapshot(sameB)).toBe(held)
 
