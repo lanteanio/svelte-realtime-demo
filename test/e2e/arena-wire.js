@@ -10,12 +10,17 @@ const { decodeSmooth, SmoothDecodeDict } = await import(new URL('./plugins/smoot
 // Keep counts, not an unbounded frame transcript. Explicit remove delivery is
 // the oracle: waiting for a small HUD count alone would also accept TTL expiry.
 export function watchArena(page) {
-	const record = { ownKey: '', updates: new Map(), removes: new Map(), binaryFrames: 0, decodeErrors: 0, snapshotSize: 0 }
+	const record = { ownKey: '', ownSpawn: null, updates: new Map(), removes: new Map(), binaryFrames: 0, decodeErrors: 0, snapshotSize: 0 }
 	const count = (map, key) => map.set(key, (map.get(key) ?? 0) + 1)
 	function read(frame) {
 		if (!frame || typeof frame !== 'object') return
 		if (Array.isArray(frame)) { for (const item of frame) read(item); return }
-		if (typeof frame.you === 'string' && Array.isArray(frame.states)) { record.ownKey = frame.you; record.snapshotSize = frame.states.length }
+		if (typeof frame.you === 'string' && Array.isArray(frame.states)) {
+			record.ownKey = frame.you
+			record.snapshotSize = frame.states.length
+			const state = frame.states.find(row => row.key === frame.you)?.state
+			if (Number.isFinite(state?.x) && Number.isFinite(state?.y)) record.ownSpawn = { x: state.x, y: state.y }
+		}
 		if (frame.topic === '__smooth:demos:arena:main') {
 			if (frame.event === 'remove') count(record.removes, frame.data?.key)
 			if (frame.event === 'update') count(record.updates, frame.data?.key)

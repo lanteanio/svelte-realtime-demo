@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
+import { watchArena } from './arena-wire.js'
 import { waitForWS } from './helpers.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -28,17 +29,16 @@ async function x(page) {
 	return Number(await page.getByTestId('arena-me').getAttribute('data-x'))
 }
 
-// The page draws your dot at the client's initializer, the centre of the
-// world, until the server's join reply moves it to your spawn, so leaving the
-// centre is what proves this visitor has joined.
+// Aim at the position in the join reply. Reading x and y in separate
+// browser turns can combine the placeholder x with the joined y.
 async function openJoined(page, origin) {
+	const wire = watchArena(page)
 	await openAt(page, origin)
-	let spot
-	await expect.poll(async () => {
-		const me = page.getByTestId('arena-me')
-		spot = { x: Number(await me.getAttribute('data-x')), y: Number(await me.getAttribute('data-y')) }
-		return spot.x !== 1200 || spot.y !== 800
-	}, { message: 'own dot never left the pre-join centre, so the join reply never arrived', timeout: 15_000 }).toBe(true)
+	await expect.poll(() => wire.ownSpawn, { message: 'join reply missing own position', timeout: 15_000 }).not.toBeNull()
+	const spot = wire.ownSpawn
+	await expect.poll(() => page.getByTestId('arena-me').evaluate(node => ({
+		x: Number(node.dataset.x), y: Number(node.dataset.y)
+	})), { message: 'own dot never reached its reported spawn', timeout: 15_000 }).toEqual(spot)
 	return spot
 }
 
