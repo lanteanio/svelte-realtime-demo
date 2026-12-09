@@ -4,6 +4,7 @@ import {
 	isAppWebSocket,
 	waitForAppWebSocket,
 	waitForBoardReady,
+	waitForData,
 	waitForWS,
 	watchWire,
 	WS_HYDRATE_RELOADS
@@ -248,10 +249,10 @@ test.describe('WebSocket Connection', () => {
 	});
 
 	test('global online count appears in navbar', async ({ page }) => {
+		watchWire(page);
 		await page.goto('/');
-		await page.waitForTimeout(2000);
 		const onlineText = page.locator('.navbar').getByText(/online/);
-		await expect(onlineText).toBeVisible();
+		await waitForData(page, onlineText, { what: 'navbar online count', stream: 'gallery/onlineCount', timeout: 12_000 });
 		const text = await onlineText.textContent();
 		const count = parseInt(text);
 		expect(count).toBeGreaterThanOrEqual(1);
