@@ -82,4 +82,18 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	await second.refresh()
 	assert.deepEqual(await second.initial('recipients'), [])
 	assert.equal(await second.initial('online'), 0)
+
+	// A crashed worker's final index and profile may both expire before
+	// anyone samples again, without a writer to increment the revision.
+	first.open(a)
+	await redis.redis.del(redis.key('gallery:{presence}:forgot:' + id))
+	await first.refresh()
+	await second.refresh()
+	assert.equal((await second.initial('recipients')).length, 1)
+	await redis.redis.pexpire(redis.key('gallery:{presence}:online'), 1)
+	await redis.redis.pexpire(profileKey, 1)
+	await new Promise(resolve => setTimeout(resolve, 10))
+	await second.refresh()
+	assert.deepEqual(await second.initial('recipients'), [])
+	assert.deepEqual(frames.at(-1), { topic: 'recipients', event: 'set', data: [] })
 })

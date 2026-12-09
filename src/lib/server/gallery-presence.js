@@ -193,15 +193,17 @@ export function createGalleryPresence({ redis, countBoard, now = Date.now }) {
 			for (const [topic, audience] of audiences.online) {
 				if (audience.sent !== count && emit(topic, 'set', count)) audience.sent = count
 			}
-			if (audiences.recipients.size && version !== lastVersion) {
+			// The whole count key can expire between samples with no leave write.
+			const rosterStamp = version + ':' + count
+			if (audiences.recipients.size && rosterStamp !== lastVersion) {
 				const rows = await db.hvals(profiles)
 				if (audiences.recipients.size) {
 					lastProfiles = rows.map(raw => JSON.parse(raw))
-					lastVersion = version
+					lastVersion = rosterStamp
 				}
 			}
 			for (const [topic, audience] of audiences.recipients) {
-				if (audience.sent !== version && emit(topic, 'set', lastProfiles)) audience.sent = version
+				if (audience.sent !== rosterStamp && emit(topic, 'set', lastProfiles)) audience.sent = rosterStamp
 			}
 		}
 		if (audiences.boards.size) {
