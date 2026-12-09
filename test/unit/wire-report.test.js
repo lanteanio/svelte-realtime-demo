@@ -177,6 +177,22 @@ test('a reply carries its rows and topic back to the request that is waiting', (
 	assert.equal(built.orphanReplies, 0)
 })
 
+test('a stream stays pending after early attach until its terminal batch reply', () => {
+	for (const result of [{ ok: true, data: 1 }, { ok: false, code: 'SERVICE_UNAVAILABLE' }]) {
+		const built = fold([
+			['out', { rpc: 'gallery/onlineCount', id: 'a1', stream: true }],
+			['in', { topic: '__rpc', event: 'a1', data: { attach: true, topic: 'gallery:online' } }]
+		])
+		const call = built.rpcs[0]
+		assert.equal(call.replyAt, undefined)
+		assert.equal(call.ok, undefined)
+		applyWireFrame(built, 'in', { topic: '__rpc', event: '__batch', data: { batch: [{ id: 'a1', ...result }] } }, 130)
+		assert.equal(call.replyAt, 130)
+		assert.equal(call.ok, result.ok)
+		assert.equal(call.code, result.code)
+	}
+})
+
 test('a reply can take its request id from the envelope event', () => {
 	const built = fold([
 		['out', { rpc: 'demos/a/list', id: 'a1', args: [], stream: true }],

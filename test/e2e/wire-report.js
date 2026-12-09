@@ -168,7 +168,9 @@ export function applyWireFrame(record, direction, msg, at) {
 	}
 	if (msg.topic === '__rpc') {
 		if (msg.event === '__batch') for (const result of msg.data?.batch ?? []) applyReply(record, result, at);
-		else applyReply(record, msg.data, at, msg.event);
+		// The stream's early attach installs its topic listener while the loader
+		// is still running. Its terminal reply can arrive alone or in a batch.
+		else if (msg.data?.attach !== true) applyReply(record, msg.data, at, msg.event);
 		return;
 	}
 	if (typeof msg.type === 'string') {
