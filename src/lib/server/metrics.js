@@ -35,7 +35,7 @@ export const metrics = createMetrics()
 // metrics" section.
 live.metrics({
 	counter: ({ name, help, labelNames }) => metrics.counter(name, help, labelNames),
-	histogram: ({ name, help, labelNames }) => metrics.histogram(name, help, labelNames),
+	histogram: ({ name, help, labelNames, buckets }) => metrics.histogram(name, help, { labelNames, buckets }),
 	gauge: ({ name, help, labelNames }) => metrics.gauge(name, help, labelNames)
 })
 
