@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { confirmAndClick, createNote, waitForData, waitForWS, watchWire } from './helpers.js'
+import { confirmAndClick, createNote, waitForBoardReady, waitForWS, watchWire } from './helpers.js'
 
 export function boardCanvas(page) {
 	return page.locator('div.relative.w-full.overflow-auto')
@@ -19,13 +19,8 @@ export async function openBoard(page, target) {
 	// say whether it ever asked for its notes.
 	watchWire(page)
 	await page.goto(target)
-	await waitForWS(page)
-	// No .catch here: a board still showing its spinner after 15s is a real
-	// failure, and swallowing it turned this readiness gate into a no-op that
-	// handed a half-loaded page to every assertion downstream.
-	await page.locator('.loading').first().waitFor({ state: 'hidden', timeout: 15_000 })
+	await waitForBoardReady(page)
 	await expect(page.locator('h1')).toBeVisible({ timeout: 15_000 })
-	await waitForData(page, boardCanvas(page), { what: 'board canvas', stream: 'boards/notes/notes' })
 }
 
 export async function createFreshBoard(page, title, origin = '') {
@@ -35,10 +30,7 @@ export async function createFreshBoard(page, title, origin = '') {
 	await page.getByPlaceholder('New board name...').fill(title)
 	await page.getByRole('button', { name: 'Create', exact: true }).click()
 	await page.waitForURL(/\/board\//, { timeout: 15_000 })
-	// No .catch here: a board still showing its spinner after 15s is a real
-	// failure, and swallowing it turned this readiness gate into a no-op that
-	// handed a half-loaded page to every assertion downstream.
-	await page.locator('.loading').first().waitFor({ state: 'hidden', timeout: 15_000 })
+	await waitForBoardReady(page)
 	await expect(page.locator('h1')).toHaveText(title, { timeout: 15_000 })
 	return new URL(page.url()).pathname
 }

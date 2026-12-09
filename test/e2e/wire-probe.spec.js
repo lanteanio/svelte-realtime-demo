@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { createBoard, formatWire, getCanvas, waitForBoardReady, waitForData, waitForWS, watchWire } from './helpers.js'
 import { openSale, PRODUCT_STREAM } from './flash-sales-helpers.js'
-import { openBoard } from './board-helpers.js'
+import { createFreshBoard, openBoard } from './board-helpers.js'
 import { formatDeliverySince, markDelivery } from './wire-report.js'
 
 // The gate's failure population contains a shape that clears the connection
@@ -23,7 +23,7 @@ const SALE = '/demos/flash-sales'
  * all, which any wait would notice; withholding one entry leaves a page that
  * is connected, has data, and is still missing the one stream under test.
  */
-async function dropStreamReply(page, streamName) {
+async function dropStreamReply(page, streamName, withheldTopic) {
 	await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
 		const server = ws.connectToServer()
 		let withheld = null
@@ -43,6 +43,7 @@ async function dropStreamReply(page, streamName) {
 			if (typeof message === 'string' && withheld !== null) {
 				try {
 					const parsed = JSON.parse(message)
+					if (withheldTopic && parsed.topic === withheldTopic) return
 					if (parsed.topic === '__rpc') {
 						if (parsed.event === withheld) return
 						const batch = parsed.data?.batch
@@ -82,6 +83,15 @@ async function hideInEveryDocument(page, selector) {
 }
 
 test.describe('The stream probe', () => {
+	test('a board can be created and opened while navbar presence is pending', async ({ page }) => {
+		await dropStreamReply(page, 'gallery/onlineCount', 'gallery:online')
+		const path = await createFreshBoard(page, 'Board while presence is loading')
+		await expect(page.getByTestId('online-loading')).toBeVisible()
+		await openBoard(page, path)
+		await expect(getCanvas(page)).toBeVisible()
+		await expect(page.getByTestId('online-loading')).toBeVisible()
+	})
+
 	test('will not vouch for a page whose socket a spec is intercepting', async ({ page }) => {
 		watchWire(page)
 		await dropStreamReply(page, 'productList')
