@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A two-replica browser test keeps the gallery open through two minutes of shared board edits and verifies occupancy after an observer misses a departure while disconnected.
 - Forget me pins the visitor shown by the live connection across retries, confines other known sockets after an uncertain session deletion, and reports when the browser could not confirm cookie removal.
 - The collaborative-editor cluster test checks that a new visitor receives the document written on another replica before joining.
 - Collaborative-editor cluster tests verify cold-replica document hydration inside the persist debounce window and pre-join selections across replicas in both offset and CRDT modes.
