@@ -8,33 +8,10 @@
 	The shared stress board shows its retention policy instead of a countdown.
 -->
 <script>
-	import { presence } from 'svelte-adapter-uws/plugins/presence/client'
-	import { empty } from 'svelte-realtime/client'
-	import { observeBoard } from '$live/boards/cursors'
 	import CountdownTimer from './CountdownTimer.svelte'
 	import { boardTitle } from '$lib/board-title'
 
-	let { board, onpresence } = $props()
-	// maxAge matches the server-side per-field TTL (90s). Without this,
-	// an entry that expires in Redis via HPEXPIRE (no diff fires for
-	// per-field expiry) would linger on the home page forever -- you'd
-	// see "1 here" for a board that nobody is actually on. The next
-	// heartbeat for a still-present user re-adds them via the new
-	// {key:data} heartbeat shape, so legitimate users do not flicker.
-	// The managed stream authorizes this read-only observer before the
-	// adapter requests a roster; it also reacquires the grant on reconnect.
-	const observation = $derived(observeBoard(board.board_id))
-	const observationValue = $derived($observation)
-	const observationStatus = $derived(observation.status)
-	const topic = $derived(observationValue?.topic && $observationStatus === 'connected' ? observationValue.topic : null)
-	const presenceStore = $derived(topic ? presence(topic, { maxAge: 90000 }) : empty)
-	const users = $derived($presenceStore ?? [])
-
-	// Report presence count to parent for sorting
-	$effect(() => {
-		onpresence?.(users.length)
-	})
-
+	let { board, count } = $props()
 	const isProtected = $derived(board.slug === 'stress-me-out')
 </script>
 
@@ -53,11 +30,11 @@
 			{:else if board.last_activity}
 				<CountdownTimer lastActivity={board.last_activity} />
 			{/if}
-			{#if users.length > 0}
+			{#if count > 0}
 				<!-- nowrap is load-bearing: a daisyUI badge has a fixed height,
 				     so when a long title squeezed this row the label wrapped and
 				     "here" rendered outside the pill. -->
-				<span class="badge badge-sm badge-primary shrink-0 whitespace-nowrap">{users.length} here</span>
+				<span class="badge badge-sm badge-primary shrink-0 whitespace-nowrap">{count} here</span>
 			{/if}
 		</div>
 	</div>

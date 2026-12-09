@@ -12,6 +12,7 @@
 -->
 <script>
 	import { DEMOS, DEMO_GROUPS } from '$lib/demo-catalog'
+	import { boardCounts } from '$live/gallery'
 	import { boards, createBoard } from '$live/boards'
 	import { goto } from '$app/navigation'
 	import { flip } from 'svelte/animate'
@@ -21,10 +22,7 @@
 	let createError = $state('')
 	let creating = $state(false)
 
-	// Track presence count per board. Each BoardCard reports its
-	// count back here via the onpresence callback. We use this
-	// to sort boards by activity (most users first).
-	let presenceCounts = $state({})
+	const presenceCounts = $derived(Object.fromEntries(($boardCounts ?? []).map(row => [row.id, row.count])))
 
 	// The sort key is a settled copy of the live counts. Sorting straight
 	// off presence let a row jump out from under an aiming cursor the
@@ -136,7 +134,7 @@
 					     card, is now the grid item; without it the track sizes to
 					     the title's intrinsic width and truncation never engages. -->
 					<div class="min-w-0" animate:flip={{ duration: 220 }}>
-						<BoardCard {board} onpresence={(count) => presenceCounts[board.board_id] = count} />
+						<BoardCard {board} count={presenceCounts[board.board_id] ?? 0} />
 					</div>
 				{/each}
 				{#if sortedBoards.length === 0}

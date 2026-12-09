@@ -17,7 +17,7 @@
 -->
 <script>
 	import { onMount, onDestroy } from 'svelte'
-	import { presence } from 'svelte-adapter-uws/plugins/presence/client'
+	import { recipients as globalPresence } from '$live/gallery'
 	import { status as wsStatus } from 'svelte-adapter-uws/client'
 	import { onPush } from 'svelte-realtime/client'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
@@ -31,7 +31,6 @@
 	const visitor = useVisitorIdentity()
 	const me = $derived(visitor.current)
 
-	const globalPresence = presence('global', { maxAge: 90000 })
 	const otherUsers = $derived(visitor.confirmed ? ($globalPresence ?? [])
 		.filter((u) => u.id !== me?.id).slice(0, caps.maxRecipients) : [])
 

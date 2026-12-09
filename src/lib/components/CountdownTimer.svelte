@@ -7,28 +7,23 @@
 	- 5-10 min: warning
 	- < 5 min: error (pulses)
 -->
+<script module>
+	import { readable } from 'svelte/store'
+
+	const clock = readable(0, set => {
+		if (typeof window === 'undefined') return
+		set(Date.now())
+		const timer = setInterval(() => set(Date.now()), 1000)
+		return () => clearInterval(timer)
+	})
+</script>
 <script>
 	const TTL_MS = 60 * 60 * 1000
 
 	let { lastActivity } = $props()
 
-	let remaining = $state(0)
-
-	function update() {
-		const expiresAt = new Date(lastActivity).getTime() + TTL_MS
-		// Round down to the nearest full second so the display always
-		// decrements by exactly 1 second per tick, even if setInterval
-		// fires slightly early or late.
-		const raw = Math.max(0, expiresAt - Date.now())
-		remaining = Math.floor(raw / 1000) * 1000
-	}
-
-	$effect(() => {
-		void lastActivity
-		update()
-		const timer = setInterval(update, 1000)
-		return () => clearInterval(timer)
-	})
+	const expiresAt = $derived(new Date(lastActivity).getTime() + TTL_MS)
+	const remaining = $derived($clock ? Math.max(0, expiresAt - $clock) : 0)
 
 	const minutes = $derived(Math.floor(remaining / 60000))
 	const seconds = $derived(Math.floor((remaining % 60000) / 1000))
@@ -45,7 +40,7 @@
 </script>
 
 <span class="countdown font-mono text-xs shrink-0 whitespace-nowrap {urgency}">
-	<span style="--value:{minutes};" aria-live="polite" aria-label={String(minutes)}>{minutes}</span>
+	<span style="--value:{minutes};" aria-label={String(minutes)}>{minutes}</span>
 	:
-	<span style="--value:{seconds}; --digits: 2;" aria-live="polite" aria-label={String(seconds)}>{seconds}</span>
+	<span style="--value:{seconds}; --digits: 2;" aria-label={String(seconds)}>{seconds}</span>
 </span>

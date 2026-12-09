@@ -17,6 +17,18 @@ function setup(revocation = localRevocation()) {
 	return { hooks, joined, socket }
 }
 
+test('home stream subscribers receive no presence roster or cursor subscription', async () => {
+	const { hooks, joined, socket } = setup()
+	for (const tenant of [null, 'acme']) {
+		const ws = socket({ id: 'visitor', tenant })
+		const prefix = tenant ? '@t/' + tenant + '/' : ''
+		for (const topic of ['boards', 'gallery:online', 'gallery:boards', 'gallery:recipients']) {
+			assert.equal(await hooks.subscribe(ws, prefix + topic, {}), undefined)
+		}
+	}
+	assert.deepEqual(joined, [])
+})
+
 test('a tenant connection keeps the org and private-room gates and joins plugins on its wire topic', async () => {
 	const { hooks, joined, socket } = setup()
 	const ws = socket({ id: 'u1', org: 'acme', tenant: 'acme' })

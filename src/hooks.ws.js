@@ -23,6 +23,7 @@ import {
 	limiter,
 	sourceLimiter,
 	presence,
+	galleryPresence,
 	cursor,
 	replay,
 	registry,
@@ -361,6 +362,7 @@ export async function init({ platform }) {
 	// rejects boot.
 	await activateTaskInfrastructure()
 	activateRedisInfrastructure()
+	galleryPresence.start(platform)
 	await startLocalHealthServer()
 	// Stash the replay extension on the source platform so realtime's
 	// auto-replay routing (svelte-realtime next.21) can find the buffer
@@ -403,6 +405,7 @@ export async function init({ platform }) {
 		store: createForgetStore({
 			registry,
 			presence,
+			galleryPresence,
 			cursor,
 			rateLimit: limiter,
 			rpcRateLimit: { purgeUser: (tenant, user) => limiter.purgeUser(tenant, identifiedRpcBudgetKey(user)) },
@@ -447,7 +450,7 @@ export async function init({ platform }) {
 	// (`boards`) or via a self-arming ticker that may briefly idle
 	// (`demos:pressure:tick`).
 	live.publishRateWarning({ threshold: 10000 })
-	live.silentTopicWarning({ suppress: ['boards', 'demos:pressure:tick'] })
+	live.silentTopicWarning({ suppress: ['boards', 'demos:pressure:tick', 'gallery:online', 'gallery:boards', 'gallery:recipients'] })
 	// _activateDerived wraps platform.publish + publishBatched so
 	// live.derived / live.aggregate / live.effect watchers fire on
 	// source-topic publishes. Per realtime's recommended
@@ -507,6 +510,7 @@ export async function shutdown() {
 		tenantScopeTracker.stop(),
 		sessionRevocation.stop(),
 		leader.stop(),
+		galleryPresence.stop(),
 		presence.destroy(),
 		registry.destroy(),
 		destroyRedisCoordinators(),
@@ -542,7 +546,7 @@ export function open(ws, ctx) {
 	// `{#if $health === 'degraded'}` banner is silently dead. Required
 	// as of `svelte-adapter-uws-extensions@0.5.0-next.13`.
 	bestEffort('Redis bus open hook', () => bus.hooks.open(ws, ctx), ws)
-	bestEffort('global presence join', () => presence.join(ws, 'global', platform), ws)
+	galleryPresence.open(ws)
 	// Register the connection in realtime's local push registry (so
 	// live.push routes via platform.request) and in the cluster registry
 	// (so cross-instance pushes find this user via Redis).
@@ -592,6 +596,9 @@ function joinPlugins(ws, wireTopic, ctx, label) {
 	// must not delegate to a plugin subscribe hook and turn an observer into a
 	// participant. The shared helper also recognizes the managed role topics.
 	if (usesExplicitBoardPresenceLifecycle(wireTopic) || isBoardMovesTopic(wireTopic)) return
+	// The board index and gallery streams carry projections. Joining a
+	// presence or cursor plugin here would send a roster to every reader.
+	if (/(?:^|\/)(?:boards|gallery:(?:online|boards|recipients))$/.test(wireTopic)) return
 	bestEffort(`presence ${label} hook`, () => presence.hooks.subscribe(ws, wireTopic, ctx), ws)
 	bestEffort(`cursor ${label} hook`, () => cursor.hooks.subscribe(ws, wireTopic, ctx), ws)
 }
@@ -673,6 +680,7 @@ export const close = connectionMetricsHook(metrics, (ws, ctx) => {
 	// session. A socket refused before that point has nothing to tear down.
 	if (!sourceCapacity.close(ws)) return
 	tenantScopeTracker.close(ws)
+	galleryPresence.close(ws)
 	sessionRenewal.untrack(sessionOf(ws.getUserData()), ws)
 	sessionRevocation.untrack(ws)
 	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx), ws)

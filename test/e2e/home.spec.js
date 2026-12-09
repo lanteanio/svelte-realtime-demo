@@ -15,6 +15,58 @@ import {
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 
 test.describe('home + gallery', () => {
+	test('a hundred home cards share their countdown and board-count subscription', async ({ page }) => {
+		const requests = []
+		const boards = Array.from({ length: 100 }, (_, i) => ({
+			board_id: crypto.randomUUID(), title: 'Clock ' + i,
+			slug: 'home-clock-' + i, last_activity: new Date().toISOString()
+		}))
+		await page.addInitScript(() => {
+			const schedule = window.setInterval.bind(window)
+			window['countdownIntervals'] = 0
+			window.setInterval = (callback, delay, ...args) => {
+				if (delay === 1000) window['countdownIntervals']++
+				return schedule(callback, delay, ...args)
+			}
+		})
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const upstream = socket.connectToServer()
+			socket.onMessage(payload => {
+				requests.push(String(payload))
+				upstream.send(payload)
+			})
+			upstream.onMessage(payload => {
+				let frame
+				try { frame = JSON.parse(String(payload)) }
+				catch { socket.send(payload); return }
+				// Replace only the board-list snapshot. The application opens
+				// and maintains all its normal streams against the real server.
+				const replace = value => {
+					if (!value || typeof value !== 'object') return false
+					if (value.ok && value.topic === 'boards' && Array.isArray(value.data)) {
+						value.data = boards
+						return true
+					}
+					return Object.values(value).some(replace)
+				}
+				socket.send(replace(frame) ? JSON.stringify(frame) : payload)
+			})
+		})
+		await openHome(page)
+		const cards = page.locator('a[href^="/board/home-clock-"]')
+		await expect(cards).toHaveCount(100)
+		await expect(cards.locator('.countdown')).toHaveCount(100)
+		// Observe a real tick on the final card before checking for late subscriptions.
+		const last = cards.last().locator('.countdown')
+		const initial = await last.textContent()
+		await expect(last).not.toHaveText(initial)
+		expect(await page.evaluate(() => window['countdownIntervals'])).toBe(1)
+		await expect(cards.locator('.countdown [aria-live]')).toHaveCount(0)
+		const wire = requests.join(' ')
+		expect(wire.match(/gallery\/boardCounts/g)).toHaveLength(1)
+		expect(wire).not.toMatch(/observeBoard|__presence:board:|__presence:global|gallery\/recipients/)
+	})
+
 	test('the persistent example board identifies itself and explains note retention', async ({ page }) => {
 		await openHome(page)
 		const example = page.locator('a[href="/board/stress-me-out"]')
@@ -72,11 +124,10 @@ test.describe('home + gallery', () => {
 			const otherIdentity = await navbarIdentity(other)
 			expect(otherIdentity.token).not.toBe(token)
 			expect(otherIdentity.text.trim().split(/\s+/)).toHaveLength(2)
-			const counts = await Promise.all([page, other].map(async (current) => {
-				const textValue = await current.locator('.navbar .text-xs.opacity-50').filter({ hasText: /online/ }).textContent({ timeout: 10_000 })
-				return Number.parseInt(textValue, 10)
-			}))
-			for (const count of counts) expect(count).toBeGreaterThanOrEqual(2)
+			for (const current of [page, other]) {
+				const badge = current.locator('.navbar-end').getByText(/^\d+ online$/)
+				await expect.poll(async () => Number.parseInt(await badge.textContent(), 10)).toBeGreaterThanOrEqual(2)
+			}
 		} finally {
 			await ctx.close()
 		}

@@ -15,7 +15,7 @@
 <script>
 	import '../app.css'
 	import { status, failure } from 'svelte-adapter-uws/client'
-	import { presence } from 'svelte-adapter-uws/plugins/presence/client'
+	import { onlineCount } from '$live/gallery'
 	import { health } from 'svelte-realtime/client'
 	import { configureApp } from '$lib/configure-app'
 	import { provideVisitorIdentity } from '$lib/visitor-identity'
@@ -114,10 +114,6 @@
 	// a connection is down.
 	let statusPinned = $state(false)
 
-	// --- Global presence ---
-	const globalPresence = presence('global', { maxAge: 90000 })
-	const globalUsers = $derived($globalPresence ?? [])
-
 	// --- Connection status ---
 	// The five-state status machine plus a failure store
 	// with the cause of the latest non-open transition. We map each
@@ -165,10 +161,10 @@
 
 		<div class="navbar-end flex items-center gap-1.5 sm:gap-3 shrink-0 w-auto grow-0 ms-auto">
 			<!-- Global online count (wide desktop only) -->
-			{#if globalUsers.length > 0}
+			{#if $onlineCount > 0}
 				<div class="hidden lg:flex items-center gap-1 text-xs opacity-50">
 					<Globe size={13} />
-					<span>{globalUsers.length} online</span>
+					<span>{$onlineCount} online</span>
 				</div>
 			{:else if $status === 'connecting' || $status === 'open'}
 				<span class="hidden lg:flex items-center gap-1 whitespace-nowrap text-xs opacity-70" role="status" data-testid="online-loading">

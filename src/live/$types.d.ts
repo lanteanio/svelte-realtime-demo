@@ -451,6 +451,16 @@ declare module "$live/demos/upload" {
   export const empty: CurrentReadable<undefined>;
 }
 
+declare module "$live/gallery" {
+  import type { StreamStore, RpcError } from 'svelte-realtime/client';
+  import type { CurrentReadable } from 'svelte-realtime/client';
+
+  export const onlineCount: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
+  export const boardCounts: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
+  export const recipients: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
+  export const empty: CurrentReadable<undefined>;
+}
+
 declare module "$live/visitor" {
   import type { CurrentReadable } from 'svelte-realtime/client';
   export const myIdentity: (...args: any[]) => Promise<any>;

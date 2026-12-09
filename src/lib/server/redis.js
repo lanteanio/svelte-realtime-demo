@@ -34,6 +34,7 @@ import { createDeadLetter } from 'svelte-adapter-uws-extensions/redis/dead-lette
 import { createRetryBudget, createWebhookBreaker } from 'svelte-adapter-uws-extensions/redis/webhook-controls'
 import * as env from '$app/env/private'
 import { metrics } from '$lib/server/metrics'
+import { createGalleryPresence } from '$lib/server/gallery-presence'
 import { redisConnectionOptions } from '$lib/server/redis-options'
 import { observeRedisCommandRejections } from '$lib/server/redis-command-safety'
 import { realtimeBreaker } from '$lib/server/redis-breakers'
@@ -96,7 +97,7 @@ export const sourceLimiter = createRateLimit(redis, {
 })
 
 /**
- * Presence tracker - who's online globally and per-board.
+ * Board presence tracker.
  *
  * - key: 'id' means we deduplicate by the user's UUID (so multiple
  *   tabs from the same user count as one presence entry)
@@ -105,6 +106,7 @@ export const sourceLimiter = createRateLimit(redis, {
  * - select: only expose id/name/color to other users (not the full
  *   userData which could contain private fields)
  */
+export const galleryPresence = createGalleryPresence({ redis, countBoard: topic => activePresence().count(topic) })
 let presenceInstance = null
 
 function activePresence() {
@@ -116,9 +118,15 @@ function activePresence() {
 
 /** Dormant presence facade; construction starts its heartbeat timer. */
 export const presence = {
-	join(...args) { return activePresence().join(...args) },
+	async join(ws, topic, platform) {
+		await activePresence().join(ws, topic, platform)
+		galleryPresence.joinBoard(ws, topic)
+	},
 	sync(...args) { return activePresence().sync(...args) },
-	leave(...args) { return activePresence().leave(...args) },
+	async leave(ws, platform, topic) {
+		try { await activePresence().leave(ws, platform, topic) }
+		finally { galleryPresence.leaveBoard(ws, topic) }
+	},
 	get hooks() { return activePresence().hooks },
 	purgeUser(...args) { return activePresence().purgeUser(...args) },
 	destroy() { return presenceInstance?.destroy() }

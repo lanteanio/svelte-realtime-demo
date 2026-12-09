@@ -160,6 +160,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Dragged sticky notes move with a compositor transform. Boards with more than 100 notes render cards near the viewport and keep the active editor and drag mounted.
 - Arena and shooter movement stop scheduling frames when controls are released. Arena population changes reach the HUD over a shared stream scoped to the current world. Multiplayer cursors follow the latest pointer position in each frame, and the typing indicator clears after two idle seconds.
+- The online badge receives a count. The home page shares one board-count stream and one clock across all board cards. Only the push demos load the recipient list.
 
 - Redis integration tests whose names end in `.monitor.test.js` now run one file at a time after the ordinary test process exits, so MONITOR observations never overlap unrelated test traffic.
 - Build the demo with SvelteKit 3 and Vite 8. Configure Kit through the Vite plugin and check the emitted browser hydration modules against the server build.
