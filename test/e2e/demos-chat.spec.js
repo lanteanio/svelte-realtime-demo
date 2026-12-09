@@ -86,11 +86,11 @@ test.describe('/demos/chat picker', () => {
 			await waitForWS(lobby)
 			const count = lobby.getByTestId('room-count-random')
 			await expect(count).toHaveText('0 in the room')
-			await member.goto('/demos/chat/random')
-			await waitForWS(member)
+			await openRoom(member, 'random')
+			await expect(member.getByTestId('presence-count')).toHaveText('1 online')
 			await expect(count).toHaveText('1 in the room')
-			await otherMember.goto('/demos/chat/random')
-			await waitForWS(otherMember)
+			await openRoom(otherMember, 'random')
+			await expect(otherMember.getByTestId('presence-count')).toHaveText('2 online')
 			await expect(count).toHaveText('2 in the room')
 			await ctxB.close()
 			await expect(count).toHaveText('1 in the room')
@@ -122,7 +122,14 @@ test.describe('/demos/chat/[roomId]', () => {
 	// A session with a tenant subscribes to `@t/<tenant>/demos:chat:private`;
 	// the members-only gate must hold on that topic as well.
 	test('private room still denies the subscribe when the session carries a tenant', async ({ page }) => {
-		await setSessionTenant(page, 'acme')
+		// The setup document can open its own socket while the lobby starts.
+		// Configure the shared session on a separate page before observing this one.
+		const setup = await page.context().newPage()
+		try {
+			await setSessionTenant(setup, 'acme')
+		} finally {
+			await setup.close()
+		}
 		const attached = captureAttachedTopics(page)
 		let sockets = 0
 		page.on('websocket', () => { sockets++ })
