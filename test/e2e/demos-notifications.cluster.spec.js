@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
-import { waitForWS } from './helpers.js'
+import { waitForWS, watchWire } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
 
 // Cross-replica coverage for /demos/notifications: two tabs forced onto
@@ -27,6 +27,7 @@ const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localho
 const RUN = `cluster-${Date.now()}`
 
 async function openAt(page, origin) {
+	watchWire(page)
 	await page.goto(`${origin}/demos/notifications`)
 	await waitForWS(page)
 }

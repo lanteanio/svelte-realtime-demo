@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { waitForWS } from './helpers.js'
+import { waitForWS, watchWire } from './helpers.js'
 
 export function collectShooterErrors(page) {
 	const errors = []
@@ -13,6 +13,7 @@ export function collectShooterErrors(page) {
 }
 
 export async function openShooter(page, url = '/demos/shooter') {
+	watchWire(page)
 	await page.goto(url)
 	await waitForWS(page)
 	await expect(page.getByTestId('sh-me')).toBeVisible({ timeout: 15_000 })

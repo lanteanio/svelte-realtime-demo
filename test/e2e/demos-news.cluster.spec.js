@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
-import { waitForWS } from './helpers.js'
+import { waitForWS, watchWire } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
 import { busEventCounter, expectFirehoseAsleep } from './topk-helpers.js'
 
@@ -29,6 +29,7 @@ const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localho
 const RUN = `cluster-${Date.now()}`
 
 async function openAt(page, origin) {
+	watchWire(page)
 	await page.goto(`${origin}/demos/news`)
 	await waitForWS(page)
 }
