@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test';
 import pg from 'pg';
 import { createBoard, createNote, getNotes, waitForBoardReady, waitForWS } from './helpers.js';
 import { clickFabAction } from './board-helpers.js';
+import { connect, issuedIdentityCookie } from './visitor-sockets.js';
+import { callRpc } from './ws-rpc.js';
 
 let boardUrl;
 
@@ -171,7 +173,7 @@ test.describe('FAB arrangements on a large board', () => {
 		const client = new pg.Client({ connectionString: raw, connectionTimeoutMillis: 5000 });
 		await client.connect();
 		try {
-			return (await client.query(text, params)).rows;
+			return await client.query(text, params);
 		} finally {
 			await client.end();
 		}
@@ -179,10 +181,20 @@ test.describe('FAB arrangements on a large board', () => {
 
 	/** Charge seeded notes to the board creator and retire the fixture after the check. */
 	async function withSeededBoard(page, verify) {
-		const path = await createBoard(page, `FAB Large ${Date.now()}`);
-		const slug = path.split('/').pop();
+		// The UI's create action immediately opens the empty board. Direct SQL
+		// sends no mutation to invalidate that snapshot, so seed before the
+		// first board subscription using the same visitor's creation RPC.
+		const response = await page.request.get('/__data.json');
+		expect(response.status()).toBe(200);
+		const cookie = issuedIdentityCookie(response.headers()['set-cookie']);
+		expect(cookie).toBeTruthy();
+		const sockets = [];
+		let slug;
 		try {
-			await query(`
+			const { ws } = await connect(new URL(response.url()).origin, cookie, sockets);
+			const board = await callRpc(ws, 'boards/createBoard', [`FAB Large ${Date.now()}`], { idempotencyKey: crypto.randomUUID() });
+			slug = board.slug;
+			const seeded = await query(`
 				INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner)
 				SELECT b.board_id, '', 200, 200,
 				       CASE WHEN g <= $2 THEN '#fef08a' ELSE '#bfdbfe' END,
@@ -191,18 +203,20 @@ test.describe('FAB arrangements on a large board', () => {
 				  FROM board AS b, generate_series(1, $2::int + $3::int) AS g
 				 WHERE b.slug = $1 AND b.capacity_owner IS NOT NULL
 			`, [slug, BULK, AUTHORS]);
-			await page.goto(path);
+			expect(seeded.rowCount, 'notes seeded under the board creator').toBe(BULK + AUTHORS);
+			await page.goto(`/board/${slug}`);
 			await waitForBoardReady(page);
 			await expect(getNotes(page)).toHaveCount(BULK + AUTHORS);
 			await verify(slug);
 		} finally {
-			await query('DELETE FROM board WHERE slug = $1', [slug]);
+			for (const socket of sockets) socket.close();
+			if (slug) await query('DELETE FROM board WHERE slug = $1', [slug]);
 		}
 	}
 
-	const storedPositions = (slug) => query(`
+	const storedPositions = async (slug) => (await query(`
 		SELECT n.x, n.y FROM note AS n JOIN board AS b ON b.board_id = n.board_id WHERE b.slug = $1
-	`, [slug]);
+	`, [slug])).rows;
 
 	async function verifyRenderedPositions(page, positions) {
 		const seen = new Set();

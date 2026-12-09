@@ -224,6 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Large-board arrangement tests now verify that PostgreSQL inserted all 331 notes before opening the board, so a cached empty snapshot cannot hide the fixture.
+
 - Forgetting one visitor keeps unrelated sockets connected when their first gallery update is pending. A worker still requires a reconnect if it cannot establish that the pending visitor survived every intervening erasure.
 - The cluster cron page refreshes its worker identity and lease after a reconnect, including when its first request lost the connection. The leader badge reports a pending or unknown reading until the worker answers.
 - A visitor watching the privacy demo now sees a protected value released on another replica, including after reconnecting. During rolling upgrades, older workers confirm their own releases through the round RPC. An empty or erased aggregate still shows the held state.
