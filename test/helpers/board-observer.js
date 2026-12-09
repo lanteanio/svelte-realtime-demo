@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parseAst } from 'vite'
 import { live, LiveError, unsubscribe, close, realtime } from 'svelte-realtime/server'
+import { CircuitBrokenError } from 'svelte-adapter-uws-extensions/breaker'
+import { REDIS_BREAKER_RESET_MS } from '../../src/lib/server/redis-breakers.js'
 import { validateBoardId } from '../../src/lib/server/validate.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
 import { createBoardPresenceLifecycle, isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
@@ -47,8 +49,9 @@ export function boardBeforeExecute(limiter, sessionRevocation = localRevocation(
 	const message = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'message')?.declaration.declarations[0].init
 	const hook = message.arguments[0].properties.find((property) => property.key.name === 'beforeExecute')
-	return new Function('limiter', 'sourceLimiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
-		limiter, sourceLimiter, isPerFrameRpc, LiveError, sessionRevocation)
+	return new Function('limiter', 'sourceLimiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation',
+		'CircuitBrokenError', 'REDIS_BREAKER_RESET_MS', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
+		limiter, sourceLimiter, isPerFrameRpc, LiveError, sessionRevocation, CircuitBrokenError, REDIS_BREAKER_RESET_MS)
 }
 
 /**

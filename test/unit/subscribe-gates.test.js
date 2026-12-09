@@ -4,6 +4,8 @@ import { join, relative } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseAst } from 'vite'
+import { CircuitBrokenError } from 'svelte-adapter-uws-extensions/breaker'
+import { REDIS_BREAKER_RESET_MS } from '../../src/lib/server/redis-breakers.js'
 import { boardHooks, boardBeforeExecute, localRevocation } from '../helpers/board-observer.js'
 import { attachSession } from '../../src/lib/server/session-revocation.js'
 
@@ -121,6 +123,18 @@ test('document snapshots spend the action budget while edits and cleanup do not'
 	await beforeExecute(ws, document + 'close')
 	assert.deepEqual(charged, [ws, ws])
 	assert.deepEqual(networkCharged, [ws])
+})
+
+test('an open Redis admission circuit reports the cooldown to a gallery subscriber', async () => {
+	const ready = { consume: async () => ({ allowed: true, resetMs: 0 }) }
+	const unavailable = { consume: async () => { throw new CircuitBrokenError() } }
+	const ws = { getUserData: () => ({ id: 'visitor' }) }
+	for (const [personal, source] of [[unavailable, ready], [ready, unavailable]]) {
+		const beforeExecute = boardBeforeExecute(personal, localRevocation(), source)
+		await assert.rejects(beforeExecute(ws, 'gallery/onlineCount'), {
+			code: 'SERVICE_UNAVAILABLE', retryAfter: REDIS_BREAKER_RESET_MS
+		})
+	}
 })
 
 function walkLiveFiles(dir) {
