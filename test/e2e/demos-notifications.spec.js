@@ -107,6 +107,35 @@ test.describe('/demos/notifications', () => {
 		}
 	})
 
+	test('a refused identity confirmation recovers on the same socket after its cooldown', async ({ page }) => {
+		const attempts = []
+		let connections = 0
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			connections++
+			const server = socket.connectToServer()
+			socket.onMessage(payload => {
+				if (typeof payload !== 'string') return server.send(payload)
+				const message = JSON.parse(payload)
+				const requests = message.batch ?? [message]
+				const identity = requests.find(item => item.rpc === 'visitor/myIdentity')
+				if (!identity) return server.send(payload)
+				attempts.push(Date.now())
+				if (attempts.length > 2) return server.send(payload)
+				const rest = requests.filter(item => item !== identity)
+				if (rest.length) server.send(JSON.stringify({ ...message, batch: rest }))
+				socket.send(JSON.stringify({ topic: '__rpc', event: identity.id, data: {
+					id: identity.id, ok: false, code: 'SERVICE_UNAVAILABLE', error: 'Admission unavailable', retryAfter: 1500
+				} }))
+			})
+		})
+		await open(page)
+		await expect(page.getByTestId('my-id')).toBeVisible({ timeout: 10_000 })
+		expect(attempts).toHaveLength(3)
+		expect(attempts[1] - attempts[0]).toBeGreaterThanOrEqual(1500)
+		expect(attempts[2] - attempts[1]).toBeGreaterThanOrEqual(1500)
+		expect(connections).toBe(1)
+	})
+
 	test('temporary visitors see each other by name and cannot select themselves', async ({ browser }) => {
 		const senderContext = await browser.newContext()
 		const recipientContext = await browser.newContext()
@@ -370,13 +399,13 @@ test.describe('/demos/notifications', () => {
 			// the queue drops it on both tabs, and activity logs a 'fired' event.
 			const inboxCard = b.getByTestId('inbox-card').filter({ hasText: text })
 			await expect(inboxCard).toBeVisible({ timeout: 10_000 })
+			await inboxCard.getByTestId('inbox-ack-ok').click()
 			await expect(aItem).toHaveCount(0, { timeout: 5_000 })
 			await expect(bItem).toHaveCount(0)
-			await expect(a.getByTestId('activity-item').filter({ hasText: text }).first())
-				.toContainText('fired', { timeout: 8_000 })
-
-			// Cleanup: B acks so the fired push resolves rather than timing out.
-			await inboxCard.getByTestId('inbox-ack-ok').click()
+			// Acknowledgement produces a newer row for the same push. The fired
+			// receipt must still be present between the outcome and the schedule.
+			const kinds = a.getByTestId('activity-item').filter({ hasText: text }).getByTestId('activity-kind')
+			await expect(kinds).toHaveText(['delivered', 'fired', 'scheduled'], { timeout: 8_000 })
 		} finally {
 			await ctxA.close()
 			await ctxB.close()

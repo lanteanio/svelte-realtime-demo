@@ -80,20 +80,28 @@
 	onMount(() => {
 		let previous
 		let version = 0
+		let timer
+
+		function confirmVisitor(requestVersion) {
+			myIdentity().then(profile => {
+				if (requestVersion === version) connectedVisitor = profile
+			}).catch(error => {
+				if (requestVersion !== version || error?.code !== 'SERVICE_UNAVAILABLE') return
+				const delay = Math.max(1000, error.retryAfter ?? 30_000)
+				timer = setTimeout(() => confirmVisitor(requestVersion), delay + Math.random() * 1000)
+			})
+		}
+
 		const unsubscribe = status.subscribe(next => {
 			// A hidden tab can suspend a still-live socket.
 			if (next === 'suspended' || next === previous) return
 			previous = next
-			const requestVersion = ++version
-			if (next !== 'open') {
-				connectedVisitor = null
-				return
-			}
-			myIdentity().then(profile => {
-				if (requestVersion === version) connectedVisitor = profile
-			}).catch(() => { /* Keep the page's profile until another connection can confirm it. */ })
+			clearTimeout(timer)
+			version++
+			if (next === 'open') confirmVisitor(version)
+			else connectedVisitor = null
 		})
-		return () => { version++; unsubscribe() }
+		return () => { version++; clearTimeout(timer); unsubscribe() }
 	})
 
 	// --- Default note color ---
