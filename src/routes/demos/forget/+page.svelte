@@ -45,6 +45,8 @@
 	// Forget me, or in any tab whose socket the server revoked.
 	let erasedHere = $state(false)
 	let erasureAttempted = $state(false)
+	// Set once the socket answers as a different visitor than the pinned one,
+	// after a reconnect that came back with a new identity.
 	let identityChanged = $state(false)
 	let cookieExpired = $state(/** @type {boolean | null} */ (null))
 	const sessionEnded = $derived(erasedHere || $revoked?.reason === 'session_revoked')
@@ -79,8 +81,15 @@
 		['Erasure markers', 'a hash of your id; your id', 'the revocation stream until 10,000 later revocations; the webhook dead-letter marker 10 minutes']
 	]
 
+	/** @param {any} err @param {string} step */
+	function showError(err, step) {
+		lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
+		errorStep = step
+		if (err?.code === 'IDENTITY_CHANGED') identityChanged = true
+	}
+
 	async function handleLeaveTraces() {
-		if (busyLeave || !me) return
+		if (busyLeave || !me || identityChanged) return
 		busyLeave = true
 		lastError = ''
 		try {
@@ -91,22 +100,20 @@
 				draftSavedAt: draft?.savedAt ?? null
 			}
 		} catch (err) {
-			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
-			errorStep = 'traces'
+			showError(err, 'traces')
 		} finally {
 			busyLeave = false
 		}
 	}
 
 	async function handleAudit() {
-		if (busyAudit || !me) return
+		if (busyAudit || !me || identityChanged) return
 		busyAudit = true
 		lastError = ''
 		try {
 			audit = await auditTraces(me.id)
 		} catch (err) {
-			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
-			errorStep = 'audit'
+			showError(err, 'audit')
 		} finally {
 			busyAudit = false
 		}
@@ -117,6 +124,7 @@
 		if (!window.confirm("End this identity's session and erase its traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")) return
 		busyForget = true
 		lastError = ''
+		const retry = erasureAttempted
 		try {
 			erasureAttempted = true
 			forgetResult = await forgetMe(me.id)
@@ -132,9 +140,12 @@
 				cookieExpired = false
 			}
 		} catch (err) {
-			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
-			errorStep = 'forget'
-			identityChanged = err?.code === 'IDENTITY_CHANGED'
+			showError(err, 'forget')
+			if (err?.code === 'IDENTITY_CHANGED') {
+				// The refusal came before anything was revoked or erased here.
+				erasureAttempted = retry
+				if (retry) lastError = 'IDENTITY_CHANGED: This connection now belongs to a different visitor, so the earlier erasure cannot be finished or confirmed here.'
+			}
 			const details = err?.code === 'FORGET_INCOMPLETE' ? err.details : null
 			if (details?.erased && details?.left) incomplete = details
 		} finally {
@@ -144,6 +155,18 @@
 
 	const surfaceRows = $derived(forgetResult ? Object.entries(forgetResult.surfaces) : [])
 </script>
+
+{#snippet identityNotice()}
+	<div class="alert alert-warning text-xs flex-col items-start" role="status" data-testid="fg-identity-changed">
+		<p>
+			Reload to continue as a new visitor.
+			What remains of the earlier visitor is not linked to this connection, so it is not erased here:
+			rows in shared lists stay as listed under What stays, and its other records keep their usual
+			retention (its trace log expires an hour after its first entry).
+		</p>
+		<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => location.reload()} data-testid="fg-identity-reload">Reload</button>
+	</div>
+{/snippet}
 
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
@@ -157,7 +180,15 @@
 			This demo erases <strong>you</strong> (the server uses <code>ctx.user.id</code>,
 			never a wire-supplied id).
 		</p>
-		{#if me}
+		{#if me && identityChanged}
+			<p class="text-xs opacity-50 mt-1" data-testid="fg-identity-earlier">
+				This tab opened as
+				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
+				<strong>{me.name}</strong>
+				<span class="font-mono">({me.id.slice(0, 8)})</span>
+				- its connection now belongs to a different visitor, so this page no longer writes, counts or erases anything.
+			</p>
+		{:else if me}
 			<p class="text-xs opacity-50 mt-1">
 				You are
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
@@ -187,7 +218,7 @@
 			</p>
 			<div>
 				<!-- Compact on fine pointers, 44px floor where taps land. -->
-				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={!me || busyLeave || onlyForget} data-testid="fg-leave-traces">
+				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleLeaveTraces} disabled={!me || busyLeave || onlyForget || identityChanged} data-testid="fg-leave-traces">
 					{busyLeave ? 'Writing...' : 'Leave traces'}
 				</button>
 			</div>
@@ -205,6 +236,7 @@
 			{/if}
 			{#if lastError && errorStep === 'traces'}
 				<p class="text-xs text-error" data-testid="fg-error-traces">{lastError}</p>
+				{#if identityChanged}{@render identityNotice()}{/if}
 			{/if}
 		</div>
 	</section>
@@ -220,7 +252,7 @@
 				<code>live.forget</code> returns in step 3.
 			</p>
 			<div class="flex items-center gap-3">
-				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={!me || busyAudit || onlyForget} data-testid="fg-audit">
+				<button class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleAudit} disabled={!me || busyAudit || onlyForget || identityChanged} data-testid="fg-audit">
 					{busyAudit ? 'Counting...' : 'Audit my traces'}
 				</button>
 				{#if audit}
@@ -231,6 +263,7 @@
 			</div>
 			{#if lastError && errorStep === 'audit'}
 				<p class="text-xs text-error" data-testid="fg-error-audit">{lastError}</p>
+				{#if identityChanged}{@render identityNotice()}{/if}
 			{/if}
 		</div>
 	</section>
@@ -320,7 +353,7 @@
 					<p>
 						Not finished. Still to erase:
 						<span data-testid="fg-incomplete-left">{[...incomplete.left.app, ...incomplete.left.scopes.map((scope) => `framework state for ${scopeLabel(scope.tenantId)}`)].join(', ')}</span>.
-						Press Forget me again to finish.
+						{#if !identityChanged}Press Forget me again to finish.{/if}
 					</p>
 					<p data-testid="fg-incomplete-erased">
 						Already erased:
@@ -340,6 +373,7 @@
 			{/if}
 			{#if lastError && errorStep === 'forget'}
 				<p class="text-xs text-error" data-testid="fg-error">{lastError}</p>
+				{#if identityChanged}{@render identityNotice()}{/if}
 			{/if}
 		</div>
 	</section>

@@ -86,9 +86,12 @@ function onForget({ userIdHash, tenantId, rowsAffected }) {
 	console.log('[demos:forget] erasure', { userIdHash, tenantId, rowsAffected })
 }
 
-function requireSubject(ctx, expectedIdentity) {
+// A tab can outlive its socket, and a reconnect can carry another visitor than
+// the one the page shows. Each RPC refuses before it writes, counts or erases
+// anything, and says which of those it did not do.
+function requireSubject(ctx, expectedIdentity, notDone) {
 	if (expectedIdentity !== undefined && expectedIdentity !== ctx.user.id) {
-		throw new LiveError('IDENTITY_CHANGED', 'This connection belongs to a different visitor. The earlier erasure cannot be confirmed here.')
+		throw new LiveError('IDENTITY_CHANGED', `This connection now belongs to a different visitor, so ${notDone}`)
 	}
 }
 
@@ -101,7 +104,7 @@ function requireSubject(ctx, expectedIdentity) {
 export const saveDraft = live.idempotent(
 	{
 		keyFrom: (ctx, expectedIdentity) => {
-			requireSubject(ctx, expectedIdentity)
+			requireSubject(ctx, expectedIdentity, 'nothing was written.')
 			return `demos:forget:draft:${ctx.user.id}`
 		},
 		ttl: 300,
@@ -119,7 +122,7 @@ export const saveDraft = live.idempotent(
  * about you" that Forget me erases.
  */
 export const leaveTraces = live(async (ctx, expectedIdentity) => {
-	requireSubject(ctx, expectedIdentity)
+	requireSubject(ctx, expectedIdentity, 'nothing was written.')
 	const now = Date.now()
 	const entries = ['visited the gallery', 'opened a board', 'submitted a form'].map((action, i) => ({
 		id: crypto.randomUUID(),
@@ -157,7 +160,7 @@ export const leaveTraces = live(async (ctx, expectedIdentity) => {
  * by live.forget itself.
  */
 export const auditTraces = live(async (ctx, expectedIdentity) => {
-	requireSubject(ctx, expectedIdentity)
+	requireSubject(ctx, expectedIdentity, 'nothing was counted.')
 	const appLog = await redis.redis.llen(traceLogKey(ctx.user.id))
 	return { appLog }
 })
@@ -185,8 +188,8 @@ export const erasureSubject = live((ctx) => ({ id: ctx.user.id, name: ctx.user.n
 const erasureTokens = new WeakMap()
 
 export const forgetMe = live(async (ctx, expectedIdentity) => {
-	// A tab can outlive its original socket. The caller can only erase ctx.user.
-	requireSubject(ctx, expectedIdentity)
+	// The caller can only erase ctx.user, and only the visitor the page shows.
+	requireSubject(ctx, expectedIdentity, 'nothing was erased.')
 	const socket = ctx.ws
 	let erased = false
 	try {

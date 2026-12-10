@@ -157,40 +157,44 @@ test('a coupon erasure failure reports the pending family and permits another at
 
 test('a reconnected tab cannot complete an earlier erasure against its new visitor', async () => {
 	const { run, calls } = forgetMeWith({ revoke: async () => {} })
-	await assert.rejects(run('previous-visitor'), { code: 'IDENTITY_CHANGED' })
+	await assert.rejects(run('previous-visitor'), { code: 'IDENTITY_CHANGED', message: /different visitor, so nothing was erased\./ })
 	assert.deepEqual(calls, [])
 })
 
-function leaveTracesWith(status) {
+// One RPC as declared in src/live/demos/forget.js, preceded by its subject
+// check, with the given bindings standing in for its imports.
+function forgetRpc(name, bindings) {
 	const source = readFileSync(new URL('../../src/live/demos/forget.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const declaration = nodes.map((node) => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
-		.find((node) => node?.type === 'VariableDeclaration' && node.declarations.some((d) => d.id?.name === 'leaveTraces'))
-	assert.ok(declaration, 'forget.js declares leaveTraces')
-	const body = source.slice(declaration.start, declaration.end)
+		.find((node) => node?.type === 'VariableDeclaration' && node.declarations.some((d) => d.id?.name === name))
+	assert.ok(declaration, `forget.js declares ${name}`)
 	const guard = nodes.find((node) => node.type === 'FunctionDeclaration' && node.id?.name === 'requireSubject')
 	assert.ok(guard, 'forget.js declares requireSubject')
+	return new Function(
+		'LiveError', ...Object.keys(bindings),
+		`${source.slice(guard.start, guard.end)}; ${source.slice(declaration.start, declaration.end)}; return ${name}`
+	)(LiveError, ...Object.values(bindings))
+}
+
+function leaveTracesWith(status) {
 	const appended = []
 	let refusals = 0
-	const leaveTraces = new Function(
-		'live', 'LiveError', 'sessionOf', 'identitySessionKey', 'sessionRevocation', 'traceStore', 'sourceDigestOf', 'warmTraceStorage', 'recordTraceRefusal', 'TRACE_SOURCE_FULL',
-		`${source.slice(guard.start, guard.end)}; ${body}; return leaveTraces`
-	)(
-		(fn) => fn,
-		LiveError,
+	const leaveTraces = forgetRpc('leaveTraces', {
+		live: (fn) => fn,
 		sessionOf,
-		(sid) => `identity-session:${sid}`,
-		{ refuses: () => false },
-		{ append: async (...args) => { appended.push(args); return { status, total: 3 } } },
+		identitySessionKey: (sid) => `identity-session:${sid}`,
+		sessionRevocation: { refuses: () => false },
+		traceStore: { append: async (...args) => { appended.push(args); return { status, total: 3 } } },
 		sourceDigestOf,
-		() => {},
-		() => { refusals++ },
+		warmTraceStorage: () => {},
+		recordTraceRefusal: () => { refusals++ },
 		TRACE_SOURCE_FULL
-	)
+	})
 	const digest = 'a'.repeat(64)
 	const visitor = attachSourceDigest(attachSession({ id: USER }, 'AAAAAAAAAAAAAAAAAAAAAA'), digest)
 	return {
-		call: () => leaveTraces({ user: { id: USER }, ws: { getUserData: () => visitor } }),
+		call: (expectedIdentity = undefined) => leaveTraces({ user: { id: USER }, ws: { getUserData: () => visitor } }, expectedIdentity),
 		appended,
 		digest,
 		refusals: () => refusals
@@ -215,4 +219,44 @@ test('leaveTraces explains a source-share refusal separately from full storage',
 	const storage = leaveTracesWith(0)
 	await assert.rejects(storage.call(), { code: 'FULL', message: /trace storage is full/ })
 	assert.equal(storage.refusals(), 1)
+})
+
+test('leaveTraces writes nothing for a visitor other than the one the page shows', async () => {
+	const { call, appended } = leaveTracesWith(1)
+	await assert.rejects(call('previous-visitor'), { code: 'IDENTITY_CHANGED', message: /different visitor, so nothing was written\./ })
+	assert.deepEqual(appended, [])
+	assert.equal((await call(USER)).ok, true)
+	assert.equal(appended.length, 1)
+})
+
+test('auditTraces counts nothing for a visitor other than the one the page shows', async () => {
+	const counted = []
+	const auditTraces = forgetRpc('auditTraces', {
+		live: (fn) => fn,
+		redis: { redis: { llen: async (key) => { counted.push(key); return 3 } } },
+		traceLogKey: (userId) => `trace-log:${userId}`
+	})
+	const ctx = { user: { id: USER } }
+	await assert.rejects(auditTraces(ctx, 'previous-visitor'), { code: 'IDENTITY_CHANGED', message: /different visitor, so nothing was counted\./ })
+	assert.deepEqual(counted, [])
+	assert.deepEqual(await auditTraces(ctx, USER), { appLog: 3 })
+	assert.deepEqual(counted, [`trace-log:${USER}`])
+})
+
+test('saveDraft caches nothing for a visitor other than the one the page shows', async () => {
+	const cached = []
+	// The idempotency wrapper derives the slot from keyFrom before it runs the
+	// handler and stores its result under that slot.
+	const idempotent = (config, handler) => async (ctx, ...args) => {
+		const key = config.keyFrom(ctx, ...args)
+		const result = await handler(ctx, ...args)
+		cached.push([key, result.by])
+		return result
+	}
+	const saveDraft = forgetRpc('saveDraft', { live: { idempotent }, forgetDraftIdempotency: {} })
+	const ctx = { user: { id: USER } }
+	await assert.rejects(saveDraft(ctx, 'previous-visitor'), { code: 'IDENTITY_CHANGED', message: /different visitor, so nothing was written\./ })
+	assert.deepEqual(cached, [])
+	await saveDraft(ctx, USER)
+	assert.deepEqual(cached, [[`demos:forget:draft:${USER}`, USER]])
 })

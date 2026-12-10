@@ -197,8 +197,9 @@ test('an incomplete request keeps the original subject when the browser reconnec
 		await waitForWS(page)
 		expect(await displayedIdentity(page)).toBe(initial)
 		await confirmAndClick(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
-		await expect(page.getByTestId('fg-error')).toContainText('IDENTITY_CHANGED')
+		await expect(page.getByTestId('fg-error')).toHaveText('IDENTITY_CHANGED: This connection now belongs to a different visitor, so the earlier erasure cannot be finished or confirmed here.')
 		await expect(page.getByTestId('fg-forget')).toBeDisabled()
+		await expect(page.getByTestId('fg-forget-section').getByTestId('fg-identity-reload')).toBeVisible()
 		expect(calls).toHaveLength(2)
 		expect(calls[1]).toBe(calls[0])
 		// The second request used the real storage-backed socket and left the new session live.
@@ -207,4 +208,43 @@ test('an incomplete request keeps the original subject when the browser reconnec
 		})
 		expect(state.status()).toBe(409)
 	} finally { await next.dispose() }
+})
+
+test('a cookie-less tab that reconnects as another visitor refuses its steps and offers a reload', async ({ page, context }) => {
+	const connections = []
+	await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+		const server = socket.connectToServer()
+		connections.push(socket)
+		socket.onMessage(raw => server.send(raw))
+	})
+	// Every load drops the cookie before the first room connection, so each
+	// socket gets its own connection-local identity.
+	await page.route('**/_app/immutable/entry/*.js', async route => {
+		await context.clearCookies({ name: 'identity' })
+		await route.continue()
+	})
+	await openForget(page)
+	const initial = await displayedIdentity(page)
+	expect((await context.cookies()).some(cookie => cookie.name === 'identity')).toBe(false)
+	connections[0].close({ code: 1001, reason: 'Reconnect fixture' })
+	await expect.poll(() => connections.length).toBeGreaterThan(1)
+	await waitForWS(page)
+	expect(await displayedIdentity(page)).toBe(initial)
+
+	await page.getByTestId('fg-leave-traces').click()
+	await expect(page.getByTestId('fg-error-traces')).toHaveText('IDENTITY_CHANGED: This connection now belongs to a different visitor, so nothing was written.')
+	const notice = page.getByTestId('fg-traces-section').getByTestId('fg-identity-changed')
+	await expect(notice).toContainText('What remains of the earlier visitor is not linked to this connection')
+	await expect(notice).toContainText('stay as listed under What stays')
+	await expect(page.getByTestId('fg-traces-result')).toHaveCount(0)
+	for (const control of ['fg-leave-traces', 'fg-audit', 'fg-forget']) await expect(page.getByTestId(control)).toBeDisabled()
+	await expect(page.locator('header p').filter({ hasText: 'You are' })).toHaveCount(0)
+	await expect(page.getByTestId('fg-identity-earlier')).toContainText('its connection now belongs to a different visitor')
+
+	await notice.getByTestId('fg-identity-reload').click()
+	await waitForWS(page)
+	await expect(page.getByTestId('fg-identity-changed')).toHaveCount(0)
+	expect(await displayedIdentity(page)).toMatch(/^You are .+ - the identity that gets erased below\.$/)
+	expect(await displayedIdentity(page)).not.toBe(initial)
+	await auditTraces(page, 0)
 })
