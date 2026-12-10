@@ -30,6 +30,7 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { flashIdempotency as idempotencyStore } from '$lib/server/demo-idempotency'
 import { HOLDERS_KEY } from '$lib/server/flash-coupons'
+import { purchase, saleRecord } from '$lib/server/flash-purchases'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
 import { publishToEveryScope } from '$lib/server/tenants'
@@ -92,21 +93,6 @@ const PRODUCT_REVISION_KEY = 'demos:flash:product-revision'
 const SALES_GENERATION_KEY = 'demos:flash:sales-generation'
 const stockKey = (id) => `demos:flash:stock:${id}`
 const soldKey = (id) => `demos:flash:sold:${id}`
-
-const BUY_SCRIPT = `
-local stock = tonumber(redis.call('GET', KEYS[1])) or 0
-if stock <= 0 then return {} end
-stock = redis.call('DECR', KEYS[1])
-local sold = redis.call('INCR', KEYS[2])
-local revision = redis.call('INCR', KEYS[3])
-local generation = tonumber(redis.call('GET', KEYS[5])) or 0
-local sale = cjson.decode(ARGV[1])
-sale.generation = generation
-redis.call('LPUSH', KEYS[4], cjson.encode(sale))
-local evicted = redis.call('LRANGE', KEYS[4], ARGV[2], -1)
-redis.call('LTRIM', KEYS[4], 0, tonumber(ARGV[2]) - 1)
-return { stock, sold, revision, generation, evicted }
-`
 
 /**
  * One-shot cluster-wide seed. SETNX wins on exactly one worker; the
@@ -224,21 +210,16 @@ export const buyProduct = live.lock(
 		// LOCK_TIMEOUT, which is the pitch.
 		await new Promise((resolve) => setTimeout(resolve, PER_BUY_DELAY_MS))
 
-		const sale = {
-			id: crypto.randomUUID(),
-			productId: config.id,
-			productName: config.name,
-			salePrice: config.salePrice,
-			buyerId: ctx.user?.id ?? null,
-			buyerName: ctx.user?.name ?? '(unknown)',
-			buyerColor: ctx.user?.color ?? '#888888',
-			ts: Date.now()
-		}
-		const [newStock, newSold, revision, generation, evicted] = await redis.redis.eval(
-			BUY_SCRIPT, 5, stockKey(productId), soldKey(productId), PRODUCT_REVISION_KEY, SALES_KEY, SALES_GENERATION_KEY,
-			JSON.stringify(sale), String(SALES_CAP)
-		)
-		if (newStock === undefined) throw new LiveError('SOLD_OUT', 'no stock remaining')
+		const sale = saleRecord(config, ctx.user)
+		const bought = await purchase(redis.redis, {
+			stock: stockKey(productId),
+			sold: soldKey(productId),
+			revision: PRODUCT_REVISION_KEY,
+			sales: SALES_KEY,
+			generation: SALES_GENERATION_KEY
+		}, sale, SALES_CAP)
+		if (bought === null) throw new LiveError('SOLD_OUT', 'no stock remaining')
+		const { stock: newStock, sold: newSold, revision, generation, evicted } = bought
 		const recordedSale = { ...sale, generation }
 		for (const raw of evicted) {
 			try {
