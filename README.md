@@ -1140,6 +1140,8 @@ An unknown option, missing flag value, or missing or extra positional argument e
 
 The copy is removed after a run in which everything passed. A failed run (including an install or setup failure) or a run with `--keep` keeps its disposable copy marked with `.qualify-keep` and prints its path, leaving it on disk until removed manually. Its `qualify-results/` holds each runner's report and, for an E2E run with failures, the traces, screenshots and videos of the failed tests in `<scenario>-artifacts/`. A copy left behind by a run that was killed is removed by the next run; `SIGINT`, `SIGTERM` and `SIGHUP` stop the running child process group (forwarding `SIGHUP` as `SIGTERM` so harnesses still run cleanup) and remove the copy unless `--keep` was set.
 
+`npm run siblings` installs the committed heads of the three packages' sibling checkouts as packed tarballs over the pinned versions. It leaves `package.json` and `package-lock.json` untouched, and `npm ci` goes back to the pinned versions. `npm run siblings -- --status` shows which version of each package is installed, and `npm run siblings -- --cut-only` packs them without installing and prints the tarball paths for a candidates file.
+
 ---
 
 ## Session admission
