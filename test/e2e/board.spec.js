@@ -49,6 +49,35 @@ function watchFinishCalls(page) {
 	return calls
 }
 
+function watchCreateNote(page) {
+	const calls = { sent: 0 }
+	page.on('websocket', socket => {
+		socket.on('framesent', frame => {
+			try {
+				if (JSON.parse(frame.payload).rpc === 'boards/notes/createNote') calls.sent++
+			} catch { /* not a JSON RPC frame */ }
+		})
+	})
+	return calls
+}
+
+// Safari and Firefox on macOS do not focus a button that is pressed: an
+// unprevented mousedown on it moves focus to the nearest focusable ancestor,
+// or clears focus when there is none. Chromium focuses the button instead,
+// so reproduce the other behaviour after the page's own handlers have run.
+async function emulateUnfocusedButtonPress(page) {
+	await page.evaluate(() => {
+		window.addEventListener('mousedown', event => {
+			const button = event.target instanceof Element ? event.target.closest('button') : null
+			if (!button || event.defaultPrevented) return
+			event.preventDefault()
+			const host = button.parentElement?.closest('[tabindex], a[href], input, select, textarea')
+			if (host instanceof HTMLElement) host.focus()
+			else if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+		})
+	})
+}
+
 test.describe('/board/[slug]', () => {
 	test('fresh board renders every header, canvas, presence, activity, and FAB control', async ({ page }) => {
 		const title = `Board surface ${Date.now()}`
@@ -118,6 +147,59 @@ test.describe('/board/[slug]', () => {
 		await page.reload()
 		await expect(boardCanvas(page)).toBeVisible()
 		await expect(boardNotes(page)).toHaveCount(0)
+	})
+
+	test('Cancel discards the draft by pointer and by keyboard without publishing it', async ({ page }) => {
+		const creates = watchCreateNote(page)
+		await createFreshBoard(page, `Board cancel ${Date.now()}`)
+		const add = page.getByRole('button', { name: 'Add note' })
+		const draft = page.getByRole('textbox', { name: 'New note text' })
+		await add.click()
+		await draft.fill('cancelled by pointer')
+		await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+		await expect(draft).toHaveCount(0)
+		await expect(add).toBeFocused()
+
+		await add.click()
+		await draft.fill('cancelled by keyboard')
+		await page.keyboard.press('Tab')
+		await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+		await page.keyboard.press('Enter')
+		await expect(draft).toHaveCount(0)
+		await expect(add).toBeFocused()
+
+		await page.reload()
+		await expect(boardCanvas(page)).toBeVisible()
+		await expect(boardNotes(page)).toHaveCount(0)
+		expect(creates.sent).toBe(0)
+	})
+
+	test('Cancel and Save keep their meaning where a pressed button does not take focus', async ({ page }) => {
+		const creates = watchCreateNote(page)
+		await createFreshBoard(page, `Board unfocused press ${Date.now()}`)
+		await emulateUnfocusedButtonPress(page)
+		const add = page.getByRole('button', { name: 'Add note' })
+		const draft = page.getByRole('textbox', { name: 'New note text' })
+		await add.click()
+		await draft.fill('must stay private')
+		await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+		await expect(draft).toHaveCount(0)
+		expect(creates.sent).toBe(0)
+		await expect(boardNotes(page)).toHaveCount(0)
+		await expect(add).toBeFocused()
+
+		await add.click()
+		await draft.fill('saved from the button')
+		await page.getByRole('button', { name: 'Save note' }).click()
+		await expect(draft).toHaveCount(0)
+		await expect(add).toBeFocused()
+		await expect(noteWithText(page, 'saved from the button')).toHaveCount(1)
+
+		await page.reload()
+		await expect(boardCanvas(page)).toBeVisible()
+		await expect(noteWithText(page, 'saved from the button')).toHaveCount(1)
+		await expect(boardNotes(page)).toHaveCount(1)
+		expect(creates.sent).toBe(1)
 	})
 
 	test('large boards keep the active note mounted and scroll to distant notes', async ({ page }) => {

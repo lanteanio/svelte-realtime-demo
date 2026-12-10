@@ -134,6 +134,12 @@
 
 	function focusDraft(node) { node.focus() }
 
+	// Safari and Firefox on macOS do not focus a pressed button: the press
+	// moves focus to the canvas or clears it, so the draft's focusout would
+	// publish it before Cancel or Save runs. Keeping focus where it is lets
+	// the click decide; keyboard activation never sends a mousedown.
+	function keepDraftFocus(event) { event.preventDefault() }
+
 	$effect(() => {
 		if (draft && draft.board !== boardId) draft = null
 	})
@@ -633,8 +639,8 @@
 						use:focusDraft
 					></textarea>
 					<div class="mt-1 flex justify-end gap-1">
-						<button type="button" class="btn btn-ghost btn-xs pointer-coarse:min-h-11" disabled={draft.saving} onclick={() => discardDraft(true)}>Cancel</button>
-						<button type="submit" class="btn btn-neutral btn-xs pointer-coarse:min-h-11" disabled={draft.saving}>{draft.saving ? 'Saving...' : 'Save note'}</button>
+						<button type="button" class="btn btn-ghost btn-xs pointer-coarse:min-h-11" disabled={draft.saving} onmousedown={keepDraftFocus} onclick={() => discardDraft(true)}>Cancel</button>
+						<button type="submit" class="btn btn-neutral btn-xs pointer-coarse:min-h-11" disabled={draft.saving} onmousedown={keepDraftFocus}>{draft.saving ? 'Saving...' : 'Save note'}</button>
 					</div>
 				</form>
 			{/key}
