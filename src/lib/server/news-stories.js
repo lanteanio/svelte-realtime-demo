@@ -7,7 +7,9 @@ export const NEWS_LIMITS = Object.freeze({
 	publishPerSourcePerMinute: 12,
 	invalidPerSourcePerMinute: 20,
 	invalidSourcesPerMinute: 1024,
-	httpInFlight: 16,
+	// Sixteen address buckets at their full share are needed to fill a worker,
+	// while two tabs or NAT neighbours can still publish at the same moment.
+	httpInFlight: 32,
 	httpInFlightPerSource: 2,
 	bodyBytes: 4096,
 	bodyDeadlineMs: 2000,

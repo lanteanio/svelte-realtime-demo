@@ -66,14 +66,23 @@ test('a publish allowance failure returns 429 and a store failure returns 503', 
 	}
 })
 
-test('an oversized declared or chunked body is refused before webhook verification or budget checks', async () => {
-	const admitted = handler({
+test('an oversized declared body is refused before admission and a chunked overflow spends the invalid allowance', async () => {
+	const declared = handler({
 		verify: () => assert.fail('verify invoked'),
 		sourceKey: async () => assert.fail('source lookup invoked'),
 		takeInvalid: async () => assert.fail('takeInvalid invoked'),
+		handle: () => assert.fail('handler invoked'),
+		maxInFlight: 1
+	})
+	assert.equal((await declared({ headers: new Headers({ 'content-length': '17' }), get body() { throw Error('body was touched') } })).status, 413)
+
+	// The overflow arrives only after the slot was held while the body was read.
+	const charges = []
+	const chunked = handler({
+		verify: () => assert.fail('verify invoked'),
+		takeInvalid: async (source) => { charges.push(source); return true },
 		handle: () => assert.fail('handler invoked')
 	})
-	assert.equal((await admitted({ headers: new Headers({ 'content-length': '17' }), get body() { throw Error('body was touched') } })).status, 413)
 	const body = new ReadableStream({
 		start(controller) {
 			controller.enqueue(new Uint8Array(12))
@@ -81,8 +90,171 @@ test('an oversized declared or chunked body is refused before webhook verificati
 		}
 	})
 	const request = { headers: new Headers(), body }
-	assert.equal((await admitted(request)).status, 413)
+	assert.equal((await chunked(request)).status, 413)
 	assert.equal(body.locked, false)
+	assert.deepEqual(charges, ['src-a'])
+})
+
+test('an aborted, malformed or missing body spends the invalid allowance like a timeout', async () => {
+	const charges = []
+	let allowed = true
+	const post = handler({
+		verify: () => assert.fail('verify invoked'),
+		takeInvalid: async (source) => { charges.push(source); return allowed },
+		handle: () => assert.fail('handler invoked')
+	})
+	// The adapter errors the body stream when the client goes away mid-upload.
+	const aborted = () => new ReadableStream({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode('{"id":'))
+			controller.error(new Error('Request aborted'))
+		}
+	})
+	const malformed = new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array([0x7b, 0xff, 0x7d]))
+			controller.close()
+		}
+	})
+	assert.equal((await post({ headers: new Headers(), body: aborted() })).status, 400)
+	assert.equal((await post({ headers: new Headers(), body: malformed })).status, 400)
+	assert.equal((await post({ headers: new Headers(), body: null })).status, 400)
+	assert.deepEqual(charges, ['src-a', 'src-a', 'src-a'])
+	allowed = false
+	const refused = await post({ headers: new Headers(), body: aborted() })
+	assert.equal(refused.status, 429)
+	assert.equal(await refused.text(), 'Too many invalid newsroom requests')
+	assert.equal(charges.length, 4)
+})
+
+/** A request body that stays open until the test delivers it. */
+function heldBody(text = 'ok') {
+	let finish = () => {}
+	const body = new ReadableStream({
+		start(controller) {
+			finish = () => {
+				controller.enqueue(new TextEncoder().encode(text))
+				controller.close()
+			}
+		}
+	})
+	return { body, finish: () => finish() }
+}
+
+test('a worker stays open to a new network until sixteen networks hold their whole in-flight share', async () => {
+	const perSource = NEWS_LIMITS.httpInFlightPerSource
+	const networks = NEWS_LIMITS.httpInFlight / perSource
+	const post = handler({
+		limit: NEWS_LIMITS.bodyBytes,
+		bodyDeadlineMs: NEWS_LIMITS.bodyDeadlineMs,
+		maxInFlight: NEWS_LIMITS.httpInFlight,
+		maxInFlightPerSource: perSource
+	})
+	const bodies = []
+	const holds = []
+	const hold = (address) => {
+		const held = heldBody()
+		bodies.push(held)
+		holds.push(post({ headers: new Headers(), body: held.body }, address))
+	}
+	const publish = (address) => post(new Request('http://local.invalid/', { method: 'POST', body: 'ok' }), address)
+
+	// Fewer than ten networks must never be enough, whatever the limits say.
+	const short = Math.max(networks, 10) - 1
+	for (let network = 1; network <= short; network++) {
+		for (let slot = 0; slot < perSource; slot++) hold(`198.51.100.${network}`)
+		assert.equal((await publish('203.0.113.1')).status, 200, `${network} stalled networks leave room for another`)
+	}
+	assert.equal(networks, short + 1)
+
+	// Positive control: the last network's share fills the worker.
+	for (let slot = 0; slot < perSource; slot++) hold(`198.51.100.${networks}`)
+	const busy = await publish('203.0.113.2')
+	assert.equal(busy.status, 429)
+	assert.equal(await busy.text(), 'Newsroom is busy')
+
+	for (const held of bodies) held.finish()
+	assert.deepEqual(new Set((await Promise.all(holds)).map((result) => result.status)), new Set([200]))
+	assert.equal((await publish('203.0.113.3')).status, 200)
+})
+
+test('a network that has spent its invalid allowance is refused at admission without holding a slot', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+	let charges = 0
+	const post = handler({
+		verify: ({ body }) => { if (body !== 'signed') throw new Error('invalid signature') },
+		takeInvalid: async () => { charges++; return false },
+		maxInFlight: 1,
+		maxInFlightPerSource: 1
+	})
+	const submit = (body, address) => post(new Request('http://local.invalid/', { method: 'POST', body }), address)
+
+	const spent = await submit('forged', '198.51.100.7')
+	assert.equal(spent.status, 429)
+	assert.equal(await spent.text(), 'Too many invalid newsroom requests')
+	assert.equal(charges, 1)
+
+	// Neither the body nor Redis is touched once the allowance is known to be spent.
+	const untouched = { headers: new Headers(), get body() { throw new Error('body read after the allowance was spent') } }
+	const refused = await post(untouched, '198.51.100.7')
+	assert.equal(refused.status, 429)
+	assert.equal(await refused.text(), 'Too many invalid newsroom requests')
+	assert.equal(refused.headers.get('retry-after'), '60')
+	assert.equal(charges, 1)
+
+	// A stalled body from that network is answered at once and leaves the
+	// worker's only slot to another network.
+	const stalled = heldBody()
+	const pending = post({ headers: new Headers(), body: stalled.body }, '198.51.100.7')
+	const other = submit('signed', '203.0.113.5')
+	assert.equal((await pending).status, 429)
+	assert.equal((await other).status, 200)
+	assert.equal(stalled.body.locked, false)
+
+	t.mock.timers.tick(59_000)
+	const later = await post(untouched, '198.51.100.7')
+	assert.equal(later.status, 429)
+	assert.equal(later.headers.get('retry-after'), '1')
+	t.mock.timers.tick(1_000)
+	assert.equal((await submit('signed', '198.51.100.7')).status, 200)
+	assert.equal(charges, 1)
+})
+
+test('a worker remembers a bounded number of spent networks and forgets the oldest first', async () => {
+	const post = handler({
+		verify: ({ body }) => { if (body !== 'signed') throw new Error('invalid signature') },
+		takeInvalid: async () => false
+	})
+	const submit = (body, address) => post(new Request('http://local.invalid/', { method: 'POST', body }), address)
+	const address = (n) => `10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}`
+	const remembered = 4096
+	for (let n = 0; n <= remembered; n++) assert.equal((await submit('forged', address(n))).status, 429)
+	assert.equal((await submit('signed', address(1))).status, 429, 'a recent spent network is still refused')
+	assert.equal((await submit('signed', address(remembered))).status, 429)
+	assert.equal((await submit('signed', address(0))).status, 200, 'the oldest spent network was forgotten')
+})
+
+test('the webhook refuses to start with a missing or non-positive limit', () => {
+	const options = {
+		verify: acceptAll,
+		takeInvalid: async () => true,
+		sourceKey: async () => 'src-a',
+		handle: () => ({ status: 200 }),
+		limit: 16,
+		bodyDeadlineMs: 1000,
+		maxInFlight: 16,
+		maxInFlightPerSource: 2,
+		observe() {}
+	}
+	assert.equal(typeof createNewsPost(options), 'function')
+	for (const key of ['limit', 'bodyDeadlineMs', 'maxInFlight', 'maxInFlightPerSource']) {
+		for (const value of [undefined, null, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '16']) {
+			assert.throws(() => createNewsPost({ ...options, [key]: value }), TypeError, `${key}: ${String(value)}`)
+		}
+	}
+	for (const key of ['takeInvalid', 'sourceKey', 'handle', 'observe']) {
+		assert.throws(() => createNewsPost({ ...options, [key]: undefined }), TypeError, key)
+	}
 })
 
 test('a bounded UTF-8 verified request preserves the signed text and forwards the verifier response', async () => {
@@ -180,7 +352,10 @@ test('the body deadline charges the invalid allowance and releases the worker sl
 	assert.equal(refused.status, 429)
 	assert.equal(refused.headers.get('retry-after'), '60')
 	assert.deepEqual(charges, ['src-a', 'src-a'])
-	assert.equal((await post(new Request('http://local.invalid/', { method: 'POST', body: 'ok' }))).status, 200)
+	// The spent network is now refused at admission; the slot it held is free for another.
+	assert.equal((await post(new Request('http://local.invalid/', { method: 'POST', body: 'ok' }))).status, 429)
+	assert.equal((await post(new Request('http://local.invalid/', { method: 'POST', body: 'ok' }), '203.0.113.20')).status, 200)
+	assert.deepEqual(charges, ['src-a', 'src-a'])
 })
 
 test('the webhook route wires signature verification, per-source invalid admission, and shared publish admission', async () => {

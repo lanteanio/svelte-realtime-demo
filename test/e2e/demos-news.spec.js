@@ -482,26 +482,6 @@ test.describe('/demos/news webhook replay', () => {
 		}
 	})
 
-	test('a burst of unsigned webhook posts hits 429 without blocking a signed page publish', async ({ page, request }) => {
-		test.setTimeout(60_000)
-		const statuses = []
-		for (let i = 0; i < 125; i++) {
-			const res = await request.post('/api/demos/news/webhook', {
-				headers: { 'content-type': 'application/json' },
-				data: JSON.stringify({ id: crypto.randomUUID(), headline: `unsigned-${i}` })
-			})
-			statuses.push(res.status())
-		}
-		expect(statuses, 'unsigned flood must hit 429 rate limiting').toContain(429)
-		expect(statuses.every(status => status === 400 || status === 429), 'every unsigned post is refused').toBe(true)
-
-		// A signed publish through the page must still succeed immediately (not 429).
-		await open(page)
-		const headline = `after-unsigned-flood-${Date.now()}`
-		await publishStory(page, headline)
-		await expect(page.getByTestId('news-story-headline').filter({ hasText: headline })).toBeVisible({ timeout: 8_000 })
-	})
-
 	test('a full source allowance returns 429 through the live webhook bridge', async ({ baseURL, request }) => {
 		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable local Redis harness')
 		const redisURL = new URL(process.env.REDIS_URL)
@@ -540,5 +520,29 @@ test.describe('/demos/news webhook replay', () => {
 			try { if (restore !== undefined && restore !== null) await redis.hset(sources, source, restore) }
 			finally { await redis.quit() }
 		}
+	})
+
+	// Runs last: every request in this harness comes from one address, and a
+	// spent invalid allowance keeps that address out of the worker for a minute.
+	test('an unsigned flood spends its own network allowance and that network stays refused', async ({ page, request }) => {
+		test.setTimeout(60_000)
+		const statuses = []
+		for (let i = 0; i < 125; i++) {
+			const res = await request.post('/api/demos/news/webhook', {
+				headers: { 'content-type': 'application/json' },
+				data: JSON.stringify({ id: crypto.randomUUID(), headline: `unsigned-${i}` })
+			})
+			statuses.push(res.status())
+		}
+		const refusedFrom = statuses.indexOf(429)
+		expect(refusedFrom, 'unsigned posts are refused with 400 until the allowance is spent').toBeGreaterThan(0)
+		expect(statuses.slice(0, refusedFrom).every(status => status === 400), 'every unsigned post is refused').toBe(true)
+		expect(statuses.slice(refusedFrom).every(status => status === 429), 'a spent network stays refused').toBe(true)
+
+		// A signed publish from the page on that network is refused as well.
+		await open(page)
+		await page.getByTestId('news-headline-input').fill(`after-unsigned-flood-${Date.now()}`)
+		await page.getByTestId('news-publish-button').click()
+		await expect(page.getByTestId('news-publish-error')).toHaveText('webhook returned 429: Too many invalid newsroom requests')
 	})
 })
