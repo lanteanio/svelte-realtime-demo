@@ -258,7 +258,7 @@ test.describe('/demos/from-seq', () => {
 		await page.goto('/demos/from-seq')
 		await requested.promise
 		await expect(page.getByTestId('status')).toContainText('subscribing')
-		await expect(page.getByText('Loading the event stream…')).toBeVisible()
+		await expect(page.getByText('Loading the event stream...')).toBeVisible()
 		await expect(page.getByTestId('tier-live')).toHaveCount(0)
 		await expect(page.getByTestId('events-empty')).toHaveCount(0)
 		release()

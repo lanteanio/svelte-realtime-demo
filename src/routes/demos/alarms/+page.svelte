@@ -176,11 +176,11 @@
 		<div class="card-body py-3 space-y-1">
 			<h2 class="section-title card-title">Pending alarm</h2>
 			{#if action === 'schedule'}
-				<p class="text-sm" role="status" data-testid="al-pending-request">Requesting alarm…</p>
+				<p class="text-sm" role="status" data-testid="al-pending-request">Requesting alarm...</p>
 			{:else if action === 'cancel'}
-				<p class="text-sm" role="status">Cancelling alarm…</p>
+				<p class="text-sm" role="status">Cancelling alarm...</p>
 			{:else if !pendingLoaded}
-				<p class="text-sm" role="status">{lastError ? 'Pending alarm status unavailable.' : 'Checking for a pending alarm…'}</p>
+				<p class="text-sm" role="status">{lastError ? 'Pending alarm status unavailable.' : 'Checking for a pending alarm...'}</p>
 			{:else if pendingAt !== null}
 				<p class="text-sm" data-testid="al-pending-at">
 					Deadline <span class="font-mono">{fmtTime(pendingAt)}</span>

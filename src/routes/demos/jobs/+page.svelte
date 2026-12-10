@@ -268,30 +268,30 @@
 			<div class="card-body py-3 grid grid-cols-2 @2xl:grid-cols-3 @3xl:grid-cols-5 gap-3 text-sm">
 				<div>
 					<div class="text-xs opacity-60">Pending</div>
-					<div class="font-mono text-lg" data-testid="stat-pending">{lastTickAt ? stats.pending : '—'}</div>
+					<div class="font-mono text-lg" data-testid="stat-pending">{lastTickAt ? stats.pending : '-'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Running</div>
-					<div class="font-mono text-lg" data-testid="stat-running">{lastTickAt ? stats.running : '—'}</div>
+					<div class="font-mono text-lg" data-testid="stat-running">{lastTickAt ? stats.running : '-'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Committed</div>
-					<div class="font-mono text-lg" data-testid="stat-committed">{lastTickAt ? stats.committed : '—'}</div>
+					<div class="font-mono text-lg" data-testid="stat-committed">{lastTickAt ? stats.committed : '-'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Failed</div>
-					<div class="font-mono text-lg" data-testid="stat-failed">{lastTickAt ? stats.failed : '—'}</div>
+					<div class="font-mono text-lg" data-testid="stat-failed">{lastTickAt ? stats.failed : '-'}</div>
 				</div>
 				<div>
 					<div class="text-xs opacity-60">Total</div>
-					<div class="font-mono text-lg" data-testid="stat-total">{lastTickAt ? stats.total : '—'}</div>
+					<div class="font-mono text-lg" data-testid="stat-total">{lastTickAt ? stats.total : '-'}</div>
 				</div>
 				<!-- Liveness at a glance, even with every counter at zero. -->
 				<div class="col-span-full text-right text-xs opacity-70" data-testid="jobs-last-tick">
 					{#if lastTickAt}
 						last tick {fmtTime(lastTickAt)}
 					{:else}
-						<span role="status"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Waiting for task statistics…</span>
+						<span role="status"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Waiting for task statistics...</span>
 					{/if}
 				</div>
 			</div>
@@ -375,7 +375,7 @@
 					<p class="text-xs text-error" data-testid="jobs-clear-error">{clearError}</p>
 				{/if}
 				{#if !listLoaded}
-					<p class="text-sm" role="status">Loading recent tasks…</p>
+					<p class="text-sm" role="status">Loading recent tasks...</p>
 				{:else if list.length === 0}
 					<p class="text-base-content/70 text-xs" data-testid="jobs-list-empty">
 						No tasks yet. Enqueue one above - try a 10s duration so you have

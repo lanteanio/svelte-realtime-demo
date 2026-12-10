@@ -81,7 +81,7 @@ test.describe('/demos/news', () => {
 		await open(page)
 		await expect(page.getByTestId('news-stats-loading')).toBeVisible()
 		await expect(page.getByTestId('stat-totalViews')).toHaveCount(0)
-		await expect(page.getByTestId('news-speed-label')).toHaveText('Loading…')
+		await expect(page.getByTestId('news-speed-label')).toHaveText('Loading...')
 		await expect(page.getByTestId('news-speed-input')).toHaveCount(0)
 		await expect(page.getByTestId('news-stories-empty')).toHaveCount(0)
 		release = true

@@ -324,8 +324,8 @@ test.describe('/demos/jobs', () => {
 		await expect(tick).toBeVisible()
 		// Well past several 1Hz ticks, so a stamp would certainly have appeared.
 		await page.waitForTimeout(2_500)
-		await expect(tick).toHaveText('Waiting for task statistics…')
-		await expect(page.getByTestId('stat-total')).toHaveText('—')
+		await expect(tick).toHaveText('Waiting for task statistics...')
+		await expect(page.getByTestId('stat-total')).toHaveText('-')
 		await expect(tick).not.toContainText('last tick')
 	})
 

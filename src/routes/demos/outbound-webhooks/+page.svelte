@@ -189,8 +189,8 @@
 				<code>placed</code> event - the webhook declaration does the
 				rest. A failing order asks the sink to answer 500. The sender makes up to
 				{OUTBOUND_RETRY.attempts} attempts including the first POST. The two retry waits are
-				{OUTBOUND_RETRY.initialDelayMs / 2}–{OUTBOUND_RETRY.initialDelayMs} ms and
-				{OUTBOUND_RETRY.initialDelayMs}–{OUTBOUND_RETRY.initialDelayMs * 2} ms, with jitter.
+				{OUTBOUND_RETRY.initialDelayMs / 2}-{OUTBOUND_RETRY.initialDelayMs} ms and
+				{OUTBOUND_RETRY.initialDelayMs}-{OUTBOUND_RETRY.initialDelayMs * 2} ms, with jitter.
 				A spent retry budget or open circuit can end delivery early.
 			</p>
 		</div>

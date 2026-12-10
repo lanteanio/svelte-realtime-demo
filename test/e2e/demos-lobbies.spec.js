@@ -141,7 +141,7 @@ test.describe('/demos/lobbies', () => {
 	})
 
 	test('room numbers round-trip with leading zeros and shared codes can open longer IDs', async ({ page }) => {
-		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable server’s share-code configuration')
+		test.skip(process.env.LOCAL_E2E !== '1', 'uses the share-code configuration of the disposable server')
 		await openLobbies(page)
 		const id = freshTableId()
 		await page.getByTestId('lob-new-id').fill(`0${id}`)

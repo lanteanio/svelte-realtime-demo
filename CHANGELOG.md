@@ -195,6 +195,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Board background swatches have names and a visible "Board background" label, and their rectangular shape sets them apart from the round note color swatches.
 - The board's layout actions (tidy z-order, re-arrange by color, shuffle, group by author) ask for confirmation first, and shuffle places notes in separate cells so none hides another.
 - The home page and the demo switcher use one catalog with the same names, groups and order, and long switcher entries wrap.
+- Loading and pending labels end in three plain dots ("Loading stories...", "Requesting alarm..."), the outbound-webhooks retry ranges use a hyphen ("150-300 ms"), and empty job statistics show "-".
 - Readiness requires migrations `009_job_receipt_admission.sql` and `010_board_source_capacity.sql`. Job admission limits concurrent checks per source before taking a database connection. Rolling back to the old receipt cleanup can allow a retry to create a second job after its original receipt is removed.
 - Chat passive renewal follows the opening network. During the initial inventory invalid historic room names are unlinked, and appending may be refused while unattributed history could exceed 64 KiB per visitor or over 200 custom rooms remain. The after-drain rebuild reports a temporary storage-check refusal while it runs.
 
@@ -233,7 +234,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Visitors whose identity lookup is temporarily refused now see their confirmed name after the service recovers, without reloading the page.
-- Scheduled notifications now retain a “fired” activity entry when the scheduler claims them. Delivery or timeout appears as a separate outcome. A lost Redis reply leaves the claim visible on reload and prevents a second dispatch.
+- Scheduled notifications now retain a "fired" activity entry when the scheduler claims them. Delivery or timeout appears as a separate outcome. A lost Redis reply leaves the claim visible on reload and prevents a second dispatch.
 - The News, Notifications, and Shooter cluster tests now observe client entry requests from the start of navigation. A failed entry download can use the existing single recovery reload.
 
 - The navbar reports when online presence is unavailable and restores the count on the same connection after Redis admission recovers. Board readiness checks wait for the connected canvas independently of that count.

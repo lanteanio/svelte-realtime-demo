@@ -334,7 +334,7 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Events{streamLoaded ? ` (${entries.length})` : ''}</h2>
 			{#if !streamLoaded}
-				<p class="text-sm" role="status">{subscribed ? 'Loading the event stream…' : 'Resume the subscription to load events.'}</p>
+				<p class="text-sm" role="status">{subscribed ? 'Loading the event stream...' : 'Resume the subscription to load events.'}</p>
 			{:else if entries.length === 0}
 				<p class="opacity-40 text-sm" data-testid="events-empty">no events yet</p>
 			{:else}

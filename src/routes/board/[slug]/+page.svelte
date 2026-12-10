@@ -625,7 +625,7 @@
 					<textarea
 						class="w-full min-h-20 max-h-36 resize-none break-words bg-transparent text-sm outline-offset-2 [field-sizing:content]"
 						aria-label="New note text"
-						placeholder="Write a note…"
+						placeholder="Write a note..."
 						maxlength="2000"
 						bind:value={draft.text}
 						readonly={draft.saving}
@@ -634,7 +634,7 @@
 					></textarea>
 					<div class="mt-1 flex justify-end gap-1">
 						<button type="button" class="btn btn-ghost btn-xs pointer-coarse:min-h-11" disabled={draft.saving} onclick={() => discardDraft(true)}>Cancel</button>
-						<button type="submit" class="btn btn-neutral btn-xs pointer-coarse:min-h-11" disabled={draft.saving}>{draft.saving ? 'Saving…' : 'Save note'}</button>
+						<button type="submit" class="btn btn-neutral btn-xs pointer-coarse:min-h-11" disabled={draft.saving}>{draft.saving ? 'Saving...' : 'Save note'}</button>
 					</div>
 				</form>
 			{/key}

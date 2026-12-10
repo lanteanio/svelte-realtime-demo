@@ -203,7 +203,7 @@
 				<span class="hidden lg:flex text-xs opacity-70" role="status">Presence unavailable</span>
 			{:else if $status === 'connecting' || $status === 'open'}
 				<span class="hidden lg:flex items-center gap-1 whitespace-nowrap text-xs opacity-70" role="status" data-testid="online-loading">
-					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading presence…
+					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading presence...
 				</span>
 			{/if}
 

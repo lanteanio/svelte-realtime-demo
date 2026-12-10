@@ -68,7 +68,7 @@ test.describe('/demos/alarms', () => {
 		try {
 			await page.getByTestId('al-schedule-10').click()
 			await scheduleReady.promise
-			await expect(page.getByTestId('al-pending-request')).toHaveText('Requesting alarm…')
+			await expect(page.getByTestId('al-pending-request')).toHaveText('Requesting alarm...')
 			await expect(page.getByTestId('al-pending-empty')).toHaveCount(0)
 			releaseSchedule()
 			await expectCountdownBetween(page, 8, 10)
