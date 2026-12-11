@@ -142,8 +142,7 @@ test.describe('/demos/counter-resume', () => {
 		// refetch. (Empirically there is no client-visible wire artifact to assert
 		// on either: capturing every inbound frame across the reconnect socket for
 		// the substring "__replay" yields ZERO matches - the client receives only
-		// the coalesced latest value on the normal topic. Run diag confirmed the
-		// coalescing: frozen=2 final=10 maxGap=7.)
+		// the coalesced latest value on the normal topic.)
 		const badges = page.getByTestId('gap-badge')
 		const gaps = await badges.evaluateAll(nodes => nodes.map(node => Number(node.dataset.gapSize)))
 		const maxGap = Math.max(0, ...gaps)

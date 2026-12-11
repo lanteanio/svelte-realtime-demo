@@ -476,9 +476,9 @@ export async function init({ platform }) {
 	// timer body means only the cluster leader actually publishes a
 	// snapshot per tick -- but the gate can only fire on a worker whose
 	// ticker is already running, which requires arming all workers at
-	// boot. Pre-fix the ticker armed only on subscribe; if the leader
-	// hadn't yet had a subscribe land on it, the snapshot was never
-	// published and every subscriber's loader returned null forever.
+	// boot. Armed only on subscribe, a leader that no subscribe had
+	// landed on would never publish a snapshot, and every subscriber's
+	// loader would return null forever.
 	stopChatRoomRenewal()
 	stopChatRoomRenewal = startChatRoomRenewal(createChatRooms(redis.redis), platform)
 	stopPressureTicker = armPressureTicker(pressurePlatform)

@@ -1,17 +1,15 @@
 node_modules
 build
 build-runs
-.svelte-kit
-.output
-.vercel
-.netlify
-.wrangler
-.git
-.agents
-.codex
-.vscode
-.env
-.env.*
+# Dot-entries at the root (VCS data, caches, editor and tool settings, local
+# env files) stay out of the context unless they are re-included here.
+.*
+!.dockerignore
+!.gitattributes
+!.github
+!.gitignore
+!.npmrc
+!.nvmrc
 !.env.example
 !.env.test
 test-results
@@ -19,7 +17,6 @@ playwright-report
 _screenshots
 source
 *.heapsnapshot
-.DS_Store
 Thumbs.db
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*

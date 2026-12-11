@@ -35,7 +35,7 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('cluster bugs: presence + push', () => {
 	test('chat presence: each viewer should see all subscribers regardless of replica', async ({ browser }) => {
-		// One user pinned to A, one to A, one to B. Mirrors the bug report.
+		// One user pinned to A, one to A, one to B.
 		const ctxA1 = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxA2 = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB1 = await browser.newContext({ baseURL: INSTANCE_B })
@@ -62,8 +62,8 @@ test.describe('cluster bugs: presence + push', () => {
 			// to reach the local :presence subscribers, so poll each roster to
 			// converge on all 3 rather than sampling once after a fixed wait - the
 			// fixed-wait single read raced the cross-replica delta.
-			// Pre-fix bug this guards against: a1/a2 see each other (2), b1 sees
-			// only itself (1).
+			// The failure this guards against: a1/a2 see each other (2), b1
+			// sees only itself (1).
 			for (const [page, label] of [[a1, 'a1'], [a2, 'a2'], [b1, 'b1']]) {
 				await expect
 					.poll(() => rosterCount(page), { message: `${label} should see all 3`, timeout: 15_000 })
@@ -130,8 +130,8 @@ test.describe('cluster bugs: presence + push', () => {
 		// firing leaveBoard -> presence.leave with the WS still open. A BoardCard
 		// observer on another replica must not become a member during its snapshot
 		// authorization check, and must see the real count drop without waiting for
-		// the 90s client maxAge. The pre-fix public deployment reports three members
-		// for the two board participants plus this observer and sticks at "1 here".
+		// the 90s client maxAge. The failure reports three members for the two
+		// board participants plus this observer and sticks at "1 here".
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })
 		const ctxB = await browser.newContext({ baseURL: INSTANCE_B })
 		const ctxC = await browser.newContext({ baseURL: INSTANCE_B })
@@ -226,9 +226,9 @@ test.describe('cluster bugs: presence + push', () => {
 			await bb.goto(`${INSTANCE_B}/demos/auctions`)
 
 			// Wait for seller's listing form to see at least 2 bidders.
-			// The pre-fix bug surfaced as 1 bidder (the same-replica bidder
-			// only); the post-fix shape is >= 2 (cross-replica presence
-			// fan-out succeeds). Parallel test workers may contribute extra
+			// A failed cross-replica presence fan-out shows 1 bidder (the
+			// same-replica bidder only); a working one shows >= 2.
+			// Parallel test workers may contribute extra
 			// identities so we assert "at least 2" rather than exactly 2.
 			await expect.poll(
 				async () => {
@@ -254,7 +254,7 @@ test.describe('cluster bugs: presence + push', () => {
 			const baCard = ba.getByTestId('inbox-card').filter({ hasText: item })
 			const bbCard = bb.getByTestId('inbox-card').filter({ hasText: item })
 
-			// Pre-fix bug: only the same-replica bidder sees the card; the
+			// The failure: only the same-replica bidder sees the card; the
 			// other-replica bidder never receives the push.
 			await Promise.all([
 				expect(baCard, 'bidder on same replica as seller should see push').toBeVisible({ timeout: 8_000 }),

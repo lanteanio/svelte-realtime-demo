@@ -94,10 +94,10 @@ test.describe('cluster: cross-instance state propagation', () => {
 			await b.goto(`${INSTANCE_B}/demos/cluster-cron`)
 
 			// Both pages should see ticks from the leader (whichever replica
-			// holds the lease) within a few seconds. Pre-fix, only the leader's
-			// subscribers saw ticks via the loader; non-leader replicas had
-			// empty recentTicks. Post-fix, both replicas read from the shared
-			// Redis LIST so both render the same tick history.
+			// holds the lease) within a few seconds. Both replicas read from
+			// the shared Redis LIST, so both render the same tick history; a
+			// loader reading local state would leave the non-leader replicas
+			// with empty recentTicks.
 			await expect(a.locator('[data-testid="cluster-cron-tick-row"]').first()).toBeVisible({ timeout: 10_000 })
 			await expect(b.locator('[data-testid="cluster-cron-tick-row"]').first()).toBeVisible({ timeout: 10_000 })
 

@@ -136,17 +136,17 @@ function readPressureSnapshot(platform) {
  * just hit the early-return path on every fire (a single conditional
  * check; tiny CPU).
  *
- * Pre-fix, this was only invoked from the stream loader on first
- * subscribe. With 4 replicas behind SO_REUSEPORT, a subscribe connection
- * lands on whichever replica the kernel routes it to (uniform); only
- * the leader's interval body actually publishes. If the leader hadn't
- * yet had a subscriber, its ticker was never armed, the snapshot was
- * never written to Redis, and the loader returned null forever -- the
- * client's `if (!v) return` guard then silently skipped every emission
- * and the page's `reason` badge stayed at `...`. Symptom: pressure
- * stream is dead after every deploy until a subscriber happens to land
- * on the leader replica (~25% chance per fresh WS on a 4-replica
- * cluster). Boot-arm closes the race deterministically.
+ * Arming from the stream loader on first subscribe is not enough. With
+ * 4 replicas behind SO_REUSEPORT, a subscribe connection lands on
+ * whichever replica the kernel routes it to (uniform); only the
+ * leader's interval body actually publishes. A leader without a
+ * subscriber would never arm its ticker, the snapshot would never be
+ * written to Redis, and the loader would return null forever -- the
+ * client's `if (!v) return` guard would then silently skip every
+ * emission and the page's `reason` badge would stay at `...`. The
+ * pressure stream would be dead after every deploy until a subscriber
+ * happened to land on the leader replica (~25% chance per fresh WS on
+ * a 4-replica cluster). Arming at boot closes the race deterministically.
  *
  * @param {*} platform - the cluster-aware platform reference captured
  *   in `init({ platform })`.
