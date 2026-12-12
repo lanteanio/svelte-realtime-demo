@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { publicError } from '../../src/lib/server/job-error.js'
 
 /** Evaluate the real src/live/demos/jobs.js with its imports replaced. */
 async function load({
@@ -17,7 +18,7 @@ async function load({
 		cron: (_schedule, _topic, handler) => handler
 	})
 	const deps = {
-		createHash,
+		createHash, publicError,
 		live, LiveError,
 		TOPICS: { demoJobsList: 'jobs:list', demoJobsStats: 'jobs:stats' },
 		tasks,
@@ -88,21 +89,19 @@ const storedError = () => ({
 	handlerDetail: 'attached by the handler'
 })
 
-test('the public error keeps exactly name, message and a string code', async () => {
-	const { module } = await load()
-	const projected = module.publicError(storedError())
+test('the public error keeps exactly name, message and a string code', () => {
+	const projected = publicError(storedError())
 	assert.deepEqual(projected, { name: 'Error', message: 'intentional always-fail', code: 'E_DEMO' })
 	assert.deepEqual(Object.keys(projected).sort(), ['code', 'message', 'name'])
-	assert.deepEqual(module.publicError({ message: 7, code: 42 }), { name: 'Error', message: '' })
-	assert.equal(module.publicError('boom'), null)
+	assert.deepEqual(publicError({ message: 7, code: 42 }), { name: 'Error', message: '' })
+	assert.equal(publicError('boom'), null)
 })
 
-test('the public error bounds its strings without splitting a surrogate pair', async () => {
-	const { module } = await load()
-	const long = module.publicError({ name: 'N'.repeat(500), message: 'm'.repeat(10_000), code: 'C'.repeat(500) })
+test('the public error bounds its strings without splitting a surrogate pair', () => {
+	const long = publicError({ name: 'N'.repeat(500), message: 'm'.repeat(10_000), code: 'C'.repeat(500) })
 	// Lengths only: a failing run must not render a 10,000-character string.
 	assert.deepEqual([long.name.length, long.message.length, long.code.length], [64, 200, 64])
-	const emoji = module.publicError({ message: 'a'.repeat(199) + '\u{1F600}' })
+	const emoji = publicError({ message: 'a'.repeat(199) + '\u{1F600}' })
 	assert.equal(emoji.message.length, 199)
 	assert.equal(emoji.message.isWellFormed(), true)
 })

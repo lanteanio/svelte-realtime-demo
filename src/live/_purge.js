@@ -75,8 +75,9 @@ import { purge as purgeJobs } from '$live/demos/jobs'
 import { purge as purgeDenials } from '$live/demos/denials'
 import { purge as purgeTodos } from '$live/demos/todos-rollback'
 import { purge as purgePagination } from '$live/demos/pagination'
-import { purge as purgeNews, resetControls as resetNewsControls } from '$live/demos/news'
-import { resetControls as resetTopkControls } from '$live/demos/topk'
+import { purge as purgeNews } from '$live/demos/news'
+import { redis } from '$lib/server/redis'
+import { resetNewsControls, resetTopkControls } from '$lib/server/firehose-controls'
 import { purge as purgeUpload } from '$live/demos/upload'
 import { purge as purgeOffline } from '$live/demos/offline'
 import { purge as purgeTenants } from '$live/demos/tenants'
@@ -110,8 +111,8 @@ const TARGETS = [
 	['todos',         purgeTodos],
 	['pagination',    purgePagination],
 	['news',          purgeNews],
-	['news controls', resetNewsControls],
-	['topk controls', resetTopkControls],
+	['news controls', ctx => resetNewsControls(redis.redis, ctx)],
+	['topk controls', ctx => resetTopkControls(redis.redis, ctx)],
 	['offline',       purgeOffline],
 	['tenants',       purgeTenants],
 	['flags',         purgeFlags],

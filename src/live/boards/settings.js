@@ -13,7 +13,7 @@ import { getBoard, updateBoard } from '$lib/server/db'
 import { validateBoardId, validateBoardFields } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
 import { publishToEveryScope } from '$lib/server/tenants'
-import { activityEvent } from './activity'
+import { activityEvent } from '$lib/server/board-activity'
 
 // Keep the wire errors in this live module so the client generator includes them.
 function writeBoardData(operation) {

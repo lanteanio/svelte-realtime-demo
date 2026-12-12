@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac } from 'node:crypto'
+import { signNewsBody, verifyNewsRequest } from '../../src/lib/server/news-signature.js'
+import { DEFAULT_SPEED, NEWS_SPEED_KEY, updateNewsSpeed, resetNewsControls, resetTopkControls } from '../../src/lib/server/firehose-controls.js'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { combineCounts } from 'svelte-realtime/server'
 import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
-import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, createNewsStories, signedRecently } from '../../src/lib/server/news-stories.js'
+import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError } from '../../src/lib/server/news-stories.js'
 
 // Evaluate the real module with its imports replaced. The story script runs
 // against real Redis in test/redis/news-stories.test.js; here it records
@@ -46,15 +48,15 @@ async function newsModule({ appended = [], trimmed = [], failTenant = null, purg
 		incrby: async (_key, n) => { calls.incrby.push(n); return n }
 	} }
 	const deps = {
-		createHmac, timingSafeEqual, live,
+		signNewsBody, verifyNewsRequest, live,
+		DEFAULT_SPEED, NEWS_SPEED_KEY, updateNewsSpeed,
 		LiveError: class extends Error {},
 		combineCounts,
 		publish: (...args) => calls.published.push(args),
 		TOPICS: { demoNewsStories: 'stories', demoNewsView: 'views', demoNewsControl: 'control', demoNewsTopkBase: 'topk' },
-		redis, readControl: async () => ({ value: null, revision: 0 }), writeControl: async () => '1',
+		redis, readControl: async () => ({ value: null, revision: 0 }),
 		DEMO_TENANTS,
-		publishToEveryScope: (_ctx, ...args) => calls.published.push(args),
-		NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, newsStore: () => store, signedRecently, recordCleanup() {}, recordGroups() {},
+		NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, newsStore: () => store, recordCleanup() {}, recordGroups() {},
 		newsFirehose: { hooks: { onSubscribe() {}, onUnsubscribe() {} }, observed: () => firehose.watched }
 	}
 	let source = readFileSync(new URL('../../src/live/demos/news.js', import.meta.url), 'utf8')
@@ -75,10 +77,29 @@ function signed(payload) {
 	return { body, headers: { 'x-news-signature': createHmac('sha256', 'demo-news-secret').update(body).digest('hex') } }
 }
 
-test('scheduled control reset publishes the default rate with its new revision', async () => {
-	const { module, calls } = await newsModule()
-	await module.resetControls({})
-	assert.deepEqual(calls.published, [['control', 'set', { speed: 5, revision: '1', changedBy: '' }]])
+test('scheduled newsroom and Top-K resets publish each default with its new revision', async () => {
+	const calls = []
+	const client = { eval: async (_script, _n, key, _revision, _editor, value, changedBy) => {
+		calls.push([key, value, changedBy])
+		return String(calls.length)
+	} }
+	const published = []
+	const ctx = {
+		publish: (topic, event, data) => published.push([topic, event, data]),
+		tenant: () => ({ publish() {} })
+	}
+	await resetNewsControls(client, ctx)
+	await resetTopkControls(client, ctx)
+	assert.deepEqual(calls, [
+		['demos:news:speed', '5', ''],
+		['demos:topk:speed', '5', ''],
+		['demos:topk:bias', 'uniform', '']
+	])
+	assert.deepEqual(published, [
+		['demos:news:control', 'set', { speed: 5, revision: '1', changedBy: '' }],
+		['demos:topk:control:speed', 'set', { speed: 5, revision: '2', changedBy: '' }],
+		['demos:topk:control:bias', 'set', { bias: 'uniform', revision: '3', changedBy: '' }]
+	])
 })
 
 const story = (overrides = {}) => ({

@@ -43,9 +43,9 @@
 import { live, LiveError, combineCounts } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
-import { readControl, writeControl } from '$lib/server/versioned-control'
+import { DEFAULT_SPEED, DEFAULT_BIAS, TOPK_SPEED_KEY, TOPK_BIAS_KEY, updateTopkSpeed, updateTopkBias } from '$lib/server/firehose-controls'
+import { readControl } from '$lib/server/versioned-control'
 import { topkFirehose } from '$lib/server/firehoses'
-import { publishToEveryScope } from '$lib/server/tenants'
 
 /** Pool of 12 visually distinct items competing for the leaderboards. */
 const ITEMS = [
@@ -64,8 +64,6 @@ const ITEMS = [
 ]
 
 const VALID_BIAS = new Set(['uniform', 'hot', 'monopoly'])
-const DEFAULT_SPEED = 5
-const DEFAULT_BIAS = 'uniform'
 
 /**
  * Server-side controls live in Redis so the slider is cluster-shared:
@@ -73,28 +71,25 @@ const DEFAULT_BIAS = 'uniform'
  * firehose cron may fire on a different replica - both ends see the
  * same value within one round-trip.
  */
-const SPEED_KEY = 'demos:topk:speed'
-const BIAS_KEY = 'demos:topk:bias'
-
 async function readSpeed() {
-	const { value, revision, changedBy } = await readControl(redis.redis, SPEED_KEY)
+	const { value, revision, changedBy } = await readControl(redis.redis, TOPK_SPEED_KEY)
 	const n = value === null ? DEFAULT_SPEED : Number(value)
 	return { speed: Number.isFinite(n) ? n : DEFAULT_SPEED, revision, changedBy }
 }
 
 async function getSpeed() {
-	const value = await redis.redis.get(SPEED_KEY)
+	const value = await redis.redis.get(TOPK_SPEED_KEY)
 	const n = value === null ? DEFAULT_SPEED : Number(value)
 	return Number.isFinite(n) ? n : DEFAULT_SPEED
 }
 
 async function readBias() {
-	const { value, revision, changedBy } = await readControl(redis.redis, BIAS_KEY)
+	const { value, revision, changedBy } = await readControl(redis.redis, TOPK_BIAS_KEY)
 	return { bias: typeof value === 'string' && VALID_BIAS.has(value) ? value : DEFAULT_BIAS, revision, changedBy }
 }
 
 async function getBias() {
-	const value = await redis.redis.get(BIAS_KEY)
+	const value = await redis.redis.get(TOPK_BIAS_KEY)
 	return typeof value === 'string' && VALID_BIAS.has(value) ? value : DEFAULT_BIAS
 }
 
@@ -130,17 +125,9 @@ function pickItem(bias) {
  * doesn't trip the publish-rate metric (default threshold 5000/sec
  * applies per-topic; 50/sec is well below).
  */
-async function updateSpeed(ctx, speed, changedBy) {
-	const revision = await writeControl(redis.redis, SPEED_KEY, speed, changedBy)
-	// Publish only after the atomic write, so a reacting snapshot read sees
-	// this write or a later one, never the value from before this commit.
-	publishToEveryScope(ctx, TOPICS.demoTopkSpeed, 'set', { speed, revision, changedBy })
-	return { ok: true, speed, revision }
-}
-
 export const setSpeed = live((ctx, n) => {
 	const speed = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
-	return updateSpeed(ctx, speed, ctx.user?.name ?? '')
+	return updateTopkSpeed(redis.redis, ctx, speed, ctx.user?.name ?? '')
 })
 
 /**
@@ -148,22 +135,12 @@ export const setSpeed = live((ctx, n) => {
  * 4xx-shaped error on the client instead of silently leaving the bias
  * at its previous value.
  */
-async function updateBias(ctx, bias, changedBy) {
-	const revision = await writeControl(redis.redis, BIAS_KEY, bias, changedBy)
-	publishToEveryScope(ctx, TOPICS.demoTopkBias, 'set', { bias, revision, changedBy })
-	return { ok: true, bias, revision }
-}
-
 export const setBias = live((ctx, b) => {
 	if (typeof b !== 'string' || !VALID_BIAS.has(b)) {
 		throw new LiveError('VALIDATION', 'invalid bias')
 	}
-	return updateBias(ctx, b, ctx.user?.name ?? '')
+	return updateTopkBias(redis.redis, ctx, b, ctx.user?.name ?? '')
 })
-
-export function resetControls(ctx) {
-	return Promise.all([updateSpeed(ctx, DEFAULT_SPEED, ''), updateBias(ctx, DEFAULT_BIAS, '')])
-}
 
 /**
  * Keep one stream per control: a combined payload could carry stale speed

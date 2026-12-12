@@ -1,4 +1,5 @@
-import { newsWebhook, verifyNewsRequest } from '$live/demos/news'
+import { newsWebhook } from '$live/demos/news'
+import { verifyNewsRequest } from '$lib/server/news-signature'
 import { NEWS_LIMITS } from '$lib/server/news-stories'
 import { newsStore, recordWebhook } from '$lib/server/news-metrics'
 import { createNewsPost } from '$lib/server/news-webhook'

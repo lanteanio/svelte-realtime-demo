@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseAst } from 'vite'
-import { publishPlatformToEveryScope, publishToEveryScope } from '../../src/lib/server/tenants.js'
+import { publishPlatformToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function pressureTicker() {
 	let callback
@@ -26,10 +26,8 @@ async function pressureTicker() {
 		}
 	}
 	const deps = {
-		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader }),
 		TOPICS: { demoPressureTick: 'pressure' },
 		publishPlatformToEveryScope,
-		publishToEveryScope,
 		leader: { isLeader: () => isLeader, instanceId: 'replica' },
 		redis: { redis: {
 			set: async (_key, value, mode, seconds) => {
@@ -49,7 +47,7 @@ async function pressureTicker() {
 		setInterval: (fn) => { callback = fn; return 1 },
 		clearInterval: () => {}
 	}
-	let source = readFileSync(new URL('../../src/live/demos/pressure.js', import.meta.url), 'utf8')
+	let source = readFileSync(new URL('../../src/lib/server/pressure-ticker.js', import.meta.url), 'utf8')
 	for (const item of (/** @type {any} */ (parseAst(source))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
 		source = source.slice(0, item.start) + source.slice(item.end)
 	}
@@ -70,7 +68,7 @@ async function pressureTicker() {
 			await callback()
 			return events.at(-1)
 		},
-		load: module.pressureSnapshot
+		load: module.loadPressureSnapshot
 	}
 }
 
@@ -147,15 +145,12 @@ const platform = {
 	publish: (topic, _event, payload) => { if (topic === 'pressure') events.push(payload) }
 }
 const deps = {
-	live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader }),
-	LiveError: class LiveError extends Error {},
 	TOPICS: { demoPressureTick: 'pressure', demoPressureShed: 'shed', demoPressureNoise: 'noise' },
 	publishPlatformToEveryScope: async (target, topic, event, data, options) => {
 		await target.publish(topic, event, data, options)
 		await target.publish('@t/acme/' + topic, event, data, options)
 		await target.publish('@t/globex/' + topic, event, data, options)
 	},
-	publishToEveryScope: (ctx, topic, event, data, options) => ctx.publish(topic, event, data, options),
 	leader: { isLeader: () => isLeader, instanceId: 'replica-' + mode },
 	redis: { redis: { set: async (_k, v) => { saved = v }, get: async () => saved } },
 	process: {
@@ -232,7 +227,7 @@ if (mode === 'leader-stale-recover') {
 	assert.equal(events.length, 5)
 	assert.equal(recovered.sampleStatus, 'fresh')
 	assert.ok(recovered.ts > healthy.ts && recovered.heapUsedMB > 0)
-	assert.deepEqual(await mod.pressureSnapshot(), recovered)
+	assert.deepEqual(await mod.loadPressureSnapshot(), recovered)
 } else if (mode === 'leader-unavailable-recover') {
 	const fds = exhaustDescriptors()
 	let first
@@ -298,7 +293,7 @@ test(
 	'Linux descriptor exhaustion triggers OS EMFILE on memoryUsage without crashing the ticker and recovers alongside a healthy control',
 	{ skip: process.platform !== 'linux' },
 	async () => {
-		const sourcePath = fileURLToPath(new URL('../../src/live/demos/pressure.js', import.meta.url))
+		const sourcePath = fileURLToPath(new URL('../../src/lib/server/pressure-ticker.js', import.meta.url))
 		const outcomes = await Promise.all([
 			runUnderLowFdLimit(sourcePath, 'leader-stale-recover'),
 			runUnderLowFdLimit(sourcePath, 'leader-unavailable-recover'),

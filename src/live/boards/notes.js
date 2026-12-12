@@ -42,7 +42,7 @@ import { publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryS
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
 import { boardNoteSnapshots } from '$lib/server/note-snapshot-cache'
 import { cascadeColumns, shuffleGrid } from '$lib/server/board-layout'
-import { activityEvent } from './activity'
+import { activityEvent } from '$lib/server/board-activity'
 
 // Keep the wire errors in this live module so the client generator includes them.
 function writeBoardData(operation) {

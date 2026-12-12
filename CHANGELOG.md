@@ -266,6 +266,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The backup verifier compares restored and archived row counts in table-name order, including names such as `note` and `note_deletion`.
 - Fresh Linux checkouts can run `./scripts/deploy.sh` and the reset and certificate commands directly.
 
+
+- Production builds no longer report server helpers as unwrapped live exports. The helpers stay server-only.
 - `/demos/cluster-cron` assigns the tick number and stores the tick in one Redis script, so a dropped connection cannot leave a gap in the tick log's numbering.
 - A dragged note position whose PostgreSQL commit fails stays unsaved with its recovery context and is written once the database recovers.
 - The board's Arrange board actions open as a vertical stack above the button instead of a layout that overlapped it.

@@ -50,10 +50,10 @@ import { isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '$lib/serv
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
 import { createTenantScopeTracker, setTenantScopeTracker } from '$lib/server/tenants'
 import { boardNoteSnapshots } from '$lib/server/note-snapshot-cache'
-import { onClose as chaosOnClose } from '$live/demos/chaos'
+import { onClose as chaosOnClose } from '$lib/server/chaos-state'
 import { createChatRooms } from '$lib/server/chat-rooms'
 import { startChatRoomRenewal } from '$lib/server/chat-membership'
-import { armPressureTicker } from '$live/demos/pressure'
+import { armPressureTicker } from '$lib/server/pressure-ticker'
 import { aggregateGenerations } from '$lib/server/aggregate-generations'
 // Side-effect import: eagerly loads every demo with a purge surface at boot.
 // The purge crons themselves register via the codegen because the module

@@ -53,24 +53,22 @@
  * never stays empty after visitor traffic fills the cap.
  */
 
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { signNewsBody, verifyNewsRequest } from '$lib/server/news-signature'
 import { live, LiveError, combineCounts, publish } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
-import { readControl, writeControl } from '$lib/server/versioned-control'
-import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError, signedRecently } from '$lib/server/news-stories'
+import { DEFAULT_SPEED, NEWS_SPEED_KEY, updateNewsSpeed } from '$lib/server/firehose-controls'
+import { readControl } from '$lib/server/versioned-control'
+import { NEWS_LIMITS, NEWS_PUBLISH_SOURCE, NewsPublishLimitError } from '$lib/server/news-stories'
 import { newsStore, recordCleanup, recordGroups } from '$lib/server/news-metrics'
 import { newsFirehose } from '$lib/server/firehoses'
-import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
+import { DEMO_TENANTS } from '$lib/server/tenants'
 
 const STORY_CAP = NEWS_LIMITS.stories
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_HEADLINE_LEN = 80
 const MAX_SUMMARY_LEN = 200
-const DEFAULT_SPEED = 5
 
 const SEEDED_KEY = 'demos:news:seeded'
-const SPEED_KEY = 'demos:news:speed'
 const TOTAL_VIEWS_KEY = 'demos:news:totalViews'
 // The aggregate and CRUD stream both need the evicted identities. A
 // bounded periodic reconciliation also repairs missed or late publications.
@@ -113,25 +111,6 @@ function announceChanges(ctx, sendView, removed, revealed = []) {
 }
 
 /**
- * HMAC secret. Real deployments must override with DEMO_NEWS_WEBHOOK_SECRET.
- * Dev defaults to a hard-coded value so a fresh checkout works without env
- * setup; in production the fallback is fail-closed because shipping a known
- * static secret means any attacker can forge `created` stories.
- */
-const WEBHOOK_SECRET = (() => {
-	const fromEnv = process.env.DEMO_NEWS_WEBHOOK_SECRET
-	if (fromEnv) return fromEnv
-	if (process.env.NODE_ENV === 'production') {
-		throw new Error(
-			'DEMO_NEWS_WEBHOOK_SECRET must be set in production. The demo\'s ' +
-			'static fallback is unsafe outside dev because it is checked into ' +
-			'the repo - anyone could forge webhook events.'
-		)
-	}
-	return 'demo-news-secret'
-})()
-
-/**
  * Initial stories the page shows before any webhook publishes. Seeded
  * once across the cluster by the atomic Lua SEED script so a multi-worker
  * or multi-replica deploy does not insert duplicate copies, and restored
@@ -160,13 +139,13 @@ const bootTime = Date.now()
 Promise.resolve().then(() => newsStore().seed(SEEDED_KEY, buildSeedStories(bootTime))).catch(() => {})
 
 async function readSpeed() {
-	const { value, revision, changedBy } = await readControl(redis.redis, SPEED_KEY)
+	const { value, revision, changedBy } = await readControl(redis.redis, NEWS_SPEED_KEY)
 	const n = value === null ? DEFAULT_SPEED : Number(value)
 	return { speed: Number.isFinite(n) ? n : DEFAULT_SPEED, revision, changedBy }
 }
 
 async function getSpeed() {
-	const value = await redis.redis.get(SPEED_KEY)
+	const value = await redis.redis.get(NEWS_SPEED_KEY)
 	const n = value === null ? DEFAULT_SPEED : Number(value)
 	return Number.isFinite(n) ? n : DEFAULT_SPEED
 }
@@ -270,22 +249,10 @@ export const newsControls = live.stream(
  * Set the firehose rate (0-50 events/sec). Capped well below the
  * default publish-rate threshold (5000/sec per topic).
  */
-async function updateSpeed(ctx, speed, changedBy) {
-	const revision = await writeControl(redis.redis, SPEED_KEY, speed, changedBy)
-	// Publish after the atomic write: a reacting snapshot read must observe
-	// this write or a later one, never the value from before this commit.
-	publishToEveryScope(ctx, TOPICS.demoNewsControl, 'set', { speed, revision, changedBy })
-	return { ok: true, speed, revision }
-}
-
 export const setSpeed = live((ctx, n) => {
 	const speed = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
-	return updateSpeed(ctx, speed, ctx.user?.name ?? '')
+	return updateNewsSpeed(redis.redis, ctx, speed, ctx.user?.name ?? '')
 })
-
-export function resetControls(ctx) {
-	return updateSpeed(ctx, DEFAULT_SPEED, '')
-}
 
 /**
  * Sign a publish payload server-side so the page can POST a webhook-
@@ -311,7 +278,7 @@ export const signPublish = live(async (ctx, args) => {
 		publishedAt: nowIso()
 	}
 	const body = JSON.stringify(payload)
-	const signature = createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex')
+	const signature = signNewsBody(body)
 	return { body, signature }
 })
 
@@ -462,32 +429,6 @@ export const newsStats = live.derived(
 	},
 	{ debounce: 250 }
 )
-
-/**
- * Pure HMAC, timestamp, and UUID verification shared between route admission
- * (before touching the shared publish budget) and live.webhook.
- */
-export function verifyNewsRequest({ body, headers }) {
-	const sig = headers['x-news-signature']
-	if (typeof sig !== 'string' || sig.length === 0) {
-		throw new Error('missing x-news-signature header')
-	}
-	const expected = createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex')
-	// timingSafeEqual requires equal-length buffers; mismatch on length
-	// is itself a signature failure so we short-circuit before the
-	// constant-time compare.
-	if (!/^[a-f0-9]{64}$/.test(sig)) throw new Error('invalid signature')
-	const a = Buffer.from(sig, 'utf8')
-	const b = Buffer.from(expected, 'utf8')
-	if (!timingSafeEqual(a, b)) throw new Error('invalid signature')
-	const payload = JSON.parse(body)
-	// The signature never expires, so the body has to: it is accepted only
-	// within NEWS_LIMITS.windowMs of signing, and the append records its id
-	// so a replay inside that window adds nothing.
-	if (!signedRecently(payload?.publishedAt)) throw new Error('signed body expired')
-	if (typeof payload?.id !== 'string' || !UUID_RE.test(payload.id)) throw new Error('story id required')
-	return payload
-}
 
 /**
  * Webhook bridge. The +server.js endpoint at /api/demos/news/webhook

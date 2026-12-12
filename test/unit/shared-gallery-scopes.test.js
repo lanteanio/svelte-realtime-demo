@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { getPlatform, setCronPlatform } from 'svelte-realtime/server'
-import { publishPlatformToEveryScope, publishToEveryScope } from '../../src/lib/server/tenants.js'
+import { onClose, states } from '../../src/lib/server/chaos-state.js'
+import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function evalModule(relativePath, deps) {
 	let source = readFileSync(new URL(relativePath, import.meta.url), 'utf8')
@@ -28,7 +29,7 @@ test('chaos ticker publishes each active user run to that user tenant wire topic
 		stream: (_topicFn, loader) => loader
 	})
 	const mod = await evalModule('../../src/live/demos/chaos.js', {
-		live,
+		live, states,
 		TOPICS: { demoChaosTick: (uid) => `demos:chaos:tick:${uid}` },
 		setInterval: (fn) => { tickFn = fn; return 1 }
 	})
@@ -57,6 +58,11 @@ test('chaos ticker publishes each active user run to that user tenant wire topic
 		['@t/acme/demos:chaos:tick:u-acme', 'created', 1],
 		['demos:chaos:tick:u-pub', 'created', 1]
 	])
+	onClose({ getUserData: () => ({ id: 'u-acme' }) })
+	wire.length = 0
+	tickFn()
+	assert.deepEqual(wire.map(([topic, , data]) => [topic, data.tickN]), [['demos:chaos:tick:u-pub', 2]])
+	await mod.stopChaos({ user: { id: 'u-pub' } })
 })
 
 test('privacy submissions from a tenant writer publish on the bare aggregate source topic', async () => {
@@ -126,7 +132,7 @@ test('pressure shed mutations and clear publish to public and both tenant scopes
 		LiveError: class extends Error {},
 		TOPICS: { demoPressureTick: 'tick', demoPressureShed: 'shed', demoPressureNoise: 'noise' },
 		leader: { isLeader: () => true, instanceId: 'worker-1' },
-		publishPlatformToEveryScope,
+		loadPressureSnapshot: async () => null,
 		publishToEveryScope,
 		redis: {
 			redis: {
