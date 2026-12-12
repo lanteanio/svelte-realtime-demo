@@ -158,7 +158,7 @@
 			<strong>Reconnect</strong> and watch the queue replay every entry
 			exactly once. No DevTools needed.
 		</p>
-		<p class="text-xs text-muted mt-1" data-testid="off-author">
+		<p class="text-xs text-muted mt-1 min-h-5" data-testid="off-author">
 			{#if visitor.confirmed && me}
 				Posting as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
