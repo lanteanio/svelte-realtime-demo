@@ -80,12 +80,54 @@ fi
 	})
 }
 
-test('README Compose commands and health wait select the base file', async () => {
-	const readme = await readFile(new URL('README.md', root), 'utf8')
-	const calls = [...readme.matchAll(/docker compose[^\n]*/g)].map(match => match[0])
-	assert.ok(calls.length > 10)
-	for (const call of calls) assert.match(call, /^docker compose -f docker-compose\.yml\b/)
-	const waits = readme.split('\n').filter(line => /^\s*wait_for_app_health /.test(line))
-	assert.equal(waits.length, 1)
-	assert.match(waits[0], / -f docker-compose\.yml\s*$/)
+test('maintenance checks reject missing healthchecks, firewall jumps and changed containers', async () => {
+	const fixture = await mkdtemp(join(tmpdir(), 'maintenance-'))
+	try {
+		const run = spawnSync(bash, ['-s'], {
+			cwd: root, encoding: 'utf8', timeout: 30_000, env: { ...process.env, FIXTURE: fixture },
+			input: `set -euo pipefail
+export MAINT_RECORD_DIR="$(cd "$FIXTURE" && pwd)/record"
+export MAINT_EXPECTED_KERNEL=kernel MAINT_EXPECTED_REPLICAS=2 MAINT_BASE_URL=https://example.test
+test() {
+  case "$*" in "-f /boot/"*|"! -e /var/run/reboot-required") return 0;; esac
+  builtin test "$@"
+}
+systemctl() { :; }
+journalctl() { :; }
+uname() { echo kernel; }
+git() { echo revision; }
+iptables() { :; }
+ip6tables() { [ "$FAIL" != firewall ]; }
+curl() { echo "\${@: -1}" >> "$FIXTURE/probes"; }
+docker() {
+  case "$*" in
+    "compose -f docker-compose.yml ps -a -q app") printf 'first\\nsecond\\n';;
+    "compose -f docker-compose.yml ps -a -q "*) echo "$7";;
+    inspect*)
+      case "$3" in
+        *Health*) if [ "$4" = second ] && [ "$FAIL" = rollback ]; then echo 'true none'; else echo 'true healthy'; fi;;
+        *Running*) echo true;;
+        *Image*) if [ "$4" = postgres ] && [ "$FAIL" = replacement ]; then echo changed; else echo original; fi;;
+        *) return 2;;
+      esac;;
+    *) return 3;;
+  esac
+}
+export -f test systemctl journalctl uname git iptables ip6tables curl docker
+if FAIL=firewall bash scripts/compose-health.sh baseline; then exit 10; fi
+if FAIL=rollback MAINT_RECORD_DIR="$MAINT_RECORD_DIR-bad" bash scripts/compose-health.sh baseline; then exit 11; fi
+FAIL=none bash scripts/compose-health.sh baseline
+if FAIL=rollback bash scripts/compose-health.sh postflight; then exit 12; fi
+if FAIL=replacement bash scripts/compose-health.sh postflight; then exit 13; fi
+FAIL=none bash scripts/compose-health.sh postflight
+`
+		})
+		assert.equal(run.error, undefined)
+		assert.equal(run.status, 0, run.stdout + run.stderr)
+		assert.equal(run.stderr.match(/app has no healthcheck/g)?.length, 2)
+		const probes = await readFile(join(fixture, 'probes'), 'utf8')
+		assert.deepEqual(probes.trim().split(/\r?\n/), ['https://example.test/healthz', 'https://example.test/readyz'])
+	} finally {
+		await rm(fixture, { recursive: true, force: true })
+	}
 })

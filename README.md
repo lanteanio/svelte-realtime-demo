@@ -745,51 +745,11 @@ outside temporary storage, `MAINT_EXPECTED_REPLICAS` to the healthy app count an
 `MAINT_EXPECTED_KERNEL` to the installed kernel selected for the next boot:
 
 ```bash
-(
-  set -euo pipefail
-  umask 077
-  : "${MAINT_RECORD_DIR:?set a new private persistent record directory}"
-  : "${MAINT_EXPECTED_REPLICAS:?set the healthy app replica count}"
-  : "${MAINT_EXPECTED_KERNEL:?set the planned next kernel}"
-  [[ "$MAINT_RECORD_DIR" == /* && ! -e "$MAINT_RECORD_DIR" ]]
-  [[ "$MAINT_EXPECTED_REPLICAS" =~ ^[1-9][0-9]*$ ]]
-  test -f "/boot/vmlinuz-$MAINT_EXPECTED_KERNEL"
-  test -f "/boot/initrd.img-$MAINT_EXPECTED_KERNEL"
-  systemctl is-enabled --quiet docker
-  systemctl is-enabled --quiet demo-access-firewall.service
-  systemctl is-active --quiet demo-access-firewall.service
-  iptables -C INPUT -j DEMO-INPUT
-  iptables -C DOCKER-USER -j DEMO-FORWARD
-  ip6tables -C INPUT -j DEMO-INPUT
-  ip6tables -C DOCKER-USER -j DEMO-FORWARD
-  systemctl is-active --quiet docker
-  maintenance_failed=$(systemctl --failed --no-legend --plain)
-  test -z "$maintenance_failed"
-  mkdir -m 700 "$MAINT_RECORD_DIR"
-  git rev-parse HEAD > "$MAINT_RECORD_DIR/source"
-  printf '%s\n' "$MAINT_EXPECTED_KERNEL" > "$MAINT_RECORD_DIR/kernel"
-  printf '%s\n' "$MAINT_EXPECTED_REPLICAS" > "$MAINT_RECORD_DIR/replicas"
-  maintenance_ids=$(docker compose -f docker-compose.yml ps -a -q app postgres redis)
-  mapfile -t maintenance_health_ids <<< "$maintenance_ids"
-  test "${#maintenance_health_ids[@]}" -eq "$((MAINT_EXPECTED_REPLICAS + 2))"
-  for id in "${maintenance_health_ids[@]}"; do
-    test "$(docker inspect --format '{{.State.Running}} {{.State.Health.Status}}' "$id")" = 'true healthy'
-  done
-  test "$(docker compose -f docker-compose.yml ps -a -q app | wc -l)" -eq "$MAINT_EXPECTED_REPLICAS"
-  maintenance_app_ids=$(docker compose -f docker-compose.yml ps -a -q app)
-  maintenance_app_images=$(for id in $maintenance_app_ids; do docker inspect --format '{{.Image}}' "$id"; done | sort -u)
-  test "$(printf '%s\n' "$maintenance_app_images" | wc -l)" -eq 1
-  for service in postgres redis certbot; do
-    test "$(docker compose -f docker-compose.yml ps -a -q "$service" | wc -l)" -eq 1
-  done
-  test "$(docker inspect --format '{{.State.Running}}' "$(docker compose -f docker-compose.yml ps -a -q certbot)")" = true
-  maintenance_ids=$(docker compose -f docker-compose.yml ps -a -q app postgres redis certbot)
-  for id in $maintenance_ids; do
-    docker inspect --format '{{.Id}} {{.Image}}' "$id"
-  done | sort > "$MAINT_RECORD_DIR/images"
-)
+export MAINT_RECORD_DIR MAINT_EXPECTED_KERNEL MAINT_EXPECTED_REPLICAS
+bash scripts/compose-health.sh baseline
 ```
 
+If the app has no healthcheck, complete deployment recovery first.
 Keep the successful baseline directory path in the private maintenance record;
 a failed capture is incomplete and must not be used. A maintenance restart uses existing
 containers; `scripts/deploy.sh` pulls source, builds, migrates and recreates app
@@ -828,62 +788,11 @@ checks fail on any failed unit, wrong kernel/source/image, missing container or
 unhealthy dependency:
 
 ```bash
-(
-  set -euo pipefail
-  umask 077
-  : "${MAINT_RECORD_DIR:?set the successful baseline directory}"
-  : "${MAINT_BASE_URL:?set the confirmed public HTTPS origin}"
-  test -d "$MAINT_RECORD_DIR"
-  test "$(uname -r)" = "$(cat "$MAINT_RECORD_DIR/kernel")"
-  test "$(git rev-parse HEAD)" = "$(cat "$MAINT_RECORD_DIR/source")"
-  MAINT_EXPECTED_REPLICAS=$(cat "$MAINT_RECORD_DIR/replicas")
-  [[ "$MAINT_EXPECTED_REPLICAS" =~ ^[1-9][0-9]*$ ]]
-  [[ "$MAINT_BASE_URL" == https://* ]]
-  maintenance_deadline=$((SECONDS + 120))
-  until systemctl is-active --quiet docker; do
-    test "$SECONDS" -lt "$maintenance_deadline"
-    sleep 2
-  done
-  systemctl is-enabled --quiet docker
-  systemctl is-enabled --quiet demo-access-firewall.service
-  systemctl is-active --quiet demo-access-firewall.service
-  iptables -C INPUT -j DEMO-INPUT
-  iptables -C DOCKER-USER -j DEMO-FORWARD
-  ip6tables -C INPUT -j DEMO-INPUT
-  ip6tables -C DOCKER-USER -j DEMO-FORWARD
-  maintenance_failed=$(systemctl --failed --no-legend --plain)
-  test -z "$maintenance_failed"
-  journalctl -b -p err --no-pager
-  test ! -e /var/run/reboot-required
-  . scripts/compose-health.sh
-  wait_for_app_health 180 "$MAINT_EXPECTED_REPLICAS" -f docker-compose.yml
-  test "$(docker compose -f docker-compose.yml ps -a -q app | wc -l)" -eq "$MAINT_EXPECTED_REPLICAS"
-  for service in postgres redis; do
-    maintenance_ids=$(docker compose -f docker-compose.yml ps -a -q "$service")
-    test -n "$maintenance_ids"
-    mapfile -t maintenance_service_ids <<< "$maintenance_ids"
-    test "${#maintenance_service_ids[@]}" -eq 1
-    maintenance_deadline=$((SECONDS + 120))
-    until test "$(docker inspect --format '{{.State.Running}} {{.State.Health.Status}}' "$maintenance_ids")" = 'true healthy'; do
-      test "$SECONDS" -lt "$maintenance_deadline"
-      sleep 2
-    done
-  done
-  test "$(docker compose -f docker-compose.yml ps -a -q certbot | wc -l)" -eq 1
-  test "$(docker inspect --format '{{.State.Running}}' "$(docker compose -f docker-compose.yml ps -a -q certbot)")" = true
-  maintenance_ids=$(docker compose -f docker-compose.yml ps -a -q app postgres redis certbot)
-  for id in $maintenance_ids; do
-    docker inspect --format '{{.Id}} {{.Image}}' "$id"
-  done | sort > "$MAINT_RECORD_DIR/images-after"
-  cmp "$MAINT_RECORD_DIR/images" "$MAINT_RECORD_DIR/images-after"
-  maintenance_failed=$(systemctl --failed --no-legend --plain)
-  test -z "$maintenance_failed"
-  curl --fail --silent --show-error --max-time 10 "$MAINT_BASE_URL/healthz"
-  curl --fail --silent --show-error --max-time 10 "$MAINT_BASE_URL/readyz"
-)
+export MAINT_RECORD_DIR MAINT_BASE_URL
+bash scripts/compose-health.sh postflight
 ```
 
-The subshell must exit successfully, and the boot journal must be reviewed,
+The postflight command must exit successfully, and the boot journal must be reviewed,
 before pressing Enter in the still-running external monitor. Enter runs
 `scripts/deployment-smoke.mjs`; a failed smoke keeps readiness sampling active
 and permits another Enter after investigation. A successful smoke and another
