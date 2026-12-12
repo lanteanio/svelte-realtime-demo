@@ -193,8 +193,8 @@
 		     (width:auto beats daisyUI's layered 50%, and .navbar sets no
 		     justify-content of its own). -->
 		<div class="navbar-start gap-2 min-w-0">
-			<a href="/" class="flex items-center gap-1.5 sm:gap-2 font-bold text-base sm:text-lg min-w-0">
-				<img src="/svelte_orange_logo_only.png" alt="Svelte" width="32" height="32" />
+			<a href="/" aria-label="Svelte Realtime Demo" class="flex items-center gap-1.5 sm:gap-2 font-bold text-base sm:text-lg min-w-0">
+				<img src="/svelte_orange_logo_only.png" alt="svelte-realtime" width="32" height="32" />
 				<span class="hidden sm:inline truncate">Svelte Realtime Demo</span>
 				<span class="hidden min-[360px]:inline sm:hidden">Demo</span>
 			</a>

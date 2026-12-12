@@ -74,10 +74,20 @@ test.describe('home + gallery', () => {
 		await expect(page.getByTestId('home-boards')).toContainText('removes notes after 24 hours')
 	})
 
+	test('the home link names the demo once with or without the wordmark', async ({ page }) => {
+		await openHome(page)
+		const home = page.locator('.navbar a[href="/"]')
+		for (const width of [320, 390, 1280]) {
+			await page.setViewportSize({ width, height: 800 })
+			await expect(home).toBeVisible()
+			await expect(home).toHaveAccessibleName('Svelte Realtime Demo')
+		}
+	})
+
 	test('navbar identity, connection, default colors, GitHub, and theme all work', async ({ browser, page }) => {
 		await openHome(page)
 		await expect(page.locator('.navbar')).toBeVisible()
-		await expect(page.locator('.navbar img[alt="Svelte"]')).toHaveAttribute('src', '/svelte_orange_logo_only.png')
+		await expect(page.locator('.navbar img[alt="svelte-realtime"]')).toHaveAttribute('src', '/svelte_orange_logo_only.png')
 		await expect(page.locator('.navbar a[href="/"]')).toContainText('Svelte Realtime Demo')
 		await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible()
 
