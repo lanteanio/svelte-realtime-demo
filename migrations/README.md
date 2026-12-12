@@ -18,7 +18,10 @@ this rule, rather than silently skipping it.
 Migrations must use unqualified object names and inherit the caller's schema.
 A conservative text guard rejects the standalone tokens `public` and
 `search_path`, case-insensitively, even in comments, quoted identifiers and
-string literals. Do not change the schema through dynamic SQL or session
+string literals. One form is exempt: `LANGUAGE plpgsql SET search_path =
+pg_catalog, pg_temp AS` in a function definition, which pins that function's
+own name lookup to the system catalog and leaves the schema the migration runs
+in alone. Do not change the schema through dynamic SQL or session
 settings; the text guard is a project convention check, not a SQL parser or a
 sandbox for arbitrary SQL.
 
@@ -96,5 +99,16 @@ or undo receipt is removed.
 new share can retain its content, decrease its usage, and restore an undo receipt
 without growing its charge. An older worker can surface a generic write error when
 an edit would increase an over-budget charge on a stamped record.
+
+`012_demo_jobs_pending_capacity.sql` brings `demos_jobs_tasks` to the extension's
+task schema version 8: the nullable `pending_input_bytes` column, the
+`demos_jobs_tasks_pending` table that statement triggers keep at the number and
+input bytes of pending tasks per tenant and visitor, an index on the age of pending
+tasks, claim debits settled by a deferred trigger, and the
+`demos_jobs_tasks_sampler` lease table. It counts the tasks already pending when it
+runs. The statements are the extension's own: they find the table's schema in the
+catalog and pin the trigger functions to `pg_catalog`. Applying it takes
+`SHARE ROW EXCLUSIVE` on `demos_jobs_tasks`. Workers of the previous release accept
+the migrated tables and keep running jobs, and the triggers count their rows too.
 
 To use an existing disposable database instead, set `NOTE_UNDO_TEST_DATABASE_URL` and run `node --test test/integration/note-undo.postgres.test.js`. The test creates and removes its own random schema and selects it through the connection's `search_path`; it does not test the deployed database's `public` schema. It applies every accepted SQL migration in the same sorted order as the deployment runner. New migrations affect the tested schema only when they follow the unqualified-name convention above. Both paths share the filename and schema-token guards, and the unit suite checks the checked-in migrations against them.

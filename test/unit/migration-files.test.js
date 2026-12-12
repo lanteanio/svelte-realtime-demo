@@ -34,11 +34,17 @@ test('migration discovery refuses schema escapes before either caller can execut
 			"SELECT set_config('search_path', 'another_schema', false);",
 			'RESET SEARCH_PATH;',
 			'-- public schema mentioned in a comment is conservatively refused',
-			"SELECT 'search_path';"
+			"SELECT 'search_path';",
+			'SET search_path = pg_catalog, pg_temp;',
+			'CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$ BEGIN RETURN NULL; END $$;',
+			'CREATE FUNCTION f() RETURNS trigger LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;',
+			'CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN DELETE FROM public.note; RETURN NULL; END $$;'
 		]) {
 			await writeFile(join(directory, '001_test.sql'), sql)
 			await assert.rejects(loadMigrations(directory), /must not contain public or search_path tokens/)
 		}
+		await writeFile(join(directory, '001_test.sql'), "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NULL; END $$;")
+		assert.equal((await loadMigrations(directory)).length, 1)
 		await writeFile(join(directory, '001_test.sql'), 'CREATE TABLE note (note_id integer);\r\n')
 		await writeFile(join(directory, '002_next.sql'), 'ALTER TABLE note ADD COLUMN publication text;\n')
 		await writeFile(join(directory, 'README.md'), 'Non-SQL documentation is ignored.')

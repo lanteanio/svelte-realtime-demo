@@ -13,5 +13,6 @@ export const REQUIRED_MIGRATIONS = Object.freeze([
 	'008_board_note_capacity.sql',
 	'009_job_receipt_admission.sql',
 	'010_board_source_capacity.sql',
-	'011_board_source_share.sql'
+	'011_board_source_share.sql',
+	'012_demo_jobs_pending_capacity.sql'
 ])

@@ -26,17 +26,19 @@ const pools = []
 let migrations
 
 /**
- * A schema of its own, migrated up to `through` (exclusive, by file name) and
- * then changed by `alter`. Selected through the connection's search_path, as
- * in the note-undo suite.
+ * A schema of its own, migrated up to `through` (exclusive, by file name),
+ * without the migrations whose names start with an entry of `skip`, and then
+ * changed by `alter`. Selected through the connection's search_path, as in
+ * the note-undo suite.
  */
-async function schemaWith({ through = null, alter = [] } = {}) {
+async function schemaWith({ through = null, skip = [], alter = [] } = {}) {
 	const name = `jobs_${crypto.randomUUID().replaceAll('-', '')}`
 	await admin.query(`CREATE SCHEMA ${name}`)
 	schemas.push(name)
 	const pool = new pg.Pool({ connectionString, options: `-c search_path=${name}` })
 	pools.push(pool)
-	for (const migration of migrations.filter(({ name: file }) => through === null || file < through)) await pool.query(migration.sql)
+	const applied = migrations.filter(({ name: file }) => (through === null || file < through) && !skip.some(prefix => file.startsWith(prefix)))
+	for (const migration of applied) await pool.query(migration.sql)
 	for (const statement of alter) await pool.query(statement)
 	return { name, pool, client: createPgClient({ pool }) }
 }
@@ -87,8 +89,13 @@ test('the comparison accepts the migrated job tables', async (t) => {
 	t.diagnostic(`one comparison of both job tables: ${queries} catalog queries, ${Math.round(performance.now() - started)} ms`)
 })
 
+/** The SQL of the migration whose name starts with `prefix`. */
+function migrationSql(prefix) {
+	return migrations.find(({ name }) => name.startsWith(prefix)).sql
+}
+
 test('the comparison requires the demo job receipt admissions migration', async () => {
-	const { client } = await schemaWith({ through: '009' })
+	const { client } = await schemaWith({ skip: ['009_'] })
 	assert.deepEqual((await differences(client)).map(({ table }) => table), ['demos_jobs_receipt_admissions'])
 })
 
@@ -100,6 +107,34 @@ test('the comparison rejects a disabled task insert guard or incompatible permit
 		const { client } = await schemaWith({ alter: [alteration] })
 		assert.deepEqual((await differences(client)).map(({ table }) => table), ['demos_jobs_receipt_admissions'])
 	}
+})
+
+test('the comparison requires the pending capacity migration', async () => {
+	const { client } = await schemaWith({ skip: ['012_'] })
+	const found = await differences(client)
+	assert.deepEqual(found.map(({ table }) => table), ['demos_jobs_tasks'])
+	assert.match(found[0].difference, /missing expected column pending_input_bytes/)
+})
+
+test('the pending capacity migration counts the pending tasks already in the table', async () => {
+	const { pool, client } = await schemaWith({ skip: ['012_'] })
+	const insert = `INSERT INTO demos_jobs_tasks (svti_tasks_id, name, input, status, fence, fence_expires_at, identity_version, tenant_id, user_id, svti_idempotency_key)
+		VALUES (gen_random_uuid(), 'simulate-work', $1, $2, gen_random_uuid(), now(), $3, $4, $5, $6)`
+	const input = { durationMs: 400, mode: 'succeed' }
+	await pool.query(insert, [input, 'pending', 1, null, 'visitor', null])
+	await pool.query(insert, [input, 'pending', 1, 'acme', 'visitor', null])
+	// A caller key keeps this legacy row unstamped (see 007).
+	await pool.query(insert, [input, 'pending', null, null, null, 'legacy-caller-key'])
+	await pool.query(insert, [input, 'committed', 1, null, 'visitor', null])
+	await pool.query(migrationSql('012_'))
+	await validateTaskSchema(client)
+	const stored = await pool.query("SELECT sum(octet_length(convert_to(input::text, 'UTF8')))::int AS bytes FROM demos_jobs_tasks WHERE status = 'pending'")
+	const { rows } = await pool.query("SELECT records::int, input_bytes::int FROM demos_jobs_tasks_pending WHERE scope = 'g'")
+	assert.deepEqual(rows, [{ records: 3, input_bytes: stored.rows[0].bytes }])
+	const scopes = await pool.query("SELECT count(*)::int AS n, sum(records)::int AS records FROM demos_jobs_tasks_pending WHERE scope <> 'g'")
+	// The untenanted visitor and the acme visitor each have a tenant and a
+	// user scope; the unstamped row counts under the legacy tenant scope only.
+	assert.deepEqual(scopes.rows, [{ n: 5, records: 5 }])
 })
 
 test('a tasks table behind the extension is reported as that table alone', async () => {
@@ -234,7 +269,8 @@ test('the deploy check runs read-only', async () => {
 })
 
 test('upgrade and mixed workers qualify only demonstrably anonymous legacy simulations', async () => {
-	const { pool, client } = await schemaWith({ through: '007' })
+	// The installed runner needs the pending capacity tables of 012 to enqueue.
+	const { pool, client } = await schemaWith({ through: '007', alter: [migrationSql('012_')] })
 	const options = { table: 'demos_jobs_tasks', autoMigrate: false, recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0 }
 	const old = createTaskRunner(client, options)
 	const owned = createTaskRunner(client, { ...options, forgetIdentity: input => input.owner })
