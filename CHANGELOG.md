@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rearranging up to 384 notes saves pending drags and sends one position update per scope. Reload older tabs when prompted for protocol version 2.
 - The initial gallery count and bidder list include new arrivals even when a previous visitor is still leaving.
 - Auctions check the online list when a seller lists a lot. Sellers see when the list changed or invitations went unanswered. Temporarily unavailable lists retry on the same connection.
 - The shared editor credits a clear when a peer receives the matching text deletion. A refused clear leaves the text and notices unchanged.
