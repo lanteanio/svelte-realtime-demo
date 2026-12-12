@@ -116,6 +116,9 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
 		...boardOwnerBinding(ctx)
 	}
 	const note = await writeBoardData(() => withBoardNoteLock(boardId, async (client, afterCommit) => {
+		// The memory queue may have waited for an earlier publication.
+		// PostgreSQL performs this check under the owner lock instead.
+		if (client === null) await input.verifyActive()
 		const created = await dbCreateNote(input, client)
 		afterCommit(() => {
 			boardNoteSnapshots.invalidate(boardId)

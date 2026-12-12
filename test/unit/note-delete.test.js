@@ -652,10 +652,38 @@ test('all note operations await even the slowest replay scope before unlocking',
 	assert.deepEqual(delivered, ['created', ...Array(5).fill('updated'), 'deleted', 'created'].map(event => ({ event, locked: true })))
 })
 
+test('a session ending during an earlier publication cancels the queued memory write', async () => {
+	const { withBoardNoteLock } = await loadBoardDatabase()
+	const pending = Promise.withResolvers()
+	const earlier = withBoardNoteLock('board', (_client, afterCommit) => afterCommit(() => pending.promise))
+	let active = true
+	let written = false
+	const h = await handlers({
+		withBoardNoteLock,
+		boardOwnerBinding: ctx => ({
+			ownerId: ctx.user.id,
+			async verifyActive() {
+				if (!active) throw new Error('Session ended')
+			}
+		}),
+		dbCreateNote: () => { written = true; return { note_id: 'created', board_id: 'board' } }
+	})
+	const creating = h.module.createNote(h.ctx, 'board', {})
+	await new Promise(resolve => setImmediate(resolve))
+	active = false
+	pending.resolve(undefined)
+	await earlier
+	await assert.rejects(creating, /Session ended/)
+	assert.equal(written, false)
+	assert.deepEqual(h.calls.deliveries, [])
+})
+
 test('note creation passes the actual writer identity to synchronous fallback storage', async () => {
+	const { withBoardNoteLock } = await loadBoardDatabase()
 	const stored = []
 	const verifyActive = async () => {}
 	const h = await handlers({
+		withBoardNoteLock,
 		boardOwnerBinding: ctx => ({ ownerId: ctx.user.id, verifyActive }),
 		dbCreateNote: input => { stored.push(input); return { note_id: 'created', board_id: input.boardId } }
 	})

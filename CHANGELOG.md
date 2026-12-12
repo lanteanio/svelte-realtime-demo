@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Board and note RPCs require lowercase UUIDs so each row has a single lock, topic and cache key.
 - Note changes reach each replay log in board order before the next write, including in memory.
+- An in-memory board rechecks the author's session before saving a queued note.
 - Undo preserves display order on large historic boards.
 - PostgreSQL connections lost during delivery are retired safely.
 - The guestbook keeps the composer in place while reconnecting and hides the author until the socket confirms it.
