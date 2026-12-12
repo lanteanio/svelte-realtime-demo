@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The sequence feed test checks that replacing the replay buffer triggers one reload and that the next pause recovers through replay.
 - Five [two-minute cluster tests](FEATURE-QUALITY.md#shared-streams-on-separate-replicas) check peer updates and WebSocket traffic limits on thirteen demo pages.
 - Cluster tests verify that erasures on alternating replicas advance the shared generation for both privacy windows exactly once.
 - The optional [hour-long board check](docs/testing.md#observing-a-board-for-an-hour) measures browser performance across backgrounding and reconnects.
