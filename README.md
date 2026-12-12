@@ -1034,9 +1034,11 @@ with its actual capacity, and retain kernel/device error counts from available
 host logs and counters. Write down which counters were unavailable. Low CPU or a
 healthy container on its own does not mean the host is healthy.
 
-`scripts/observe.sh` verifies TLS before sending the metrics scrape token. For a
-private CA, set `METRICS_CA_BUNDLE` to its PEM bundle; failed HTTP or TLS checks
-emit a diagnostic without printing credentials.
+`scripts/observe.sh` reads the deployed origin and scrape token from the first
+running app replica. It connects over loopback, verifies TLS for the hostname
+configured through `DOMAIN` and sends the token only to `/metrics`. It ignores
+proxy settings and redirects. For a private CA, set `METRICS_CA_BUNDLE` to its
+PEM bundle. Failed HTTP or TLS checks emit a diagnostic without credentials.
 
 `scripts/observe.sh` remains a supplementary stress-run streamer. Its listener
 metrics scrape can reach a different worker on each request under SO_REUSEPORT:

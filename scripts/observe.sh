@@ -32,11 +32,6 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scrape-metrics.sh"
 INTERVAL=${INTERVAL:-2}
 DURATION=${DURATION:-300}
 
-cd ~/svelte-realtime-demo
-
-TOKEN=$(grep ^METRICS_SCRAPE_TOKEN .env 2>/dev/null | cut -d= -f2-)
-REDIS_PWD=$(grep ^REDIS_PASSWORD .env 2>/dev/null | cut -d= -f2-)
-
 # Discover every app replica once. Sorted so the column order is stable
 # across samples and across runs. Works for any replica count.
 mapfile -t REPLICAS < <(
@@ -48,6 +43,11 @@ if [ "${#REPLICAS[@]}" -eq 0 ]; then
   echo "observe: no svelte-realtime-demo-app-N containers running; nothing to sample" >&2
   exit 1
 fi
+
+# Read the effective Compose settings from one running replica, including
+# shell overrides. ORIGIN is the HTTPS hostname derived from DOMAIN.
+origin=$(docker exec "${REPLICAS[0]}" printenv ORIGIN)
+token=$(docker exec "${REPLICAS[0]}" printenv METRICS_SCRAPE_TOKEN)
 
 # Header row. CPU+MEM columns per replica, then shared fields.
 {
@@ -84,14 +84,17 @@ sample() {
   # replica shares the host port (SO_REUSEPORT); this is the cluster total.
   ws_est=$(ss -tan state established '( sport = :443 )' 2>/dev/null | wc -l)
 
-  redis_info=$(docker exec svelte-realtime-demo-redis-1 redis-cli -a "$REDIS_PWD" --no-auth-warning INFO 2>/dev/null)
+  redis_info=$(docker exec svelte-realtime-demo-redis-1 sh -c '
+    if [ -n "${REDIS_PASSWORD:-}" ]; then export REDISCLI_AUTH="$REDIS_PASSWORD"; fi
+    exec redis-cli INFO
+  ' 2>/dev/null)
   ops=$(echo "$redis_info" | awk -F: '/^instantaneous_ops_per_sec:/ { gsub(/\r/,"",$2); print $2 }')
   cli=$(echo "$redis_info" | awk -F: '/^connected_clients:/ { gsub(/\r/,"",$2); print $2 }')
   mem=$(echo "$redis_info" | awk -F: '/^used_memory_human:/ { gsub(/\r/,"",$2); print $2 }')
 
   metrics=""
-  if [ -n "$TOKEN" ]; then
-    metrics=$(scrape_metrics "https://svelte-realtime-demo.lantean.io/metrics" "$TOKEN") || metrics=""
+  if [ -n "$token" ]; then
+    metrics=$(scrape_metrics "$origin/metrics" "$token") || metrics=""
   fi
   pub_rate=""
   if [ -n "$metrics" ]; then

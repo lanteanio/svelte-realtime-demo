@@ -14,18 +14,24 @@ test('metrics scraping verifies TLS before sending credentials and accepts expli
 	const key = join(directory, 'key.pem')
 	const cert = join(directory, 'cert.pem')
 	const created = spawnSync(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-		'-keyout', key, '-out', cert, '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'], { encoding: 'utf8' })
+		'-keyout', key, '-out', cert, '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,DNS:demo.example.test,IP:127.0.0.1'], { encoding: 'utf8' })
 	assert.equal(created.status, 0, created.stderr)
 	const requests = []
+	let redirect = false
 	const server = createServer({ key: await readFile(key), cert: await readFile(cert) }, (request, response) => {
 		requests.push(request.headers['x-scrape-token'])
+		if (redirect && request.url === '/metrics') {
+			response.writeHead(302, { Location: '/different-path' })
+			response.end()
+			return
+		}
 		response.end('sample_metric 1\n')
 	})
 	try {
 		await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(undefined)))
 		const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port
 		const helper = fileURLToPath(new URL('../../scripts/scrape-metrics.sh', import.meta.url)).replaceAll('\\', '/')
-		const url = `https://127.0.0.1:${port}/metrics`
+		let url = `https://127.0.0.1:${port}/metrics`
 		const token = 'synthetic-scrape-token'
 		async function scrape({ trust, timeout = '5', command = 'source "$1"; scrape_metrics "$2" "$3"' }) {
 			const env = { ...process.env }
@@ -82,6 +88,20 @@ test('metrics scraping verifies TLS before sending credentials and accepts expli
 		assert.equal(trusted.code, 0, trusted.error)
 		assert.equal(trusted.output, 'sample_metric 1\n')
 		assert.deepEqual(requests, [token])
+
+		// The observer connects to loopback with the deployed name for TLS.
+		// No DNS or proxy is needed for either hostname.
+		url = `https://wrong.example.test:${port}/metrics`
+		const mismatch = await scrape({ trust: true })
+		assert.notEqual(mismatch.code, 0)
+		assert.deepEqual(requests, [token])
+		url = `https://demo.example.test:${port}/metrics`
+		const local = await scrape({ trust: true })
+		assert.equal(local.code, 0, local.error)
+		assert.equal(local.output, 'sample_metric 1\n')
+		redirect = true
+		await scrape({ trust: true })
+		assert.deepEqual(requests, [token, token, token])
 	} finally {
 		await new Promise(resolve => server.close(resolve))
 		await rm(directory, { recursive: true, force: true })
