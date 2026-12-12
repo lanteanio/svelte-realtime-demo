@@ -12,7 +12,7 @@ import {
 	navbarIdentity,
 	openHome
 } from './home-helpers.js'
-import { expectReadableText, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { expectReadableText, expectTouchTarget, openTouchPage, refuseRpc, waitForWS } from './helpers.js'
 
 test.describe('home + gallery', () => {
 	test('a hundred home cards share their countdown and board-count subscription', async ({ page }) => {
@@ -347,6 +347,23 @@ test.describe('home + gallery', () => {
 			await expect(observer.locator('h1')).toHaveText(firstTitle)
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxObserver.close(), ctxJoiner.close()])
+		}
+	})
+
+	test('board counts refused during an admission cooldown appear on the same connection afterwards', async ({ browser, page }) => {
+		const visitorContext = await browser.newContext()
+		try {
+			const visitor = await visitorContext.newPage()
+			await openHome(visitor)
+			const path = await createBoardFromHome(visitor, `Home refused counts ${Date.now()}`)
+			const refused = await refuseRpc(page, 'gallery/boardCounts', { retryAfter: 1500 })
+			await openHome(page)
+			await expectBoardPresence(page, path, 1)
+			expect(refused.attempts).toBe(2)
+			expect(refused.at[1] - refused.at[0]).toBeGreaterThanOrEqual(1500)
+			expect(refused.connections).toBe(1)
+		} finally {
+			await visitorContext.close()
 		}
 	})
 

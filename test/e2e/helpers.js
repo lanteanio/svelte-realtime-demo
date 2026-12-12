@@ -950,3 +950,31 @@ const box = await locator.boundingBox();
 	if (minHeight > 0) expect(box.height, 'touch-target height').toBeGreaterThanOrEqual(minHeight);
 	if (minWidth > 0) expect(box.width, 'touch-target width').toBeGreaterThanOrEqual(minWidth);
 }
+
+/**
+ * Answer the first `times` requests for `rpc` on the app socket with a
+ * refusal instead of passing them to the server. Every other frame passes
+ * through. Arm it before the navigation; the returned record counts the
+ * requests seen for `rpc` (with their times) and the app sockets opened.
+ */
+export async function refuseRpc(page, rpc, /** @type {{ times?: number, code?: string, retryAfter?: number }} */ { times = 1, code = 'SERVICE_UNAVAILABLE', retryAfter } = {}) {
+	const seen = { attempts: 0, at: /** @type {number[]} */ ([]), connections: 0 };
+	await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
+		seen.connections++;
+		const server = socket.connectToServer();
+		socket.onMessage((payload) => {
+			if (typeof payload !== 'string') return server.send(payload);
+			const message = JSON.parse(payload);
+			const requests = message.batch ?? [message];
+			const request = requests.find((item) => item.rpc === rpc);
+			if (!request) return server.send(payload);
+			seen.at.push(Date.now());
+			if (++seen.attempts > times) return server.send(payload);
+			const other = requests.filter((item) => item !== request);
+			if (other.length) server.send(JSON.stringify({ ...message, batch: other }));
+			const data = { id: request.id, ok: false, code, error: 'Refused for this test', ...(retryAfter === undefined ? {} : { retryAfter }) };
+			socket.send(JSON.stringify({ topic: '__rpc', event: request.id, data }));
+		});
+	});
+	return seen;
+}

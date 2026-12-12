@@ -20,6 +20,7 @@
 	import { configureApp } from '$lib/configure-app'
 	import { provideVisitorIdentity } from '$lib/visitor-identity'
 	import { myIdentity } from '$live/visitor'
+	import { retryRefusedStream } from '$lib/refusal-retry'
 	import { browser } from '$app/environment'
 	import { onMount } from 'svelte'
 	import { Icon, Wifi, WifiOff, Sun, Moon, User, Globe, TriangleExclamationPoint } from '@lucide/svelte'
@@ -38,28 +39,7 @@
 
 	const onlineStatus = onlineCount.status
 	let globalCount = $state(/** @type {number | undefined} */ (undefined))
-	onMount(() => {
-		const subscribe = () => onlineCount.subscribe(value => { globalCount = value })
-		let unsubscribe = subscribe()
-		let timer
-		const stopWatching = onlineCount.error.subscribe(error => {
-			if (error?.code !== 'SERVICE_UNAVAILABLE' || timer !== undefined) return
-			// A refused stream on an otherwise healthy socket stays failed.
-			// Release just this subscription and respect the admission cooldown.
-			unsubscribe?.()
-			unsubscribe = undefined
-			const delay = Math.min(60_000, Math.max(1000, error.retryAfter ?? 30_000))
-			timer = setTimeout(() => {
-				timer = undefined
-				unsubscribe = subscribe()
-			}, delay + Math.random() * 1000)
-		})
-		return () => {
-			clearTimeout(timer)
-			stopWatching()
-			unsubscribe?.()
-		}
-	})
+	onMount(() => retryRefusedStream(onlineCount).subscribe(value => { globalCount = value }))
 
 	onMount(() => {
 		if (!data.fieldPerformance) return

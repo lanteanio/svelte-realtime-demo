@@ -16,6 +16,7 @@
 	import { movementInput } from '$lib/movement-input'
 	import MovePad from '$lib/components/MovePad.svelte'
 	import { interestReading } from '$lib/interest-reading'
+	import { retryRefusedStream } from '$lib/refusal-retry'
 	import { arena, populationCount } from '$live/demos/arena'
 	import { apply, arenaState, WORLD_W, WORLD_H } from '../../../live/demos/arena.shared.js'
 
@@ -56,7 +57,9 @@
 	const view = arena.smooth({ apply, wire: { state: arenaState }, initial: { x: WORLD_W / 2, y: WORLD_H / 2 } })
 	$effect(() => () => view.destroy())
 
-	const total = populationCount
+	// A population count refused during an admission cooldown subscribes
+	// again after it.
+	const total = retryRefusedStream(populationCount)
 	const populationError = total.error
 
 	// --- Input: held keys drained by a ~30Hz rAF-gated command loop ---
@@ -172,7 +175,7 @@
 	// contradict itself while the world grows; interestReading states how that
 	// is reconciled and why.
 	const remoteEntities = $derived([...view.remote])
-	const hudReading = $derived(interestReading(view.remote.size, $total))
+	const hudReading = $derived(interestReading(view.remote.size, $total ?? 0))
 	const receiving = $derived(hudReading.receiving)
 	const totalRemote = $derived(hudReading.total)
 	const pctCulled = $derived(hudReading.culled)
@@ -328,7 +331,11 @@
 			<div class="card-body py-3 space-y-2">
 				<h2 class="section-title card-title">Interest HUD</h2>
 				<p class="font-mono text-sm" data-testid="arena-hud">
-					receiving {receiving} of {totalRemote} entities ({pctCulled}% culled)
+					{#if $populationError || !Number.isFinite($total)}
+						receiving {receiving} entities (population unavailable)
+					{:else}
+						receiving {receiving} of {totalRemote} entities ({pctCulled}% culled)
+					{/if}
 				</p>
 				<div class="text-xs space-y-1 text-muted">
 					<p class="flex flex-wrap gap-x-3 gap-y-1 items-center" data-testid="arena-kind-legend">

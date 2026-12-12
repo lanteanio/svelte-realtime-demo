@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectTouchTarget, openTouchPage, waitForWS, watchWire } from './helpers.js'
+import { expectTouchTarget, openTouchPage, refuseRpc, waitForWS, watchWire } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
 import { countWebSocketMessages, sampleRemoteMotion } from './arena-motion.js'
 import { watchArena, waitForSpawn } from './arena-wire.js'
@@ -71,6 +71,20 @@ test.describe('/demos/arena', () => {
 		} finally {
 			await Promise.all(contexts.map(ctx => ctx.close()))
 		}
+	})
+
+	test('a population count refused during an admission cooldown fills the HUD on the same connection afterwards', async ({ page }) => {
+		const refused = await refuseRpc(page, 'demos/arena/populationCount', { retryAfter: 3000 })
+		await open(page)
+		await expect.poll(() => refused.attempts).toBe(1)
+		await expect(page.getByTestId('arena-hud')).toHaveText(/receiving \d+ entities \(population unavailable\)/)
+		await expect.poll(async () => (await hud(page)).total, { timeout: 15_000 }).toBeGreaterThanOrEqual(150)
+		await expect(page.getByTestId('arena-error')).toHaveCount(0)
+		const { receiving, total } = await hud(page)
+		expect(receiving, 'the readout reports a culled share of the world').toBeLessThan(total)
+		expect(refused.attempts).toBe(2)
+		expect(refused.at[1] - refused.at[0]).toBeGreaterThanOrEqual(3000)
+		expect(refused.connections).toBe(1)
 	})
 
 	test('renders the complete world, own/remote entities, honest HUD math, legend, and controls without errors', async ({ page }) => {
