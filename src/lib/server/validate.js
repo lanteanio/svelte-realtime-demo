@@ -12,7 +12,9 @@
 
 import { LiveError } from 'svelte-realtime/server'
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// PostgreSQL accepts mixed case for one UUID. Advisory locks, Redis topics
+// and the drag cache use the literal string, so only accept its stored form.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 export const LIMITS = {

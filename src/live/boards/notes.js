@@ -38,7 +38,7 @@ import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
-import { publishNoteRow, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '$lib/server/tenants'
+import { publishNoteRow, publishToEveryScope, publishTransientToEveryScope } from '$lib/server/tenants'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
 import { boardNoteSnapshots } from '$lib/server/note-snapshot-cache'
 import { cascadeColumns, shuffleGrid } from '$lib/server/board-layout'
@@ -138,7 +138,7 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  * collapses 120Hz client drags into ~10 UPDATEs/sec per active note.
  *
  * Each locked periodic flush and pointer completion replays the committed full
- * row into every active scope (including the writer's scope) for reconnect
+ * row into every scope (including the writer's scope) for reconnect
  * recovery and durable client synchronization.
  */
 const _noteCache = new Map() // boardId -> Map<noteId, { boardId, note, dirty, version, flushPromise, lastTouch, ctx }>
@@ -223,13 +223,12 @@ async function _flushNoteCache(boardEntries = null, client = null, afterCommit =
 
 	if (boardEntries) {
 		for (const [id, entry] of boardEntries) {
-			// When the caller already holds withBoardNoteLock (client != null),
-			// never await an independent timer flushPromise that may be waiting
-			// on the very same advisory lock. Write any dirty coordinates directly
-			// on the caller's locked client instead.
-			if (!client && entry.flushPromise) {
+			// Both backends pass afterCommit while holding the board lock.
+			// A timer flush may already be queued behind this arrangement.
+			// Write directly here instead of waiting for that queued work.
+			if (!afterCommit && entry.flushPromise) {
 				inFlight.push(Promise.resolve(entry.flushPromise).catch(() => {}))
-			} else if (entry.dirty && (client || !entry.flushPromise)) {
+			} else if (entry.dirty) {
 				dirtyEntries.push([entry.boardId, id, entry])
 			}
 		}
@@ -266,19 +265,17 @@ async function _flushNoteCache(boardEntries = null, client = null, afterCommit =
 					acknowledgeNoteFlush(entry, version, fresh)
 					boardNoteSnapshots.invalidate(boardId)
 					if (entry.ctx) {
-						const failures = publishFinalToEveryScope(entry.ctx, TOPICS.notes(boardId), 'updated', entry.note, true)
+						const publisher = entry.ctx
 						entry.ctx = null
-						if (failures.length > 0) {
-							console.warn('[notes] periodic position publication incomplete', { scopes: failures.map(failure => failure.scope) })
-						}
+						return publishNoteRow(publisher, TOPICS.notes(boardId), 'updated', entry.note)
 					}
 				})
 				return fresh
 			}
 			// Arrangement callers already hold the lock. Timer and loader flushes
 			// acquire it here so recovery publishes in database mutation order.
-			const flushPromise = client ? write(client, afterCommit) : withBoardNoteLock(boardId, write)
-			const ownsFlushSlot = !client
+			const flushPromise = afterCommit ? write(client, afterCommit) : withBoardNoteLock(boardId, write)
+			const ownsFlushSlot = !afterCommit
 			if (ownsFlushSlot) entry.flushPromise = flushPromise
 			try {
 				const fresh = await flushPromise
@@ -440,10 +437,7 @@ export const finishNoteMove = live(async (ctx, boardId, noteId, x, y) => {
 			const current = _getCachedNote(boardId, noteId)
 			if (current && (!entry || current === entry)) _deleteCachedNote(boardId, noteId)
 			boardNoteSnapshots.invalidate(boardId)
-			const failures = publishFinalToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note, true)
-			if (failures.length > 0) {
-				console.warn('[notes] final position publication incomplete', { scopes: failures.map(failure => failure.scope) })
-			}
+			return publishNoteRow(ctx, TOPICS.notes(boardId), 'updated', note)
 		})
 		return note
 	})
@@ -470,7 +464,7 @@ export const editNote = live.lock(
 			afterCommit(() => {
 				boardNoteSnapshots.invalidate(boardId)
 				Object.assign(note, _mergeNoteCache(boardId, note))
-				publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note)
+				return publishNoteRow(ctx, TOPICS.notes(boardId), 'updated', note)
 			})
 			return note
 		})
@@ -504,7 +498,7 @@ export const focusNote = live(async (ctx, boardId, noteId, zIndexInput) => {
 		afterCommit(() => {
 			boardNoteSnapshots.invalidate(boardId)
 			Object.assign(note, _mergeNoteCache(boardId, note))
-			publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note)
+			return publishNoteRow(ctx, TOPICS.notes(boardId), 'updated', note)
 		})
 		return note
 	})
@@ -512,17 +506,26 @@ export const focusNote = live(async (ctx, boardId, noteId, zIndexInput) => {
 
 // Grandfathered boards can have stored notes beyond their visible prefix.
 // The store computes any replacement at the same commit as delete/restore.
-function publishNoteWindow(ctx, boardId, result, event, data) {
+async function publishNoteWindow(ctx, boardId, result, event, data) {
 	const topic = TOPICS.notes(boardId)
 	const changes = result[BOARD_WINDOW_EVENTS]
-	if (!changes) {
-		publishToEveryScope(ctx, topic, event, data)
-		return
-	}
+	if (!changes) return publishNoteRow(ctx, topic, event, data)
 	for (const change of changes) {
-		if (change.event === 'refreshed') publishToEveryScope(ctx, topic, 'refreshed', change.notes)
-		else if (change.event === 'created') publishToEveryScope(ctx, topic, 'created', change.note)
-		else publishToEveryScope(ctx, topic, 'deleted', { note_id: change.note_id })
+		if (change.event === 'refreshed') {
+			// A historic middle restore must preserve hydration order, including
+			// when its window is too large for a single replay entry. Replace
+			// the prefix and append the tail in order while holding the lock.
+			let end = 0
+			let bytes = 2
+			for (const note of change.notes) {
+				bytes += Buffer.byteLength(JSON.stringify(note)) + 1
+				if (bytes > 64 * 1024) break
+				end++
+			}
+			await publishNoteRow(ctx, topic, 'refreshed', change.notes.slice(0, end))
+			for (const note of change.notes.slice(end)) await publishNoteRow(ctx, topic, 'created', note)
+		} else if (change.event === 'created') await publishNoteRow(ctx, topic, 'created', change.note)
+		else await publishNoteRow(ctx, topic, 'deleted', { note_id: change.note_id })
 	}
 }
 
@@ -537,15 +540,15 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 		// Finish this replica's earlier write before saving the deletion snapshot.
 		// Keep the latest drag position even when its timer has not flushed yet.
 		if (detached?.flushPromise) await Promise.resolve(detached.flushPromise).catch(() => {})
-		if (detached?.dirty) await dbUpdateNote(noteId, { x: detached.note.x, y: detached.note.y }, undefined, boardId)
 		receipt = await withBoardNoteLock(boardId, async (client, afterCommit) => {
+			if (detached?.dirty) await dbUpdateNote(noteId, { x: detached.note.x, y: detached.note.y }, client, boardId)
 			const result = await writeBoardData(() => deleteNoteWithUndo(boardId, noteId, ctx.user.id, client))
 			if (!result) throw await missingNoteError(noteId, boardId, client)
 			afterCommit(() => {
 				_cancelColdMoves(boardId, noteId)
 				_deleteCachedNote(boardId, noteId)
 				boardNoteSnapshots.invalidate(boardId)
-				publishNoteWindow(ctx, boardId, result, 'deleted', { note_id: noteId })
+				return publishNoteWindow(ctx, boardId, result, 'deleted', { note_id: noteId })
 			})
 			return result
 		})
@@ -576,7 +579,7 @@ export const undoNoteDeletion = live(async (ctx, boardId, token) => {
 		afterCommit(() => {
 			_deleteCachedNote(boardId, restored.note_id)
 			boardNoteSnapshots.invalidate(boardId)
-			publishNoteWindow(ctx, boardId, restored, 'created', restored)
+			return publishNoteWindow(ctx, boardId, restored, 'created', restored)
 		})
 		return restored
 	})

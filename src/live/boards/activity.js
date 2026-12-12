@@ -12,7 +12,8 @@
 
 import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { validateBoardId } from '$lib/server/validate'
 
-export const activity = live.stream((ctx, boardId) => TOPICS.activity(boardId), async (ctx, boardId) => {
+export const activity = live.stream((ctx, boardId) => TOPICS.activity(validateBoardId(boardId)), async (ctx, boardId) => {
 	return []
 }, { merge: 'latest', max: 30, replay: true })

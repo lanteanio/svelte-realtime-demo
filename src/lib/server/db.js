@@ -120,6 +120,10 @@ async function pgWithBoardNoteLock(boardId, write) {
 	let locked = false
 	let transaction = false
 	let discard = false
+	// A checked-out client has no pool error listener. During delivery a
+	// disconnect can arrive with no query in flight to reject.
+	const onDisconnect = () => { discard = true }
+	client.on('error', onDisconnect)
 	try {
 		await client.query('BEGIN')
 		transaction = true
@@ -141,10 +145,29 @@ async function pgWithBoardNoteLock(boardId, write) {
 		if (locked && !discard) {
 			try {
 				const { rows } = await client.query('SELECT pg_advisory_unlock($1, hashtext($2)) AS released', key)
-				discard = rows[0]?.released !== true
+				discard ||= rows[0]?.released !== true
 			} catch { discard = true }
 		}
-		client.release(discard)
+		try { client.release(discard) }
+		finally { client.off('error', onDisconnect) }
+	}
+}
+
+// Keep writes and their asynchronous publications in order on one worker.
+// The next writer proceeds even if the previous writer failed.
+const memoryNoteQueues = new Map()
+async function memWithBoardNoteLock(boardId, write) {
+	const previous = memoryNoteQueues.get(boardId) ?? Promise.resolve()
+	const current = previous.catch(() => {}).then(async () => {
+		const publications = []
+		const result = await write(null, fn => publications.push(fn))
+		for (const publish of publications) await publish()
+		return result
+	})
+	memoryNoteQueues.set(boardId, current)
+	try { return await current }
+	finally {
+		if (memoryNoteQueues.get(boardId) === current) memoryNoteQueues.delete(boardId)
 	}
 }
 
@@ -634,12 +657,7 @@ export const deleteStaleBoards = pool ? pgDeleteStaleBoards : memDeleteStaleBoar
 export const listNotes = pool ? pgListNotes : memListNotes
 export const createNote = pool ? pgCreateNote : memCreateNote
 export const updateNote = pool ? pgUpdateNote : memUpdateNote
-export const withBoardNoteLock = pool ? pgWithBoardNoteLock : async (_boardId, write) => {
-	const publications = []
-	const result = await write(null, fn => publications.push(fn))
-	for (const publish of publications) await publish()
-	return result
-}
+export const withBoardNoteLock = pool ? pgWithBoardNoteLock : memWithBoardNoteLock
 export const batchUpdateNotes = pool ? pgBatchUpdateNotes : memBatchUpdateNotes
 export const ensureBoard = pool ? pgEnsureBoard : memEnsureBoard
 export const deleteNote = pool ? pgDeleteNote : memDeleteNote

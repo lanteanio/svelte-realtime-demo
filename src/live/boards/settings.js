@@ -40,6 +40,6 @@ export const updateSettings = live(async (ctx, boardId, fields) => {
 	return board
 })
 
-export const settings = live.stream((ctx, boardId) => TOPICS.settings(boardId), async (ctx, boardId) => {
-	return getBoard(boardId)
+export const settings = live.stream((ctx, boardId) => TOPICS.settings(validateBoardId(boardId)), async (ctx, boardId) => {
+	return getBoard(validateBoardId(boardId))
 }, { merge: 'set', replay: true })

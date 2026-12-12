@@ -43,6 +43,25 @@ test('a session lock spans committed delivery and never survives rollback or a f
 	assert.equal(await lockCount(), 0)
 })
 
+test('a disconnect during delivery discards the checked-out connection and permits another writer', { timeout: 5000 }, async () => {
+	const id = crypto.randomUUID()
+	let disconnected
+	await db.withBoardNoteLock(id, async (client, afterCommit) => {
+		disconnected = client
+		const { rows: [{ pid }] } = await client.query('SELECT pg_backend_pid() AS pid')
+		afterCommit(async () => {
+			const ended = new Promise(resolve => client.once('end', resolve))
+			const { rows } = await external.query('SELECT pg_terminate_backend($1) AS terminated', [pid])
+			assert.equal(rows[0].terminated, true)
+			await ended
+		})
+	})
+	await db.withBoardNoteLock(id, async client => {
+		assert.notEqual(client, disconnected)
+		assert.equal((await client.query('SELECT 1 AS ok')).rows[0].ok, 1)
+	})
+})
+
 test('a pool of one completes every nested note-window mutation on the lock client', async () => {
 	const board = await db.createBoard({ title: 'Single connection lock', slug: crypto.randomUUID() })
 	const note = await db.createNote({

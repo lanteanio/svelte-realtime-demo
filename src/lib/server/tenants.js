@@ -461,17 +461,21 @@ export function publishToEveryScope(ctx, topic, event, data, options) {
 }
 
 /**
- * A CRUD update only applies to an existing row. Await creation and
- * arrangement writes in every replay log before releasing the board lock.
+ * A CRUD update only applies to an existing row. Await all note mutations
+ * in every replay log before releasing the board lock.
  * The ordinary ctx.publish call returns before replay storage finishes.
  * @param {any} ctx
  * @param {string} topic
- * @param {'created' | 'updated'} event
+ * @param {'created' | 'updated' | 'deleted' | 'refreshed'} event
  * @param {any} note
  */
 export async function publishNoteRow(ctx, topic, event, note) {
 	const platform = ctx.platform
-	if (!platform?.replay) return publishToEveryScope(ctx, topic, event, note)
+	if (!platform?.replay) {
+		const failures = publishFinalToEveryScope(ctx, topic, event, note)
+		if (failures.length) console.warn('[notes] committed row publication incomplete', { event, failures: failures.length })
+		return
+	}
 	const topics = [topic, ...DEMO_TENANTS.map(tenant => `@t/${tenant}/${topic}`)]
 	// The row is committed. A failed relay must neither skip another scope
 	// nor invite the caller to repeat a successful insertion.

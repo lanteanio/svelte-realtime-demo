@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { loadBoardDatabase } from '../helpers/board-database.js'
 import { BOARD_LIMITS, BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
-import { publishNoteRow, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
+import { publishNoteRow, publishToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers(overrides = {}) {
 	let row = { note_id: 'note', board_id: 'board', content: 'Saved', x: 10, y: 20, color: '#fef08a', creator_name: 'Visitor', z_index: 0 }
@@ -29,7 +30,7 @@ async function handlers(overrides = {}) {
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const boardNoteSnapshots = createNoteSnapshotCache({ ttlMs: 150 })
 	const deps = {
-		live, LiveError, BOARD_WINDOW_EVENTS, publishNoteRow, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope,
+		live, LiveError, BOARD_WINDOW_EVENTS, publishNoteRow, publishToEveryScope, publishTransientToEveryScope,
 		boardNoteSnapshots,
 		withBoardNoteLock: async (_boardId, write) => {
 			const before = row
@@ -582,6 +583,77 @@ test('creation holds the lock until each replay scope has the row an arrangement
 	assert.deepEqual(published, ['notes:board', '@t/acme/notes:board', '@t/globex/notes:board'].map(topic => [topic, 'created', 'created']))
 })
 
+test('memory queues same-board writers through failed delivery while other boards proceed', { timeout: 5000 }, async () => {
+	const { withBoardNoteLock } = await loadBoardDatabase()
+	const order = []
+	let resume
+	const pending = new Promise(resolve => { resume = resolve })
+	let signal
+	const started = new Promise(resolve => { signal = resolve })
+	const first = withBoardNoteLock('board', async (client, afterCommit) => {
+		assert.equal(client, null)
+		afterCommit(async () => {
+			order.push('sending')
+			signal()
+			await pending
+			throw new Error('delivery failed')
+		})
+	})
+	await started
+	const second = withBoardNoteLock('board', () => order.push('second'))
+	const third = withBoardNoteLock('board', () => order.push('third'))
+	await withBoardNoteLock('other', () => order.push('other'))
+	assert.deepEqual(order, ['sending', 'other'])
+	resume()
+	await assert.rejects(first, /delivery failed/)
+	await Promise.all([second, third])
+	assert.deepEqual(order, ['sending', 'other', 'second', 'third'])
+})
+
+test('a memory arrangement flushes dirty coordinates without reacquiring its own lock', { timeout: 5000 }, async () => {
+	const { withBoardNoteLock } = await loadBoardDatabase()
+	const h = await handlers({ withBoardNoteLock, dbBatchUpdateNotes: async updates => updates, reconcileBatchPosition: (_entry, _version, fresh) => fresh })
+	await h.module.moveNote(h.ctx, 'board', 'note', 120, 240)
+	await h.module.shuffleNotes(h.ctx, 'board')
+	assert.deepEqual(h.calls.writes, [{ boardId: 'board', fields: { x: 120, y: 240 } }])
+})
+
+test('all note operations await even the slowest replay scope before unlocking', async () => {
+	let locked = false
+	const delivered = []
+	const h = await handlers({
+		withBoardNoteLock: async (_id, write) => {
+			locked = true
+			const publications = []
+			try {
+				const result = await write({ locked: true }, fn => publications.push(fn))
+				for (const publish of publications) await publish()
+				return result
+			} finally { locked = false }
+		},
+		dbBatchUpdateNotes: async updates => updates,
+		restoreDeletedNote: () => ({ note_id: 'note', board_id: 'board' })
+	})
+	const ctx = {
+		...h.ctx,
+		platform: { ...h.ctx.platform, replay: { publish: async (_platform, topic, event) => {
+			if (topic !== '@t/acme/notes:board') return
+			await new Promise(resolve => setImmediate(resolve))
+			delivered.push({ event, locked })
+		} } }
+	}
+	await h.module.createNote(ctx, 'board', {})
+	await h.module.editNote(ctx, 'board', 'note', { content: 'updated' })
+	await h.module.focusNote(ctx, 'board', 'note', 3)
+	await h.module.moveNote(ctx, 'board', 'note', 150, 200)
+	await h.flush()
+	await h.module.finishNoteMove(ctx, 'board', 'note', 170, 200)
+	await h.module.shuffleNotes(ctx, 'board')
+	await h.module.deleteNote(ctx, 'board', 'note')
+	await h.module.undoNoteDeletion(ctx, 'board', 'token')
+	assert.deepEqual(delivered, ['created', ...Array(5).fill('updated'), 'deleted', 'created'].map(event => ({ event, locked: true })))
+})
+
 test('note creation passes the actual writer identity to synchronous fallback storage', async () => {
 	const stored = []
 	const verifyActive = async () => {}
@@ -620,6 +692,20 @@ test('deleting and restoring an older visible note emit its committed window cha
 	await h.module.undoNoteDeletion(h.ctx, 'board', receipt.token)
 	assert.ok(!h.calls.published.some(([topic]) => topic === 'notes:board'), 'hidden changes leave the visible prefix alone')
 	assert.equal(h.calls.published.filter(([topic]) => topic === 'activity:board').length, 2)
+})
+
+test('a historic restore too large for one replay entry reaches each scope in order', async () => {
+	const notes = Array.from({ length: 180 }, (_, n) => ({ note_id: String(n), content: 'é'.repeat(1000) }))
+	const result = { ...notes[90], [BOARD_WINDOW_EVENTS]: [{ event: 'refreshed', notes }] }
+	const h = await handlers({ restoreDeletedNote: () => result })
+	await h.module.undoNoteDeletion(h.ctx, 'board', 'undo')
+	for (const scope of [null, 'acme', 'globex']) {
+		const events = h.calls.deliveries.filter(e => e.topic === 'notes:board' && e.scope === scope)
+		assert.ok(events.every(e => Buffer.byteLength(JSON.stringify(e.data)) <= 65536))
+		assert.equal(events[0].event, 'refreshed')
+		assert.ok(events.slice(1).every(e => e.event === 'created'))
+		assert.deepEqual(events.flatMap(e => e.data), notes)
+	}
 })
 
 test('restoring a note into the middle publishes the ordered visible window', async () => {

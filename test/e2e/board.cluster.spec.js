@@ -127,6 +127,33 @@ test.describe('cluster: /board/[slug]', () => {
 		}
 	})
 
+	test('a second replica refuses case aliases of a real board and note before mutating or subscribing', async ({ playwright }) => {
+		const sockets = []
+		try {
+			const a = await connect(INSTANCE_A, await visitor(playwright, INSTANCE_A), sockets)
+			const b = await connect(INSTANCE_B, await visitor(playwright, INSTANCE_B), sockets)
+			// A UUID containing only digits has no case alias.
+			const withLetters = async (create, field) => {
+				let row
+				do { row = await create() } while (!/[a-f]/.test(row[field]))
+				return row
+			}
+			const board = await withLetters(() => callRpc(a.ws, 'boards/createBoard', ['Canonical IDs'], { idempotencyKey: crypto.randomUUID() }), 'board_id')
+			const id = board.board_id
+			const alias = id.toUpperCase()
+			const note = await withLetters(() => callRpc(a.ws, 'boards/notes/createNote', [id, { content: 'Original' }], { idempotencyKey: crypto.randomUUID() }), 'note_id')
+			for (const path of ['boards/notes/notes', 'boards/settings/settings', 'boards/activity/activity']) {
+				await expect(callRpc(b.ws, path, [alias], { stream: true })).rejects.toMatchObject({ code: 'VALIDATION' })
+			}
+			await expect(callRpc(b.ws, 'boards/notes/shuffleNotes', [alias])).rejects.toMatchObject({ code: 'VALIDATION' })
+			await expect(callRpc(b.ws, 'boards/notes/editNote', [id, note.note_id.toUpperCase(), { content: 'Alias' }])).rejects.toMatchObject({ code: 'VALIDATION' })
+			const rows = await callRpc(a.ws, 'boards/notes/notes', [id], { stream: true })
+			expect(rows).toContainEqual(expect.objectContaining({ note_id: note.note_id, content: 'Original', x: note.x, y: note.y }))
+		} finally {
+			for (const socket of sockets) socket.close()
+		}
+	})
+
 	test('final movement preserves cross-replica edits and cannot publish a deleted note', async ({ playwright }) => {
 		const sockets = []
 		const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
