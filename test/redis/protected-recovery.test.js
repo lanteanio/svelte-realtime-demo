@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { redisTime } from '../helpers/redis-clock.js'
 import { createReplay } from 'svelte-adapter-uws-extensions/redis/replay'
 import { createDemoReplay } from '../../src/lib/server/demo-replay.js'
 import { createRealtimeBreaker } from '../../src/lib/server/redis-breakers.js'
@@ -14,17 +15,19 @@ test('the configured replay history and cursor expire after an idle hour', async
 	const client = createRedisClient({ url: process.env.REDIS_TEST_URL, keyPrefix: prefix })
 	try {
 		const replay = createDemoReplay(client, createRealtimeBreaker())
-		const start = Date.now()
+		const start = await redisTime(client.redis)
 		await replay.publish({ publish: () => true }, 'activity', 'created', { id: 'one' })
+		const end = await redisTime(client.redis)
 		assert.equal(await replay.seq('activity'), 1)
 		// The shared topic directory outlives individual topics.
 		const keys = await client.redis.keys(prefix + 'replay:*:{activity}')
 		assert.ok(keys.some(key => key.includes('replay:buf:')))
 		assert.ok(keys.some(key => key.includes('replay:seq:')))
 		for (const key of keys) {
-			const ttl = await client.redis.pttl(key)
-			assert.ok(ttl > 0 && ttl <= 3600000 && ttl >= 3600000 - (Date.now() - start) - 10,
-				`unexpected lifetime of ${ttl} ms for ${key}`)
+			const expires = await client.redis.pexpiretime(key)
+			const written = expires - 3600000
+			assert.ok(written >= Math.min(start, end) && written <= Math.max(start, end),
+				`unexpected one-hour deadline of ${expires} for ${key}, published at ${start}..${end}`)
 		}
 	} finally { await client.redis.quit() }
 })

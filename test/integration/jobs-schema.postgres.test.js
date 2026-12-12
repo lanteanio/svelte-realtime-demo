@@ -552,6 +552,9 @@ test('job admission leaves half of each worker pool free across networks', async
 		gate.release()
 	}
 	for (const results of await Promise.all(requests)) {
+		// Surface a database failure with its own code and stack instead of
+		// reducing it to an undefined status in the concurrency assertion.
+		for (const result of results) if (result.status === 'rejected') throw result.reason
 		assert.deepEqual(results.map(r => r.value?.status).sort(), [...Array(5).fill('admitted'), ...Array(5).fill('busy')])
 	}
 	t.diagnostic(`Two board writes and ten admissions completed in ${Math.round(performance.now() - started)} ms`)

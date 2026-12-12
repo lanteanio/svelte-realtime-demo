@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { redisTime } from '../helpers/redis-clock.js'
 import { createChunkBudget } from '../../src/lib/server/chunk-budget.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
@@ -22,12 +23,21 @@ const budgetB = createChunkBudget(replicaB, keyFor, limits)
 
 test('two replicas racing for the last units of the hour get exactly the budget between them', async () => {
 	const now = Date.now()
-	// Spend most of the hour first, then race for the last ten units.
-	for (let i = 0; i < 90; i++) assert.equal(await budgetA.take(now), true)
+	const key = keyFor(Math.floor(now / 3_600_000))
+	// Measure the deadline when the counter is created. Redis wall time
+	// can move backwards during the race, increasing a relative TTL.
+	const start = await redisTime(replicaA)
+	assert.equal(await budgetA.take(now), true)
+	const end = await redisTime(replicaA)
+	const expires = await replicaA.pexpiretime(key)
+	const created = expires - 2 * 60 * 60 * 1000
+	assert.ok(created >= Math.min(start, end) && created <= Math.max(start, end),
+		`counter deadline ${expires} outside the two-hour window for ${start}..${end}`)
+	for (let i = 1; i < 90; i++) assert.equal(await budgetA.take(now), true)
 	const outcomes = await Promise.all(Array.from({ length: 200 }, (_, i) => (i % 2 ? budgetA : budgetB).take(now)))
 	assert.equal(outcomes.filter(Boolean).length, 10)
-	const ttl = await replicaA.ttl(keyFor(Math.floor(now / 3_600_000)))
-	assert.ok(ttl > 0 && ttl <= 2 * 60 * 60, `counter ttl ${ttl}`)
+	assert.equal(await replicaA.pexpiretime(key), expires, 'later requests must not extend the budget')
+	assert.ok(await replicaA.pttl(key) > 0)
 })
 
 test('the next hour starts with a fresh budget', async () => {

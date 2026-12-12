@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { redisTime } from '../helpers/redis-clock.js'
 import { sourceDigest } from '../../src/lib/server/rpc-budget-key.js'
 import { CREATE_SESSION, REFRESH_SESSION, REVOKE_SESSION, UPDATE_SESSION_FIELD } from '../../src/lib/server/session-admission.js'
 
@@ -159,12 +160,23 @@ test('probation slots expire quickly, confirmation earns an hour, and one source
 	// Confirming a-2 as well leaves src-a with 2 confirmed + 0 unconfirmed (below unconfirmed caps).
 	assert.ok((await refresh(group, 'a-2', 6, redis, opts.sourceCap)).length > 0)
 	// Admitting a-4 brings src-a to 3 total retained (2 confirmed + 1 unconfirmed < sourceUnconfirmedCap 2, unconfirmed 2 < 3).
+	const before = await redisTime(redis)
 	assert.equal(await admit(group, 'a-4', 6, 100, 1, 'src-a', 100, redis, opts), 1)
+	const after = await redisTime(redis)
+	const deadline = Number(await redis.zscore(g.slots, 'a-4'))
+	assert.ok(deadline >= Math.min(before, after) + 1000 && deadline <= Math.max(before, after) + 1000)
+	assert.equal(await redis.pexpiretime(`${g.stem}session:a-4`), deadline)
 	// a-5 hits the total per-source cap (3/3) specifically, even with fleet and source unconfirmed pools below cap.
 	assert.equal(await admit(group, 'a-5', 6, 100, 1, 'src-a', 100, other, opts), -4)
 
-	// After the 1s probation window, unconfirmed slots expire while confirmed slots remain.
-	await delay(1150)
+	// The host and Docker clocks can diverge. Assert the one-second
+	// expiry above and wait for Redis itself to reach that instant.
+	const expiry = Math.max(deadline, Number(await redis.zscore(g.slots, 'b-1')))
+	const stop = performance.now() + 10000
+	while (await redisTime(redis) <= expiry) {
+		assert.ok(performance.now() < stop, 'Redis did not reach the probation deadline')
+		await delay(25)
+	}
 	assert.equal(await redis.exists(`${g.stem}session:a-1`), 1)
 	assert.equal(await redis.exists(`${g.stem}session:a-4`), 0)
 	assert.equal(await redis.exists(`${g.stem}session:b-1`), 0)
@@ -196,11 +208,6 @@ test('probation slots expire quickly, confirmation earns an hour, and one source
 	assert.equal(await redis.zscore(`${g.srcSlotsPrefix}src-a`, 'a-after'), null)
 })
 
-async function redisNow() {
-	const [seconds, micros] = await redis.time()
-	return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000)
-}
-
 test('reads and field writes advance one stage at a time using the same stable Redis clock', async () => {
 	const group = 'gradual'
 	assert.equal(await admit(group, 'day', 10, 100, 300, 'src-a'), 1)
@@ -214,7 +221,7 @@ test('reads and field writes advance one stage at a time using the same stable R
 	async function stageExpiry(stage, lifetime) {
 		assert.equal(await redis.hget(session, 'expiry_stage'), stage)
 		const expires = Number(await redis.call('PEXPIRETIME', session))
-		const remaining = expires - await redisNow()
+		const remaining = expires - await redisTime(redis)
 		assert.ok(remaining > lifetime - 1000 && remaining <= lifetime, `stage ${stage} remaining: ${remaining}`)
 		assert.equal(Number(await redis.zscore(g.slots, 'day')), expires)
 		assert.equal(Number(await redis.zscore(source, 'day')), expires)
@@ -238,12 +245,12 @@ test('reads and field writes advance one stage at a time using the same stable R
 	assert.equal(await redis.hget(session, 'expiry_since'), confirmedAt)
 	assert.equal(await redis.hget(session, 'tenant'), 'globex')
 
-	const early = await redisNow() - 30 * minute + 5000
+	const early = await redisTime(redis) - 30 * minute + 5000
 	await redis.hset(session, 'expiry_since', early)
 	await refresh(group, 'day', 10)
 	await stageExpiry('1', hour)
 	assert.equal(await redis.hget(session, 'expiry_since'), String(early))
-	await redis.hset(session, 'expiry_since', await redisNow() - 30 * minute)
+	await redis.hset(session, 'expiry_since', await redisTime(redis) - 30 * minute)
 	await refresh(group, 'day', 10, other)
 	await stageExpiry('2', day)
 	const promotedAt = await redis.hget(session, 'expiry_since')
@@ -252,10 +259,10 @@ test('reads and field writes advance one stage at a time using the same stable R
 	await stageExpiry('2', day)
 	assert.equal(await redis.hget(session, 'expiry_since'), promotedAt)
 
-	await redis.hset(session, 'expiry_since', await redisNow() - 12 * hour + 5000)
+	await redis.hset(session, 'expiry_since', await redisTime(redis) - 12 * hour + 5000)
 	assert.equal(await update(group, 'day', 'globex', 10, other), 1)
 	await stageExpiry('2', day)
-	await redis.hset(session, 'expiry_since', await redisNow() - 12 * hour)
+	await redis.hset(session, 'expiry_since', await redisTime(redis) - 12 * hour)
 	assert.equal(await update(group, 'day', 'acme', 10, other), 1)
 	await stageExpiry('3', 30 * day)
 })
