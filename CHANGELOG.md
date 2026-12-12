@@ -167,6 +167,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Each worker limits concurrent job admission checks to one per network and half its database pool (at least one). A busy worker now prompts you to try again instead of reporting an uncertain submission.
+
 - Both Docker stages use Node 22.24.0 on Debian trixie and install dependencies without Git. CI runs on Ubuntu 24.04.
 
 - The app runs on svelte-adapter-uws 0.6.0-next.99, svelte-adapter-uws-extensions 0.6.0-next.66 and svelte-realtime 0.6.0-next.93, with every other dependency at its current release. uWebSockets.js 20.69.0 comes bundled with the adapter instead of as a direct dependency, and the icons come from `@lucide/svelte`, which replaces the deprecated `lucide-svelte`.

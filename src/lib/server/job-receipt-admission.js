@@ -7,7 +7,7 @@ export const RECEIPT_PERMIT_REJECTION = 'demos_jobs_receipt_permit'
 // The task insert verifies this permit on PostgreSQL's clock and then charges
 // the full receipt lifetime in that same transaction.
 const PERMIT_MS = 30_000
-/** @type {WeakMap<import('pg').Pool, Map<string, number>>} */
+/** @type {WeakMap<import('pg').Pool, Set<string>>} */
 const inFlightByPool = new WeakMap()
 
 /**
@@ -32,20 +32,19 @@ export async function admitJobReceipt(client, {
 		: source
 	const pool = client.pool
 	let inFlight = inFlightByPool.get(pool)
-	if (!inFlight) inFlightByPool.set(pool, inFlight = new Map())
-	const sourceLimit = Math.max(1, Math.floor((pool.options.max ?? 10) / 4))
-	const active = inFlight.get(source) ?? 0
-	if (active >= sourceLimit) return { status: 'busy' }
-	inFlight.set(source, active + 1)
+	if (!inFlight) inFlightByPool.set(pool, inFlight = new Set())
+	// All these transactions wait on the same ledger lock. Leave capacity
+	// for unrelated queries before checking out even the first connection.
+	const limit = Math.max(1, Math.floor((pool.options.max ?? 10) / 2))
+	if (inFlight.size >= limit || inFlight.has(source)) return { status: 'busy' }
+	inFlight.add(source)
 	try {
 		return await withReceiptLedger(client, async conn => {
 			await deleteExpired(conn)
 			return decide(conn, { scope, visitor, source, tenantId, userId, anonymous: !sessionId, input })
 		})
 	} finally {
-		const remaining = (inFlight.get(source) ?? 1) - 1
-		if (remaining > 0) inFlight.set(source, remaining)
-		else inFlight.delete(source)
+		inFlight.delete(source)
 	}
 }
 

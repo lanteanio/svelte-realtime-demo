@@ -508,11 +508,58 @@ test('one full job source leaves a connection for a different source and a board
 	assert.equal(written.status, 'fulfilled')
 	assert.equal(other.status, 'fulfilled')
 	assert.equal(other.value.status, 'admitted')
-	assert.deepEqual(admissions.map(result => result.value?.status).sort(), [...Array(10).fill('busy'), 'source', 'source'].sort())
+	assert.deepEqual(admissions.map(result => result.value?.status).sort(), [...Array(11).fill('busy'), 'source'].sort())
+})
+
+function anotherWorker(name) {
+	const pool = new pg.Pool({ connectionString, options: `-c search_path=${name}` })
+	pools.push(pool)
+	return createPgClient({ pool })
+}
+
+test('job admission leaves half of each worker pool free across networks', async (t) => {
+	const { name, client } = await schemaWith()
+	const workers = [client, anotherWorker(name)]
+	const gate = await admin.connect()
+	await gate.query('BEGIN')
+	await gate.query('SELECT pg_advisory_xact_lock($1::regclass::oid::bigint)', [`${name}.demos_jobs_receipt_admissions`])
+	// Each source submits once on each worker while the shared ledger is locked.
+	const started = performance.now()
+	const requests = workers.map((worker, w) => Promise.allSettled(Array.from({ length: 10 }, (_, i) =>
+		admitJobReceipt(worker, jobSubmission(w * 10 + i, { source: `address-${i}` })))))
+	try {
+		// pg schedules idle connection handoff on the next tick. Observe
+		// the actual ledger waiters before inspecting either pool.
+		let waiting
+		do {
+			const { rows } = await gate.query(
+				`SELECT count(*)::int AS waiting FROM pg_locks
+				 WHERE locktype = 'advisory' AND NOT granted AND objid = $1::regclass::oid`,
+				[`${name}.demos_jobs_receipt_admissions`])
+			waiting = rows[0].waiting
+			if (waiting >= 10) break
+			await delay(5)
+		} while (performance.now() - started < 1_000)
+		assert.equal(waiting, 10)
+		for (const worker of workers) {
+			assert.equal(worker.pool.waitingCount, 0)
+			assert.equal(worker.pool.totalCount - worker.pool.idleCount, 5)
+		}
+		await Promise.all(workers.map(worker => worker.pool.query(
+			'INSERT INTO board (title, slug) VALUES ($1, $2)', ['Still available', crypto.randomUUID()])))
+	} finally {
+		await gate.query('ROLLBACK')
+		gate.release()
+	}
+	for (const results of await Promise.all(requests)) {
+		assert.deepEqual(results.map(r => r.value?.status).sort(), [...Array(5).fill('admitted'), ...Array(5).fill('busy')])
+	}
+	t.diagnostic(`Two board writes and ten admissions completed in ${Math.round(performance.now() - started)} ms`)
+	assert.equal((await admitJobReceipt(client, jobSubmission(100, { source: 'address-0' }))).status, 'admitted')
 })
 
 test('concurrent PostgreSQL admissions respect the source share and another source can enqueue and recover', async () => {
-	const { pool, client } = await schemaWith()
+	const { name, pool, client } = await schemaWith()
 	const tasks = createTaskRunner(client, {
 		table: 'demos_jobs_tasks', autoMigrate: false, forgetIdentity: input => input.owner,
 		recoveryInterval: 0, dispatchInterval: 0, cleanupInterval: 0
@@ -526,7 +573,7 @@ test('concurrent PostgreSQL admissions respect the source share and another sour
 		)
 		const results = await Promise.all([
 			admitJobReceipt(client, jobSubmission(1)),
-			admitJobReceipt(client, jobSubmission(2, { anonymous: true, tenantId: 'globex' }))
+			admitJobReceipt(anotherWorker(name), jobSubmission(2, { anonymous: true, tenantId: 'globex' }))
 		])
 		assert.deepEqual(results.map(r => r.status).sort(), ['admitted', 'source'])
 		assert.deepEqual(await admitJobReceipt(client, jobSubmission(3)), { status: 'source' })

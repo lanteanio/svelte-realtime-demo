@@ -207,6 +207,7 @@ test('capacity refusals leave recorded submissions recoverable and purge removes
 
 	const args = { idempotencyKey: 'tab', durationMs: 400, mode: 'succeed' }
 	const refusals = /** @type {const} */ ([
+		['busy', /Job submission capacity is busy/],
 		['visitor', /Your job submission allowance/],
 		['source', /allowance for your network/],
 		['fleet', /Job submission capacity/]

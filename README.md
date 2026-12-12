@@ -1321,8 +1321,8 @@ are removed by the next committed admission check or scheduled cleanup.
 A busy refusal before the database check leaves them in place. Cleanup runs
 every 30 minutes by default and can be disabled.
 
-A worker reserves at most a quarter of its configured database pool per
-source for concurrent job admission, with a minimum of one connection.
+A worker caps concurrent job admission checks at one per network and half
+its database pool overall, rounded down with a minimum of one connection.
 Requests beyond that limit can retry with the same submission key. Older
 workers do not enforce the network allowance. After rolling back to old
 cleanup code, a live receipt can disappear and a same-key retry can enqueue
