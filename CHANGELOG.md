@@ -258,6 +258,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Browser tests now read shared topics and events in grouped messages, coalesced topic IDs and arena clock replies.
+
 - `/demos/cluster-cron` assigns the tick number and stores the tick in one Redis script, so a dropped connection cannot leave a gap in the tick log's numbering.
 - A dragged note position whose PostgreSQL commit fails stays unsaved with its recovery context and is written once the database recovers.
 - The board's Arrange board actions open as a vertical stack above the button instead of a layout that overlapped it.

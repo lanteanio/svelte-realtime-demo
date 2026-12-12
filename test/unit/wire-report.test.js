@@ -216,6 +216,24 @@ test('a batched reply correlates every entry, not only the first', () => {
 	assert.equal(built.rpcs[1].code, 'FORBIDDEN')
 })
 
+test('shared topic and event fields apply to each reply and delivery', () => {
+	const built = fold([
+		['out', { rpc: 'demos/a/list', id: 'a1', stream: true }],
+		['in', { type: 'batch', topic: '__rpc', event: '__batch', events: [
+			{ data: { batch: [{ id: 'a1', ok: true, topic: 'demos:a', data: [] }] } }
+		] }],
+		['in', { type: 'batch', topic: 'demos:a', event: 'set', events: [
+			{ data: 1 }, { data: 2 }, { topic: 'demos:b', data: 3 }
+		] }]
+	])
+	assert.equal(built.rpcs[0].ok, true)
+	assert.equal(built.orphanReplies, 0)
+	assert.equal(built.deliveries.has('__rpc'), false)
+	assert.equal(built.deliveries.get('demos:a')?.count, 2)
+	assert.equal(built.deliveries.get('demos:b')?.count, 1)
+	assert.equal(built.controls.get('batch'), 2)
+})
+
 test('a live update inside a batch envelope counts against its topic', () => {
 	const built = fold([['in', { type: 'batch', events: [
 		{ topic: 'demos:flash-sales:sales', event: 'created', data: { id: 's1' } },

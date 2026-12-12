@@ -42,12 +42,14 @@ test.describe('/demos/pressure', () => {
 			server.onMessage((payload) => {
 				let frame
 				try { frame = JSON.parse(String(payload)) } catch { socket.send(payload); return }
-				function setSample(value) {
-					if (Array.isArray(value)) { value.forEach(setSample); return }
+				// A batch may name its items' shared topic and event once, on itself;
+				// its items inherit them. Samples are rewritten in place.
+				function setSample(value, topic, event) {
+					if (Array.isArray(value)) { value.forEach((item) => setSample(item, topic, event)); return }
 					if (!value || typeof value !== 'object') return
 					if (value.batch) setSample(value.batch)
-					if (value.events) setSample(value.events)
-					if (value.topic !== 'demos:pressure:tick' || value.event !== 'set') return
+					if (value.events) { setSample(value.events, value.topic, value.event); return }
+					if ((value.topic ?? topic) !== 'demos:pressure:tick' || (value.event ?? event) !== 'set') return
 					if (mode === 'unavailable') {
 						value.data = { sampleStatus: 'unavailable', ts: null, instanceId: 'replica' }
 					} else if (mode === 'stale') {

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { frameEvents } from './wire-frames.js'
 import {
 	RESTORE, NAV, setSpeed, setRawSpeed, setBias, expectHydrated, rows, total,
 	leaderShare, populated, dominant, spread, describeShare,
@@ -831,8 +832,7 @@ test.describe('/demos/topk', () => {
 					}
 					server.onMessage((message) => {
 						const frame = parse(message)
-						const batch = frame?.type === 'batch' && Array.isArray(frame.events)
-						const events = batch ? frame.events : [frame]
+						const events = frameEvents(frame)
 						if (!events.some(isControl)) return ws.send(message)
 						const others = events.filter((event) => !isControl(event))
 						if (others.length > 0) ws.send(JSON.stringify({ ...frame, events: others }))
@@ -861,7 +861,10 @@ test.describe('/demos/topk', () => {
 							this.addEventListener('message', (message) => {
 								try {
 									const frame = JSON.parse(message.data)
-									const events = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+									// A batch may name its items' shared topic and event once, on itself.
+									const events = frame?.type === 'batch' && Array.isArray(frame.events)
+										? frame.events.map((event) => ({ topic: frame.topic, event: frame.event, ...event }))
+										: [frame]
 									for (const event of events) {
 										if (typeof event?.topic === 'string' && event.topic.startsWith('demos:topk:control')) window.__controlFrames++
 									}

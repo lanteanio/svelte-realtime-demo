@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { boardCanvas, createFreshBoard, expectOnline } from './board-helpers.js'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 async function observeConnections(page) {
 	const connections = []
@@ -20,7 +21,7 @@ async function observeConnections(page) {
 				if (Array.isArray(value)) { value.forEach(visit); return }
 				values.push(value)
 				if (value.batch) visit(value.batch)
-				if (value.events) visit(value.events)
+				if (Array.isArray(value.events)) visit(value.type === 'batch' ? frameEvents(value) : value.events)
 				if (value.topic === '__rpc') visit(value.data)
 			}
 			visit(frame)

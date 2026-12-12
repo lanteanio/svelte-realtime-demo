@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test'
 import { WebSocket } from 'ws'
 import { toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
+import { frameEvents } from './wire-frames.js'
 
 /**
  * A fresh visitor: one page load issues the identity cookie, then the org and
@@ -61,8 +62,7 @@ export function envelopes(frames) {
 	for (const raw of frames) {
 		let frame
 		try { frame = JSON.parse(raw) } catch { continue }
-		if (frame?.type === 'batch' && Array.isArray(frame.events)) out.push(...frame.events)
-		else out.push(frame)
+		out.push(...frameEvents(frame))
 	}
 	return out
 }

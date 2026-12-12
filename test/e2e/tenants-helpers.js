@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { waitForWS } from './helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 /**
  * The tenant readout is confirmed over the socket, so waiting on it is a
@@ -35,7 +36,7 @@ export function captureAttachedTopics(page) {
 		if (typeof payload !== 'string') return
 		let frame
 		try { frame = JSON.parse(payload) } catch { return }
-		const envelopes = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+		const envelopes = frameEvents(frame)
 		for (const envelope of envelopes) {
 			if (envelope?.topic === '__rpc' && envelope.data?.attach === true && typeof envelope.data.topic === 'string') topics.push(envelope.data.topic)
 		}

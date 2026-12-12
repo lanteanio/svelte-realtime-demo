@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { isAppWebSocket } from './helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 // Observe the production binary path without changing negotiated capabilities.
 // These test-only imports deliberately use the installed adapter's own decoder,
@@ -16,6 +17,10 @@ export function watchArena(page) {
 	function read(frame) {
 		if (!frame || typeof frame !== 'object') return
 		if (Array.isArray(frame)) { for (const item of frame) read(item); return }
+		if (frame.type === 'batch' && Array.isArray(frame.events)) {
+			read(frameEvents(frame))
+			return
+		}
 		if (typeof frame.you === 'string' && Array.isArray(frame.states)) {
 			record.ownKey = frame.you
 			record.snapshotSize = frame.states.length
@@ -42,9 +47,16 @@ export function watchArena(page) {
 				let frame
 				try { frame = JSON.parse(payload) } catch { return }
 				if (frame.type === 'wire-id') topicIds.set(frame.id, frame.topic)
+				if (frame.type === 'wire-id-batch' && Array.isArray(frame.m)) {
+					for (const id of frame.r ?? []) topicIds.delete(id)
+					for (const [suffix, id] of frame.m) topicIds.set(id, (frame.p ?? '') + suffix)
+				}
+				if (frame.type === 'wire-id-retire') for (const id of frame.ids ?? []) topicIds.delete(id)
 				read(frame)
 				return
 			}
+			// Clock-sync pongs carry no topic data.
+			if (payload[0] === 0x05 && payload.length === 17) return
 			const frame = parseBinaryFrame(payload)
 			if (!frame) { record.decodeErrors++; return }
 			const topic = topicIds.get(frame.topicId)

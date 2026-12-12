@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
+import { frameEvents } from './wire-frames.js'
 import {
 	attach,
 	detach,
@@ -22,7 +23,7 @@ function captureCreatedFrames(page) {
 		if (typeof payload !== 'string') return
 		let frame
 		try { frame = JSON.parse(payload) } catch { return }
-		const events = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+		const events = frameEvents(frame)
 		const ids = events.filter(event => event?.event === 'created' && event.topic?.endsWith('demos:phases:feed'))
 			.map(event => event.data.id.slice(0, 8))
 		if (ids.length > 0) frames.push(ids)

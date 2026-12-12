@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
 const INSTANCE_B = assertSafeE2ETarget(process.env.INSTANCE_B || 'http://localhost:3092').href.replace(/\/$/, '')
@@ -58,7 +59,7 @@ function captureFastFrames(page) {
 		if (typeof payload !== 'string') return
 		let frame
 		try { frame = JSON.parse(payload) } catch { return }
-		const events = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+		const events = frameEvents(frame)
 		for (const event of events) {
 			if (typeof event?.topic === 'string' && event.topic.endsWith('demos:fromseq:events:fast') && event.event === 'created') {
 				frames.push({ seq: event.seq, dataSeq: event.data?.seq })
@@ -244,7 +245,7 @@ test.describe('cluster: /demos/from-seq', () => {
 			if (typeof payload !== 'string') return
 			let frame
 			try { frame = JSON.parse(payload) } catch { return }
-			const events = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+			const events = frameEvents(frame)
 			for (const event of events) {
 				if (event?.topic === '@t/acme/demos:fromseq:events' && event.event === 'created') ticks++
 			}

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 import { confirmSaleReset, openSale } from './flash-sales-helpers.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 const PRODUCTS = [
 	{ id: 'phone', name: 'Wireless earbuds', original: 99, sale: 29, stock: 5 },
@@ -141,7 +142,7 @@ test.describe('/demos/flash-sales', () => {
 				const message = JSON.parse(frame)
 				const batched = message.type === 'batch' && Array.isArray(message.events)
 				const deliver = []
-				for (const event of batched ? message.events : [message]) {
+				for (const event of frameEvents(message)) {
 					if (event.topic === 'demos:flash-sales:sales' && event.event === 'created') {
 						heldSale = () => socket.send(JSON.stringify(event))
 						continue

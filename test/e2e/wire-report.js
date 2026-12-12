@@ -1,3 +1,5 @@
+import { frameEvents } from './wire-frames.js';
+
 /**
  * The subscription half of the wire: what a page asked for, and what came back.
  *
@@ -166,6 +168,12 @@ export function applyWireFrame(record, direction, msg, at) {
 		}
 		return;
 	}
+	if (msg.type === 'batch' && Array.isArray(msg.events)) {
+		record.controls.set('batch', (record.controls.get('batch') ?? 0) + 1);
+		// A shared __rpc topic belongs to the items, not the envelope.
+		for (const event of frameEvents(msg)) applyWireFrame(record, direction, event, at);
+		return;
+	}
 	if (msg.topic === '__rpc') {
 		if (msg.event === '__batch') for (const result of msg.data?.batch ?? []) applyReply(record, result, at);
 		// The stream's early attach installs its topic listener while the loader
@@ -175,15 +183,6 @@ export function applyWireFrame(record, direction, msg, at) {
 	}
 	if (typeof msg.type === 'string') {
 		record.controls.set(msg.type, (record.controls.get(msg.type) ?? 0) + 1);
-		// The envelope live updates travel in. Counted as the control frame it
-		// is AND unwrapped, since the topics inside are the only evidence that
-		// a subscription is still delivering after its initial payload.
-		if (msg.type === 'batch' && Array.isArray(msg.events)) {
-			for (const event of msg.events) {
-				if (typeof event?.topic === 'string') countDelivery(record, event.topic, at, event.data);
-			}
-			return;
-		}
 		// A denial, a protocol error or a shed message explains a missing
 		// subscription outright, so those are kept verbatim rather than reduced
 		// to a count like the routine control traffic.

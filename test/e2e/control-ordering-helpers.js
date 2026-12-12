@@ -42,7 +42,10 @@ export function controlOrderingTests({ cluster = false } = {}) {
 								if (!evt.isTrusted || !state.armed || state.delivered || typeof evt.data !== 'string') return
 								let frame
 								try { frame = JSON.parse(evt.data) } catch { return }
-								const events = frame?.type === 'batch' ? frame.events : [frame]
+								// A batch may name its items' shared topic and event once, on itself.
+								const events = frame?.type === 'batch' && Array.isArray(frame.events)
+									? frame.events.map(e => ({ topic: frame.topic, event: frame.event, ...e }))
+									: [frame]
 								if (!Array.isArray(events) || !events.some(e => e?.topic === topic && [older, newer].includes(e.data?.[field]))) return
 								const deliver = []
 								for (const e of events) {

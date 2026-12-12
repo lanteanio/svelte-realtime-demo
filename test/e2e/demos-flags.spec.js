@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 // Exhaustive human-like coverage for /demos/flags - two live.flag values
 // (banner {enabled, text}, dark-launch {enabled, rolloutPct}) set through
@@ -143,7 +144,7 @@ test.describe('/demos/flags', () => {
 			})
 			server.onMessage((message) => {
 				const frame = parse(message)
-				const events = frame?.type === 'batch' ? frame.events : [frame]
+				const events = frameEvents(frame)
 				const previous = events.find((event) => event?.topic === topic
 					&& event.data?.enabled === false && event.data.text === text)
 				if (!previous) return ws.send(message)
@@ -161,7 +162,10 @@ test.describe('/demos/flags', () => {
 						if (typeof data !== 'string') return
 						try {
 							const frame = JSON.parse(data)
-							const events = frame?.type === 'batch' ? frame.events : [frame]
+							// A batch may name its items' shared topic and event once, on itself.
+							const events = frame?.type === 'batch' && Array.isArray(frame.events)
+								? frame.events.map((event) => ({ topic: frame.topic, event: frame.event, ...event }))
+								: [frame]
 							if (events.some((event) => event?.topic === topic && event.data?.text === text && event.data.enabled === false)) {
 								requestAnimationFrame(() => { document.documentElement.dataset.textConfirmation = 'received' })
 							}

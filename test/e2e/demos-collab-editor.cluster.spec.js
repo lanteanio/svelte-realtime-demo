@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 // Cross-replica proof for /demos/collab-editor. The two browser contexts are
 // pinned to different app instances sharing Redis. This exercises the two
@@ -39,6 +40,7 @@ function parseWsEnvelopes(payload) {
 	let frame
 	try { frame = JSON.parse(payload) } catch { return [] }
 	if (!frame || typeof frame !== 'object') return []
+	if (frame.type === 'batch') return frameEvents(frame)
 	if (Array.isArray(frame.events)) return frame.events
 	if (Array.isArray(frame.batch)) return frame.batch
 	return [frame]

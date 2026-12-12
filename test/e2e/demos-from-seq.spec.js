@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { openTouchPage } from './helpers.js'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -32,7 +33,7 @@ function captureFastWire(page) {
 		})
 		ws.on('framereceived', ({ payload }) => {
 			const frame = parseFrame(payload)
-			const envelopes = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+			const envelopes = frameEvents(frame)
 			for (const envelope of envelopes) {
 				if (envelope?.topic === '__rpc') {
 					const results = envelope.event === '__batch' && Array.isArray(envelope.data?.batch)
@@ -363,7 +364,7 @@ test.describe('/demos/from-seq', () => {
 		const created = []
 		page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
 			const frame = parseFrame(payload)
-			const envelopes = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+			const envelopes = frameEvents(frame)
 			for (const envelope of envelopes) if (envelope?.event === 'created' && typeof envelope.topic === 'string') created.push(envelope.topic)
 		}))
 		await page.goto('/demos/tenants')
