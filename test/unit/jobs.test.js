@@ -175,6 +175,8 @@ test('an uncertain submission stays recoverable and a post-commit refresh failur
 	}
 	failure = 'TASK_ENQUEUE_CONFLICT'
 	await assert.rejects(module.enqueueJob(visitor, args), { code: 'CONFLICT' })
+	failure = 'TASK_ENQUEUE_CAPACITY'
+	await assert.rejects(module.enqueueJob(visitor, args), { code: 'FULL', message: 'The job queue is full. Try again in a few minutes.' })
 	failure = 'expired-permit'
 	await assert.rejects(module.enqueueJob(visitor, args), { code: 'UNAVAILABLE' })
 	failure = ''

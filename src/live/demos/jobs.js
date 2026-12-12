@@ -235,6 +235,8 @@ export const enqueueJob = live(async (ctx, args) => {
 			throw new LiveError('UNAVAILABLE', 'Job submission capacity changed. Retry the same submission.')
 		}
 		if (error?.code === 'TASK_ENQUEUE_CONFLICT') throw new LiveError('CONFLICT', 'This submission key already belongs to different job settings.')
+		// The runner's own pending limits refused the insert; nothing was queued.
+		if (error?.code === 'TASK_ENQUEUE_CAPACITY') throw new LiveError('FULL', 'The job queue is full. Try again in a few minutes.')
 		if (error?.code === 'TASK_ENQUEUE_OUTCOME_UNKNOWN' || error?.code === 'TASK_ENQUEUE_UNSETTLED') {
 			throw new LiveError('ENQUEUE_UNCONFIRMED', 'Check the receipt or retry with the same submission key.')
 		}
