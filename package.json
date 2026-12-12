@@ -12,7 +12,7 @@
 		"preview": "vite preview",
 		"start": "node --env-file=.env build",
 		"prepare": "node scripts/sync.mjs || echo ''",
-		"migrate": "node scripts/migrate.mjs",
+		"migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
 		"check:deps": "npm audit --audit-level=high",
 		"check:syntax": "node scripts/check-js.mjs",
 		"check:crons": "node scripts/check-cron-registration.mjs",
