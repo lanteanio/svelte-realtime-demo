@@ -440,6 +440,11 @@ not edit the file or run another deployment during rollout. Avoid scaling
 through Compose directly. It bypasses the migration and smoke checks, and
 deployments made before this script saved the tag can revert to `:local`.
 
+With a symlinked `.env`, custom `COMPOSE_ENV_FILES` or disabled env-file
+loading, deployment leaves your configuration untouched. Save the printed
+`export APP_IMAGE=... APP_REPLICAS=...` values in your Compose environment
+and apply them in each new shell before using Compose or deploying again.
+
 ### Deployment recovery
 
 An automatic rollback leaves the checkout at the failed revision and keeps

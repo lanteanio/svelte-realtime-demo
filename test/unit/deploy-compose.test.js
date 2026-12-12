@@ -13,8 +13,9 @@ const record = `printf '%s\\t' "$@" >> "$PWD/commands.log"
 printf '\\n' >> "$PWD/commands.log"
 `
 
-for (const mode of ['success', 'smoke failure', 'health timeout', 'jobs schema refused', 'old trace writer']) {
+for (const mode of ['success', 'custom env', 'smoke failure', 'health timeout', 'jobs schema refused', 'old trace writer']) {
 	test(`deployment selects checked Compose files through ${mode}`, async () => {
+		const success = mode === 'success' || mode === 'custom env'
 		const fixture = await mkdtemp(join(tmpdir(), 'deploy-compose-'))
 		try {
 			await mkdir(join(fixture, 'scripts'))
@@ -61,6 +62,7 @@ fi
 				cwd: fixture, encoding: 'utf8', timeout: 60_000,
 				env: {
 					...process.env, COMPOSE_FILE: 'ambient.yml', DEPLOY_BASE_URL: 'https://example.test', APP_REPLICAS: '1',
+					COMPOSE_ENV_FILES: mode === 'custom env' ? 'deployment.env' : '', COMPOSE_DISABLE_ENV_FILE: '0',
 					DEPLOY_TIMEOUT_SECONDS: mode === 'health timeout' ? '0' : '3',
 					FAIL_SMOKE: mode === 'smoke failure' ? '1' : '0',
 					KEEP_OLD_TRACE_WRITER: mode === 'old trace writer' ? '1' : '0',
@@ -68,7 +70,8 @@ fi
 				}
 			})
 			assert.equal(run.error, undefined)
-			assert.equal(run.status, mode === 'success' ? 0 : 1, run.stdout + run.stderr)
+			assert.equal(run.status, success ? 0 : 1, run.stdout + run.stderr)
+			if (mode === 'custom env') assert.match(run.stderr, /export APP_IMAGE=svelte-realtime-demo-app:new-revision APP_REPLICAS=1/)
 			const savedEnv = await readFile(join(fixture, '.env'), 'utf8')
 			if (mode === 'success') {
 				assert.deepEqual({ ...parseEnv(savedEnv) }, {
@@ -85,7 +88,7 @@ fi
 			const beginTraces = compose.findIndex(args => args.includes('--begin-rollout'))
 			const finishTraces = compose.findIndex(args => args.includes('--after-drain'))
 			if (mode !== 'jobs schema refused') assert.ok(schemaCheck < beginTraces && beginTraces < firstUp)
-			if (mode === 'success') assert.ok(finishTraces > firstUp)
+			if (success) assert.ok(finishTraces > firstUp)
 			else assert.equal(finishTraces, -1)
 			assert.ok(migrate >= 0 && schemaCheck > migrate, 'the jobs schema check follows the migrations')
 			if (mode === 'jobs schema refused') {
@@ -106,10 +109,10 @@ fi
 					? ['docker-compose.yml', 'docker-compose.rollback.yml']
 					: ['docker-compose.yml'], args.join(' '))
 			}
-			assert.equal(rollouts, mode === 'success' ? 1 : 2)
+			assert.equal(rollouts, success ? 1 : 2)
 			for (const command of ['build', 'run', 'up']) assert.ok(compose.some(args => args.includes(command)), command)
-			assert.equal(compose.some(args => args.includes('docker-compose.rollback.yml')), mode !== 'success')
-			if (mode === 'success') assert.ok(compose.some(args => args.includes('logs')))
+			assert.equal(compose.some(args => args.includes('docker-compose.rollback.yml')), !success)
+			if (success) assert.ok(compose.some(args => args.includes('logs')))
 			if (mode === 'smoke failure') {
 				assert.ok(compose.some(args => args.includes('docker-compose.rollback.yml') && args.includes('app=2')))
 				assert.ok(compose.some(args => args.includes('docker-compose.rollback.yml') && args.includes('ps')))

@@ -7,12 +7,6 @@ cd "$(dirname "$0")/.."
 DEPLOY_TIMEOUT_SECONDS=${DEPLOY_TIMEOUT_SECONDS:-180}
 DEPLOY_BASE_URL=${DEPLOY_BASE_URL:-}
 
-# Keep the rollout settings in the same file that ordinary Compose commands read.
-if [ -L .env ] || { [ -e .env ] && [ ! -f .env ]; } || [ -n "${COMPOSE_ENV_FILES:-}" ] || [ -n "${COMPOSE_DISABLE_ENV_FILE:-}" ]; then
-	echo "ERROR: deploy needs a regular project .env and default Compose env loading." >&2
-	exit 1
-fi
-
 if [ -z "${APP_REPLICAS:-}" ]; then
 	unset APP_REPLICAS
 	APP_REPLICAS=$(docker compose -f docker-compose.yml config --environment | sed -n 's/^APP_REPLICAS=//p')
@@ -25,7 +19,14 @@ fi
 
 save_rollout() (
 	umask 077
-	local tmp
+	local tmp disabled=${COMPOSE_DISABLE_ENV_FILE:-false}
+	# Don't replace links, shared secrets or an unrelated project env file.
+	if [ -L .env ] || { [ -e .env ] && [ ! -f .env ]; } || [ -n "${COMPOSE_ENV_FILES:-}" ] ||
+		[[ "${disabled,,}" != false && "$disabled" != 0 ]]; then
+		echo "Custom environment: save these settings in your Compose environment before running Compose again:" >&2
+		printf 'export APP_IMAGE=%q APP_REPLICAS=%q\n' "$new_image" "$APP_REPLICAS" >&2
+		return
+	fi
 	tmp=$(mktemp .env.deploy.XXXXXXXX)
 	trap 'rm -f -- "$tmp"' EXIT
 	if [ -f .env ]; then
