@@ -52,12 +52,12 @@ test('edit result preserves a newer buffered position and dirty generation', () 
 	assert.equal(entry.dirty, true)
 })
 
-test('batch wins when no move races the captured generation', () => {
+test('a committed batch without a racing move needs no later position write', () => {
 	const entry = { note: { note_id: 'n1', x: 500, y: 400 }, version: 4, dirty: false }
 	reconcileBatchPosition(entry, 4, { note_id: 'n1', x: 40, y: 40 })
 	assert.deepEqual(entry.note, { note_id: 'n1', x: 40, y: 40 })
 	assert.equal(entry.version, 5)
-	assert.equal(entry.dirty, true)
+	assert.equal(entry.dirty, false)
 })
 
 test('move after a batch snapshot wins and remains durable', () => {

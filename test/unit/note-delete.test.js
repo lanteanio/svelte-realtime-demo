@@ -5,6 +5,7 @@ import { parseAst } from 'vite'
 import { loadBoardDatabase } from '../helpers/board-database.js'
 import { BOARD_LIMITS, BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
+import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '../../src/lib/server/note-buffer.js'
 import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
 import { publishNoteRow, publishToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
@@ -72,9 +73,7 @@ async function handlers(overrides = {}) {
 			activity: (id) => `activity:${id}`,
 			settings: (id) => `settings:${id}`
 		},
-		acknowledgeNoteFlush: (entry, version, fresh) => { entry.note = { ...fresh, x: entry.note.x, y: entry.note.y }; if (entry.version === version) entry.dirty = false },
-		mergeNoteMutation: (entry, fresh) => { entry.note = { ...fresh, x: entry.note.x, y: entry.note.y } },
-		reconcileBatchPosition: () => {}, cascadeColumns: () => [], shuffleGrid,
+		acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition, cascadeColumns: () => [], shuffleGrid,
 		activityEvent: () => ({}),
 		setInterval: (callback) => { flush = callback; return { unref() {} } }, clearInterval: () => {}
 	}
@@ -380,6 +379,30 @@ test('a locked flush publishes fresh row fields with a newer local position', as
 	assert.ok(recovered.every(call => call.data.x === 500 && call.data.y === 360))
 })
 
+test('an edit after a remote arrangement publishes the latest stored position', async () => {
+	const h = await handlers()
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	await h.flush()
+	Object.assign(h.current(), { x: 95, y: 80 })
+	const edited = await h.module.editNote(h.ctx, 'board', 'note', { content: 'new' })
+	assert.deepEqual([edited.x, edited.y], [95, 80])
+	const row = h.calls.published.filter(([topic]) => topic === 'notes:board').at(-1)[2]
+	assert.deepEqual([row.x, row.y], [95, 80])
+})
+
+test('an arrangement preserves a move arriving during its initial position flush', async () => {
+	const h = await handlers({ dbBatchUpdateNotes: async updates => updates })
+	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
+	h.onUpdate(() => h.module.moveNote(h.ctx, 'board', 'note', 500, 360))
+	const [reply] = await h.module.tidyNotes(h.ctx, 'board')
+	assert.deepEqual([reply.x, reply.y], [500, 360])
+	h.onUpdate(null)
+	h.calls.deliveries.length = 0
+	await h.flush()
+	assert.deepEqual(h.calls.writes.at(-1).fields, { x: 500, y: 360 })
+	assert.equal(h.calls.deliveries.filter(call => call.topic === 'notes:board').length, 3)
+})
+
 test('deletion waits for an in-flight position write before snapshotting', async () => {
 	const h = await handlers()
 	/** @type {() => void} */
@@ -610,9 +633,10 @@ test('memory queues same-board writers through failed delivery while other board
 
 test('a memory arrangement flushes dirty coordinates without reacquiring its own lock', { timeout: 5000 }, async () => {
 	const { withBoardNoteLock } = await loadBoardDatabase()
-	const h = await handlers({ withBoardNoteLock, dbBatchUpdateNotes: async updates => updates, reconcileBatchPosition: (_entry, _version, fresh) => fresh })
+	const h = await handlers({ withBoardNoteLock, dbBatchUpdateNotes: async updates => updates })
 	await h.module.moveNote(h.ctx, 'board', 'note', 120, 240)
 	await h.module.shuffleNotes(h.ctx, 'board')
+	await h.flush()
 	assert.deepEqual(h.calls.writes, [{ boardId: 'board', fields: { x: 120, y: 240 } }])
 })
 

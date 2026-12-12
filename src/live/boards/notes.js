@@ -269,7 +269,7 @@ async function _flushNoteCache(boardEntries = null, client = null, afterCommit =
 					boardNoteSnapshots.invalidate(boardId)
 					if (entry.ctx) {
 						const publisher = entry.ctx
-						entry.ctx = null
+						if (!entry.dirty) entry.ctx = null
 						return publishNoteRow(publisher, TOPICS.notes(boardId), 'updated', entry.note)
 					}
 				})
@@ -334,15 +334,14 @@ async function arrangementNotes(boardId, client, afterCommit) {
 	const entries = new Map()
 	for (const note of notes) {
 		const entry = boardEntries.get(note.note_id)
-		if (entry) entries.set(note.note_id, entry)
+		if (entry) {
+			entries.set(note.note_id, entry)
+			versions.set(note.note_id, entry.version)
+		}
 	}
 	if (!entries.size) return { allNotes: notes, versions }
 	// Restrict this public operation to the visible notes on its own board.
 	await _flushNoteCache(entries, client, afterCommit)
-	for (const id of entries.keys()) {
-		const current = _getCachedNote(boardId, id)
-		if (current) versions.set(id, current.version)
-	}
 	return { allNotes: await listNotes(boardId, client), versions }
 }
 
