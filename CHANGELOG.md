@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The [deployment guide](docs/deployment.md) covers image recovery, replica counts and custom environment files.
 - The [host guide](docs/operations.md) covers timed firewall rollback, backup restoration and maintenance checks.
 - The [board traffic check](FEATURE-QUALITY.md#board-traffic-during-sustained-movement) exercises shared edits, presence and cursor delivery for three minutes.
+- The [shared document test](FEATURE-QUALITY.md#shared-editor-and-kanban-traffic) checks edit delivery and traffic across replicas for two minutes.
 
 ### Changed
 

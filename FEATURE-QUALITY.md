@@ -68,3 +68,16 @@ The `BOARD_TRAFFIC` log counts application WebSocket payloads in both directions
 | Received | Under 128 | Under 6 KiB |
 
 The browser coalesces moves to one position per repaint. The server groups pending positions by topic and clips them to each viewport. The visible set can include the sender's own position, which the overlay filters out. This keeps one shared update format for recipients with overlapping views. Two movers can land in separate flushes, so the receive budget allows two frames per step plus control traffic.
+
+## Shared editor and Kanban traffic
+
+The [shared document test](test/e2e/shared-documents.cluster.spec.js) opens both examples on two isolated replicas. Every four seconds a visitor changes the text and renames a card. The next visitor takes over after both editor panels and the card agree on both replicas. Over 32 turns each visitor writes through both editor panels. All four sockets must stay open.
+
+The `DOCUMENT_TRAFFIC` log measures application payloads after initial sync. Each pair of turns gives each visitor one local and one remote edit per example. Limits below are averages per pair for short edits, including control traffic. The editor carries extra presence updates for the two selection modes.
+
+| Per browser and pair of turns | Frames sent | Payload sent | Frames received | Payload received |
+|---|---:|---:|---:|---:|
+| Editor | 6 | 1 KiB | 10 | 2 KiB |
+| Kanban | 3 | 1 KiB | 3 | 1 KiB |
+
+The document client submits edits through the update RPC. The test counts JSON update calls and binary sends separately and requires binary changes from the peer. Socket replacements, missing edits and budget overruns fail the test. The report stores counts and sizes only.

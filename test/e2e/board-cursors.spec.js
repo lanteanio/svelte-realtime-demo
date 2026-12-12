@@ -1,8 +1,14 @@
+import { traffic } from './traffic.js';
 import { expect, test } from '@playwright/test';
-import { createBoard, isAppWebSocket, waitForBoardReady } from './helpers.js';
+import { createBoard, waitForBoardReady } from './helpers.js';
 import { boardNotes, createNoteAt, editNote, expectOnline } from './board-helpers.js';
 import { expectCursorAt, expectNoCursorAt, keepPointingUntilSeen, pointAt } from './cursor-helpers.js';
 import { frameEvents } from './wire-frames.js';
+
+// Recording a separate screenshot and DOM snapshot for each mouse step
+// can leave thousands of resources to zip during context.close(). Keep
+// the action trace, failure screenshots and video for both browsers.
+test.use({ trace: { mode: 'retain-on-failure', screenshots: false, snapshots: false } });
 
 // Two visitors with separate identities on one fresh board, so each one is
 // the other's remote cursor and nothing else is drawn on either overlay.
@@ -11,7 +17,7 @@ async function openPair(browser, observe = false) {
 	const ctxB = await browser.newContext();
 	const a = await ctxA.newPage();
 	const b = await ctxB.newPage();
-	const meters = observe ? [traffic(a), traffic(b)] : [];
+	const meters = observe ? [traffic(a, carriesPosition), traffic(b, carriesPosition)] : [];
 	const path = await createBoard(a, `Cursors ${Date.now()}`);
 	await waitForBoardReady(a);
 	await b.goto(path);
@@ -29,36 +35,6 @@ function carriesPosition(text) {
 		(item?.topic?.startsWith?.('__cursor:') && ['update', 'bulk'].includes(item.event)));
 }
 
-// Measure WebSocket payloads as delivered to the browser. Keep only counters,
-// never the messages. Install before navigation so no socket is missed.
-function traffic(page) {
-	const empty = () => ({ frames: 0, bytes: 0, binary: 0, largest: 0, cursorText: 0 });
-	let sent = empty();
-	let received = empty();
-	let opened = 0;
-	function count(total, payload) {
-		const size = Buffer.byteLength(payload);
-		total.frames++;
-		total.bytes += size;
-		total.largest = Math.max(total.largest, size);
-		if (Buffer.isBuffer(payload)) total.binary++;
-		else if (carriesPosition(payload)) total.cursorText++;
-	}
-	page.on('websocket', (ws) => {
-		if (!isAppWebSocket(ws)) return;
-		opened++;
-		ws.on('framesent', ({ payload }) => count(sent, payload));
-		ws.on('framereceived', ({ payload }) => count(received, payload));
-	});
-	return () => {
-		const sample = { sent, received, opened };
-		sent = empty();
-		received = empty();
-		opened = 0;
-		return sample;
-	};
-}
-
 // Two pointers, two steps per move. The browser may coalesce pointer events
 // or deliver fewer steps on a busy runner. Scale the totals to 60 input steps
 // per second per peer so a slow machine cannot hide duplicate sends or a
@@ -68,7 +44,7 @@ function expectTraffic({ sent, received, opened }, seconds, steps) {
 	for (const [direction, sample] of Object.entries({ sent, received })) {
 		const outbound = direction === 'sent';
 		expect(sample.binary / seconds, direction + ' binary frames/s').toBeGreaterThan(5);
-		expect(sample.cursorText, direction + ' JSON cursor frames').toBe(0);
+		expect(sample.textUpdates, direction + ' JSON cursor frames').toBe(0);
 		expect(sample.frames * 60 / steps, direction + ' frames/s at 60 Hz').toBeLessThan(outbound ? 64 : 128);
 		expect(sample.bytes * 60 / steps, direction + ' bytes/s at 60 Hz').toBeLessThan(outbound ? 2048 : 6144);
 	}
@@ -205,7 +181,7 @@ test.describe('Board cursors', () => {
 			await checkBoth('Finish');
 			for (const sample of turns) {
 				expect(sample.opened, 'stable socket across all turns').toBe(0);
-				expect(sample.sent.cursorText + sample.received.cursorText, 'binary movement during edits').toBe(0);
+				expect(sample.sent.textUpdates + sample.received.textUpdates, 'binary movement during edits').toBe(0);
 			}
 			for (const sample of together) expectTraffic(sample, seconds, moves);
 		} finally {
