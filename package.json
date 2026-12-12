@@ -39,26 +39,25 @@
 		"siblings": "node scripts/siblings.mjs"
 	},
 	"devDependencies": {
-		"@playwright/test": "^1.58.2",
-		"@sveltejs/kit": "3.5.0",
+		"@playwright/test": "^1.66.0",
+		"@sveltejs/kit": "3.5.2",
 		"@sveltejs/vite-plugin-svelte": "7.3.3",
-		"@tailwindcss/vite": "^4.1.0",
-		"@types/node": "^22.19.0",
-		"daisyui": "^5.0.0",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/node": "^22.20.8",
+		"daisyui": "^5.8.3",
 		"svelte": "5.60.2",
-		"svelte-check": "^4.3.4",
-		"tailwindcss": "^4.1.0",
+		"svelte-check": "^4.8.0",
+		"tailwindcss": "^4.3.5",
 		"typescript": "6.0.3",
-		"undici": "^8.12.2",
-		"vite": "8.4.1",
-		"ws": "^8.23.0"
+		"undici": "^8.14.1",
+		"vite": "8.4.2",
+		"ws": "^8.23.2"
 	},
 	"dependencies": {
-		"lucide-svelte": "^0.577.0",
-		"pg": "^8.16.2",
-		"svelte-adapter-uws": "0.6.0-next.97",
-		"svelte-adapter-uws-extensions": "0.6.0-next.65",
-		"svelte-realtime": "0.6.0-next.92",
-		"uWebSockets.js": "https://github.com/uNetworking/uWebSockets.js/archive/refs/tags/v20.69.0.tar.gz"
+		"@lucide/svelte": "^1.91.0",
+		"pg": "^8.23.1",
+		"svelte-adapter-uws": "0.6.0-next.99",
+		"svelte-adapter-uws-extensions": "0.6.0-next.66",
+		"svelte-realtime": "0.6.0-next.93"
 	}
 }

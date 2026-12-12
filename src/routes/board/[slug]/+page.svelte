@@ -19,7 +19,7 @@
 	import { tick, untrack } from 'svelte'
 	import { SvelteMap } from 'svelte/reactivity'
 	import { notes, noteMoves, createNote, moveNote, finishNoteMove, editNote, deleteNote, pendingNoteDeletions, undoNoteDeletion, focusNote, tidyNotes, rearrangeNotes, shuffleNotes, groupByAuthor } from '$live/boards/notes'
-	import { Layers, LayoutGrid, Shuffle, Users, Sparkles, X } from 'lucide-svelte'
+	import { Layers, LayoutGrid, Shuffle, Users, Sparkles, X } from '@lucide/svelte'
 	import { activity } from '$live/boards/activity'
 	import { settings, updateSettings } from '$live/boards/settings'
 	import { participateBoard } from '$live/boards/cursors'

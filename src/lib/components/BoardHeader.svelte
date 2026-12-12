@@ -10,7 +10,7 @@
 <script>
 	import CountdownTimer from './CountdownTimer.svelte'
 	import { boardTitle } from '$lib/board-title'
-	import { Clock, Pencil, Plus } from 'lucide-svelte'
+	import { Clock, Pencil, Plus } from '@lucide/svelte'
 
 	let { settings, onUpdate, children, onAddNote } = $props()
 	let editingTitle = $state(false)

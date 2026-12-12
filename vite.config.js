@@ -39,7 +39,7 @@ export default defineConfig({
 			'svelte-adapter-uws/plugins/presence/client',
 			'svelte-adapter-uws/plugins/cursor/client',
 			'svelte-realtime/client',
-			'lucide-svelte'
+			'@lucide/svelte'
 		]
 	},
 	// Explicit `sourcemap: false` so a future config drift cannot ship

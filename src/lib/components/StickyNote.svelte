@@ -15,7 +15,7 @@
 -->
 <script>
 	import { onDestroy, tick } from 'svelte'
-	import { Palette, X } from 'lucide-svelte'
+	import { Palette, X } from '@lucide/svelte'
 	let { note, x = note.x, y = note.y, zIndex = 1, visible = true, movingRemotely = false, onMove, onMoveEnd, onEdit, onDelete, onFocus } = $props()
 	let dragging = $state(false)
 	let editing = $state(false)
