@@ -15,7 +15,7 @@ import os from 'node:os'
 import { createMessage, LiveError, live, pushHooks, unsubscribe as realtimeUnsubscribe, configureCron, realtime, configureAlarm, configureForget, configureWebhooks } from 'svelte-realtime/server'
 import { wirePublishRateMetrics, connectionMetricsHook } from 'svelte-adapter-uws-extensions/prometheus'
 import { createForgetStore } from 'svelte-adapter-uws-extensions/forget-store'
-import { isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS } from '$lib/server/redis-breakers'
+import { isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS, storageSnapshot } from '$lib/server/redis-breakers'
 import {
 	activateRedisInfrastructure,
 	destroyRedisCoordinators,
@@ -514,6 +514,7 @@ export function open(ws, ctx) {
 	// never receives the storage notices. Required
 	// as of `svelte-adapter-uws-extensions@0.5.0-next.13`.
 	bestEffort('Redis bus open hook', () => bus.hooks.open(ws, ctx), ws)
+	ws.send(storageSnapshot())
 	bestEffort('gallery presence open hook', () => galleryPresence.open(ws), ws)
 	// Register the connection in realtime's local push registry (so
 	// live.push routes via platform.request) and in the cluster registry

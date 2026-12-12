@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { degradationPolicy, REDIS_BREAKER_RESET_MS } from '../../src/lib/server/redis-breakers.js'
+import { degradationPolicy, REDIS_BREAKER_RESET_MS, storageSnapshot } from '../../src/lib/server/redis-breakers.js'
 import { orderRpc, resetRpc, serviceNotice, unavailable } from '../../src/lib/service-notice.js'
 
 const initial = { active: false, text: '' }
 const up = { active: false, mitigation: null, recovery: null }
 const down = { active: true, mitigation: null, recovery: null }
+
+test('only a healthy worker resumes checkout when a socket opens', () => {
+	for (const state of /** @type {const} */ (['broken', 'probing'])) {
+		const frame = JSON.parse(storageSnapshot(state))
+		assert.equal(frame.topic, '__realtime')
+		assert.equal(frame.event, 'degraded')
+		assert.deepEqual(frame.data.mitigation.rpcs, [orderRpc, resetRpc])
+	}
+	const restored = JSON.parse(storageSnapshot('healthy'))
+	assert.equal(restored.event, 'recovered')
+	assert.equal(restored.data.recovery.messageKey, 'demo.storage.restored')
+})
 
 test('only an outage starts a retry window and only recovery ends it', () => {
 	const policy = degradationPolicy.onDegraded({ from: 'closed', to: 'open' })

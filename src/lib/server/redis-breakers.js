@@ -52,3 +52,14 @@ export function createSessionBreaker() {
 
 export const realtimeBreaker = createRealtimeBreaker()
 export const sessionBreaker = createSessionBreaker()
+
+// The bus announces transitions. A new socket may have missed either
+// edge, so start it with this worker's current checkout availability.
+export function storageSnapshot(state = realtimeBreaker.state) {
+	const transition = { from: state, to: state }
+	const healthy = state === 'healthy'
+	const data = healthy
+		? degradationPolicy.onRecovered(transition)
+		: degradationPolicy.onDegraded(transition)
+	return JSON.stringify({ topic: '__realtime', event: healthy ? 'recovered' : 'degraded', data })
+}

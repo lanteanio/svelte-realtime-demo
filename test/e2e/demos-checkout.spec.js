@@ -29,6 +29,36 @@ async function open(page) {
 }
 
 test.describe('/demos/checkout idempotency', () => {
+	test('reconnecting to healthy storage ends an outage missed while offline', async ({ page }) => {
+		let first
+		let connections = 0
+		let release
+		const held = new Promise(resolve => { release = resolve })
+		await page.routeWebSocket(/\/ws(\?|$)/, async client => {
+			connections++
+			if (connections === 1) first = client
+			else await held
+			client.connectToServer()
+		})
+		await open(page)
+		const place = page.getByTestId('checkout-place')
+		const notice = page.locator('#service-notice')
+		const down = degradationPolicy.onDegraded({ from: 'healthy', to: 'broken' })
+		first.send(JSON.stringify({ topic: '__realtime', event: 'degraded', data: down }))
+		await expect(place).toBeDisabled()
+		const reason = await notice.textContent()
+		await first.close({ code: 1012 })
+		await expect.poll(() => connections).toBe(2)
+		await expect(place).toBeDisabled()
+		await expect(notice).toHaveText(reason)
+		release()
+		await expect(notice).toHaveText('Shared storage is back. You can use checkout again.')
+		await expect(place).toBeEnabled()
+		await expect(page.getByTestId('checkout-history-row')).toHaveCount(0)
+		await place.click()
+		await expect(page.getByTestId('checkout-history-row')).toHaveCount(1)
+	})
+
 	test('storage notices pause checkout once and preserve focus through recovery', async ({ page }) => {
 		let client
 		const calls = []
