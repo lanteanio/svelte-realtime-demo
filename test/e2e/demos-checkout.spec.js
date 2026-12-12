@@ -223,6 +223,19 @@ test.describe('/demos/checkout idempotency', () => {
 		await expect(page.getByTestId('checkout-history')).toHaveCount(0)
 	})
 
+	test('a client-side navigation cancels a pending confirmation', async ({ page }) => {
+		await open(page)
+		await page.getByTestId('checkout-reset').click()
+		await expect(page.getByRole('dialog')).toBeVisible()
+		await page.evaluate(() => {
+			window.stillMounted = true
+			document.querySelector('a[href="/"]').click()
+		})
+		await page.waitForURL(/\/$/)
+		expect(await page.evaluate(() => window.stillMounted)).toBe(true)
+		await expect(page.getByRole('dialog')).toBeHidden()
+	})
+
 	test('the counter survives a reload (live stream re-fetches from Redis)', async ({ page }) => {
 		await open(page)
 		await confirmAndClick(page.getByTestId('checkout-reset'))

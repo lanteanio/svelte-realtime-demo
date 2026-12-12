@@ -1,4 +1,6 @@
 <script>
+	import { onMount } from 'svelte'
+	import { status } from 'svelte-adapter-uws/client'
 	import { beforeNavigate } from '$app/navigation'
 	import { confirmation } from '$lib/confirm-destructive'
 
@@ -9,6 +11,17 @@
 	}
 
 	beforeNavigate(cancel)
+	onMount(() => {
+		// A replacement connection can represent another visitor. A hidden
+		// tab may merely suspend its existing socket.
+		let previous
+		const unsubscribe = status.subscribe(next => {
+			if (next === 'suspended' || next === previous) return
+			previous = next
+			cancel()
+		})
+		return () => { unsubscribe(); cancel() }
+	})
 	$effect(() => {
 		if ($confirmation) dialog.showModal()
 		else dialog.close()
