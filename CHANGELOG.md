@@ -209,7 +209,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The offline guestbook keeps the composer in place, shows queued and posted counts, and preserves the composed time through replay.
 - The reconnect demos label skipped counter ranges and count replayed events separately from live deliveries.
 - Background tabs explain that live updates may be delayed and clear the message on return.
-- The live connection limit tells refused visitors which capacity was reached and lets the browser retry.
+- The live connection limit tells refused visitors which capacity was reached and lets the browser retry. The admission test now holds the limit through five retries and checks that the tab reconnects within five seconds of a slot opening.
 - Upload accepts multiple files through the labeled picker or drop area and explains how identical content shares a file record.
 - The home sections share a width and intro text size, and the default note colors have a visible label.
 - The board no longer draws your own cursor as a remote cursor. Multiplayer and collaborative editor rosters and peer counts leave out your own connection, and other tabs of the same saved visitor count as you.

@@ -149,6 +149,7 @@ test.describe('shipped WebSocket admission policy', () => {
 	})
 
 	test('shares the source limit, explains refusal and reconnects when a slot opens', async ({ playwright, request, page }) => {
+		test.setTimeout(45_000)
 		const localAddress = '127.0.0.1'
 		const cookie = await visitor(playwright, WORKER_A)
 		const held = []
@@ -161,13 +162,13 @@ test.describe('shipped WebSocket admission policy', () => {
 				expect(batch.map(item => item.status)).toEqual(Array(20).fill(101))
 			}
 			expect(held).toHaveLength(EXPECTED_SOURCE_CONNECTIONS)
-		const [identified, sameIdentity, anonymous] = await Promise.all([held.at(-2), held.at(-4), held.at(-1)].map(socket =>
-			callRpc(socket, 'demos/forget/erasureSubject', [])
-		))
-		expect(identified.id).toBeTruthy()
-		expect(sameIdentity.id).toBe(identified.id)
-		expect(anonymous.id).toBeTruthy()
-		expect(anonymous.id).not.toBe(identified.id)
+			const [identified, sameIdentity, anonymous] = await Promise.all([held.at(-2), held.at(-4), held.at(-1)].map(socket =>
+				callRpc(socket, 'demos/forget/erasureSubject', [])
+			))
+			expect(identified.id).toBeTruthy()
+			expect(sameIdentity.id).toBe(identified.id)
+			expect(anonymous.id).toBeTruthy()
+			expect(anonymous.id).not.toBe(identified.id)
 			const refused = { status: 101, closeCode: 1013, closeReason: 'network_connection_limit' }
 			expect(await attemptUpgrade(WORKER_A, { localAddress, cookie, waitForClose: true })).toMatchObject(refused)
 			expect(await attemptUpgrade(WORKER_A, { localAddress, waitForClose: true })).toMatchObject(refused)
@@ -179,11 +180,23 @@ test.describe('shipped WebSocket admission policy', () => {
 			expect(metrics.status()).toBe(200)
 			expect(await metrics.text()).toMatch(/^ws_source_open_refused_total\s+2$/m)
 
+			// A single refusal cannot reveal reconnect backoff accumulating.
+			// Hold every permit through the initial close and five more attempts.
+			let closed = 0
+			page.on('websocket', socket => {
+				if (new URL(socket.url()).pathname === '/ws') socket.on('close', () => { closed++ })
+			})
 			await page.goto(WORKER_A)
 			const banner = page.getByTestId('network-connection-refused')
 			await expect(banner).toContainText('Your network has reached its live connection limit')
+			await expect.poll(() => closed, { timeout: 24_000, intervals: [100] }).toBeGreaterThanOrEqual(6)
+			await expect(banner).toBeVisible()
+			const afterRetries = await request.get(`${WORKER_A}/metrics`, { headers: token ? { 'x-scrape-token': token } : {} })
+			expect(afterRetries.status()).toBe(200)
+			const count = (await afterRetries.text()).match(/^ws_source_open_refused_total\s+(\d+)$/m)
+			expect(Number(count?.[1])).toBeGreaterThanOrEqual(2 + 6)
 			await closeAll([held.pop()])
-			await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible({ timeout: 8000 })
+			await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible({ timeout: 5000 })
 			await expect(banner).toHaveCount(0)
 			await page.close()
 		} finally {

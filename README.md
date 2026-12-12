@@ -184,7 +184,8 @@ in `ws_source_open_refused_total`. The browser retries automatically.
 Adapter refusals use HTTP `403` for foreign origins, `429` for upgrade rate and
 `503` for capacity. The adapter's metrics registry is separate, so these
 refusals do not appear in `/metrics`. `WS_DEBUG=1` logs these refusals along with
-opens, closes, and subscribes. Enable
+opens, closes, subscriptions and every publish. Use it briefly because a busy
+board or firehose can generate many lines per second. Enable
 tracing to record refusal spans. The local E2E load build under `build-runs/`
 allows higher socket ceilings and disables upgrade rate limiting. The admission
 tier (`npm run test:e2e:admission`) builds with the shipped limits and verifies
@@ -1237,6 +1238,10 @@ The browser suite covers the following areas.
 - Presence-only destroyer (ramp to 10K, find the connection ceiling)
 - Cursor destroyer (ramp with live cursor movement)
 
+The 10K ramp uses a local load build. A deployable build admits at most 80
+live sockets per source per worker. With four replicas, one address reaches
+at most 320 sockets, and fewer if the proxy distributes them unevenly.
+
 ```bash
 # Everyday verification: static checks, unit tests, build, then safe E2E
 npm test
@@ -1330,7 +1335,9 @@ Cold loads in fresh Chromium contexts against a local production build sent 2 to
 
 During a rolling deploy, an upgraded cron leader reads watcher counts from upgraded workers. Leaderboard tabs on older workers may wait for a view update until those workers drain. A leader can also pause a firehose when a remote count expires while its Redis subscription reconnects. A worker that loses the cron lease stops producing events.
 
-HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded visitors share one source bucket and a worker can admit only 80 live sockets total. The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime, including sessions that older replicas confirm during a rolling deploy.
+HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded visitors share one source bucket and a worker can admit only 80 live sockets total. These visitors also compete for the same network budgets for RPCs, session issuance, boards, chat and newsroom publishes.
+
+The `/metrics` endpoint exposes `demo_identity_sessions`, `demo_identity_sessions_unconfirmed`, and `demo_identity_session_issuance_total` by result. Every replica reports the same Redis totals, so aggregate across replicas with `max` or read one replica. Session admission uses single-node Redis 7 scripts without hash tags. Existing 30-day sessions retain that lifetime, including sessions that older replicas confirm during a rolling deploy.
 
 ## Environment variables
 
@@ -1367,7 +1374,7 @@ and still expose the secret to anyone who can read the repository.
 | `FIELD_PERFORMANCE_COLLECTION` | Off | Set to `1` only after approving [collection](#field-performance-collection-and-exports) and the 32-day retention period. |
 | `ALLOWED_ORIGINS` | Unset | Comma-separated full origins for multiple names, including the primary origin. Rebuild the app for WebSocket policy changes. For HTTP Host checks also supply the list at runtime. Compose passes it only as a build argument. |
 | `WS_ALLOW_ORIGINLESS` | Unset | Set to `1` only for clients that need WebSocket access without an Origin header. |
-| `WS_DEBUG` | `0` | Set to `1` for temporary WebSocket diagnostics. Refusal logs can include client addresses. |
+| `WS_DEBUG` | `0` | Set to `1` briefly to log refusals, opens, closes, subscriptions and every publish. Refusal logs can include client addresses. |
 
 ### Deployment and operations
 
