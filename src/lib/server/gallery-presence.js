@@ -259,11 +259,7 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 			const rosterStamp = version + ':' + count
 			if (audiences.recipients.size && rosterStamp !== lastVersion) {
 				const ids = await db.eval(ACTIVE_IDS, 1, online)
-				const roster = []
-				for (let i = 0; i < ids.length; i += 128) {
-					const rows = await db.mget(...ids.slice(i, i + 128).map(profileKey))
-					for (const raw of rows) if (raw !== null) roster.push(JSON.parse(raw))
-				}
+				const roster = await profiles(ids)
 				if (audiences.recipients.size) {
 					lastProfiles = roster
 					lastVersion = rosterStamp
@@ -296,6 +292,15 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 		}
 	}
 
+	async function profiles(ids) {
+		const roster = []
+		for (let i = 0; i < ids.length; i += 128) {
+			const rows = await db.mget(...ids.slice(i, i + 128).map(profileKey))
+			for (const raw of rows) if (raw !== null) roster.push(JSON.parse(raw))
+		}
+		return roster
+	}
+
 	function tick() {
 		return inFlight ??= sample().finally(() => { inFlight = undefined })
 	}
@@ -321,7 +326,7 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 	}
 
 	return {
-		open, close, options, refresh: tick,
+		open, close, options, profiles, refresh: tick,
 		joinBoard(ws, topic) {
 			const held = socketBoards.get(ws)
 			if (!held || held.has(topic) || !/^board:[0-9a-f-]{36}$/i.test(topic)) return

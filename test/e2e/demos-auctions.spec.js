@@ -381,7 +381,7 @@ test.describe('/demos/auctions', () => {
 			await bCard.getByTestId('inbox-card-bid').click()
 
 			const result = a.getByTestId('list-result-text')
-			await expect(result).toContainText('no-sale', { timeout: 10_000 })
+			await expect(result).toHaveText('no-sale (reserve not met)', { timeout: 10_000 })
 
 			const recentRow = a.getByTestId('recent-item').filter({ hasText: item })
 			await expect(recentRow.getByTestId('recent-status')).toHaveText('no-sale')
@@ -416,7 +416,7 @@ test.describe('/demos/auctions', () => {
 			await expect(card).toBeVisible({ timeout: 8_000 })
 			await card.getByTestId('inbox-card-pass').click()
 			await expect(card).toContainText('Passed. Watching the race')
-			await expect(a.getByTestId('list-result-text')).toContainText('no-sale', { timeout: 10_000 })
+			await expect(a.getByTestId('list-result-text')).toHaveText('no-sale (no bids received)', { timeout: 10_000 })
 			await expect(card.getByTestId('inbox-card-outcome')).toHaveText('No sale. No bids were received.')
 			await card.getByTestId('inbox-card-dismiss').click()
 			await expect(b.getByTestId('inbox-empty')).toBeVisible()
@@ -456,7 +456,7 @@ test.describe('/demos/auctions', () => {
 
 			// After ~5s the server's push deadline plus grace fires no-sale.
 			const result = a.getByTestId('list-result-text')
-			await expect(result).toContainText('no-sale', { timeout: 12_000 })
+			await expect(result).toHaveText('no-sale (no bids received)', { timeout: 12_000 })
 
 			const recentRow = a.getByTestId('recent-item').filter({ hasText: item })
 			await expect(recentRow.getByTestId('recent-status')).toHaveText('no-sale')
@@ -479,4 +479,69 @@ test.describe('/demos/auctions', () => {
 			await context.close()
 		}
 	})
+})
+
+async function openBid(seller, bidder, item, duration) {
+	await Promise.all([seller.goto('/demos/auctions'), bidder.goto('/demos/auctions')])
+	await waitForPushReady(seller, bidder)
+	const submit = seller.getByTestId('list-submit')
+	await expect(submit).toHaveText('List lot (1 bidder)', { timeout: 8_000 })
+	await seller.getByTestId('list-item-input').fill(item)
+	await seller.getByTestId('list-duration-input').fill(String(duration))
+	await submit.click()
+	const card = bidder.getByTestId('inbox-card').filter({ hasText: item })
+	await expect(card).toBeVisible()
+	await expect(seller.getByTestId('active-card').filter({ hasText: item })).toContainText('1 bidder')
+	return card
+}
+
+test('reconnecting cannot revive a bid request from the old socket', async ({ browser, page }) => {
+	const bidder = await browser.newPage()
+	try {
+		let disconnect
+		let opened = 0
+		await bidder.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			opened++
+			disconnect = () => Promise.all([socket.close(), server.close()])
+		})
+		const card = await openBid(page, bidder, 'reconnect-' + RUN, 10)
+		await expect(card.getByTestId('inbox-card-bid')).toBeEnabled()
+		await disconnect()
+		await expect.poll(() => opened).toBeGreaterThan(1)
+		await waitForPushReady(bidder)
+		await expect(card).toContainText('Connection changed', { timeout: 1500 })
+		await expect(card.getByTestId('inbox-card-bid')).toHaveCount(0)
+	} finally {
+		await bidder.close()
+	}
+})
+
+test('a dropped reply is never confirmed, even if the bidder clock is slow', async ({ browser, page }) => {
+	const bidder = await browser.newPage()
+	try {
+		let dropped = false
+		await bidder.clock.install({ time: Date.now() - 60_000 })
+		await bidder.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(frame => {
+				if (String(frame).includes('"type":"reply"') && String(frame).includes('"amount":25')) {
+					dropped = true
+					return
+				}
+				server.send(frame)
+			})
+		})
+		const card = await openBid(page, bidder, 'dropped-' + RUN, 4)
+		expect.soft(await card.getByTestId('inbox-card-countdown').textContent()).toMatch(/^[1-4]s left$/)
+		await card.getByTestId('inbox-card-amount').fill('25')
+		await card.getByTestId('inbox-card-bid').click()
+		await expect.poll(() => dropped).toBe(true)
+		await expect.soft(card).toContainText('Waiting for the server', { timeout: 1000 })
+		await expect.soft(card.getByTestId('inbox-card-submitted')).toHaveCount(0, { timeout: 500 })
+		await expect(card.getByTestId('inbox-card-outcome')).toHaveText('Your $25 bid did not reach the server.', { timeout: 10_000 })
+		await expect(page.getByTestId('list-result-text')).toHaveText('no-sale (no bids received)')
+	} finally {
+		await bidder.close()
+	}
 })

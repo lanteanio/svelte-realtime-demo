@@ -46,7 +46,9 @@
 
 	onMount(async () => {
 		try {
-			caps = await myAuctionsState()
+			const state = await myAuctionsState()
+			caps = state
+			if (Number.isFinite(state.serverTime)) serverOffset = state.serverTime - performance.now()
 		} catch {}
 	})
 
@@ -68,11 +70,14 @@
 		return () => off()
 	})
 
-	// --- Wall clock for countdowns ---
-	let nowMs = $state(Date.now())
+	// Redis owns the deadline. Elapse its remaining time on a monotonic
+	// clock so changing the visitor's wall clock cannot reopen bidding.
+	let serverOffset = $state(null)
+	let tickMs = $state(performance.now())
+	const nowMs = $derived(tickMs + (serverOffset ?? (Date.now() - performance.now())))
 	let clockTimer = null
 	onMount(() => {
-		clockTimer = setInterval(() => { nowMs = Date.now() }, 100)
+		clockTimer = setInterval(() => { tickMs = performance.now() }, 100)
 	})
 	onDestroy(() => {
 		if (clockTimer) clearInterval(clockTimer)
@@ -105,9 +110,10 @@
 	 * @property {string} sellerColor
 	 * @property {number} startingPrice
 	 * @property {number} reservePrice
-	 * @property {number} deadlineAt
+	 * @property {number} expiresAt
+	 * @property {string} bidderId
 	 * @property {(reply: any) => void} resolve
-	 * @property {'pending' | 'submitted' | 'passed' | 'won' | 'outbid' | 'no-sale' | 'no-bidders'} state
+	 * @property {'pending' | 'expired' | 'sending' | 'missed' | 'submitted' | 'passed' | 'won' | 'outbid' | 'no-sale' | 'no-bidders'} state
 	 * @property {number | null} myAmount
 	 * @property {number} draftAmount
 	 * @property {object | null} outcome
@@ -125,8 +131,20 @@
 	// visibility before the WS connected, so a fast `live.push` from
 	// the seller could race the bidder's open hook and be dropped.
 	onMount(() => {
+		// Push refs belong to one socket. Even an immediate reconnect with
+		// the same visitor cannot answer an earlier socket's request.
+		const unsubscribe = wsStatus.subscribe(status => {
+			if (status === 'open' || status === 'suspended') return
+			for (const card of inbox) {
+				if (card.state === 'pending') card.state = 'expired'
+			}
+		})
 		unregisterPush = onPush(caps.pushEvent ?? 'demos:auction:bid-request', (data) => {
 			return new Promise((resolve) => {
+				const receivedAt = performance.now()
+				const remaining = data.remainingMs ?? data.durationSec * 1000
+				const localDeadline = serverOffset === null ? Infinity : data.deadlineAt - serverOffset
+				tickMs = receivedAt
 				/** @type {BidCard} */
 				const card = {
 					lotId: data.id,
@@ -135,7 +153,8 @@
 					sellerColor: data.sellerColor,
 					startingPrice: data.startingPrice,
 					reservePrice: data.reservePrice,
-					deadlineAt: data.deadlineAt,
+					expiresAt: Math.min(receivedAt + remaining, localDeadline),
+					bidderId: data.bidderId ?? me?.id,
 					resolve,
 					state: 'pending',
 					myAmount: null,
@@ -146,23 +165,34 @@
 			})
 		})
 		pushHandlerInstalled = true
+		return unsubscribe
 	})
 	onDestroy(() => {
 		unregisterPush?.()
 	})
 
-	// Reactively settle inbox cards once the lot lands in recent results.
+	// Sending a reply gives no receipt. Only a matching bid in the
+	// authoritative active stream or final record confirms delivery.
 	$effect(() => {
 		const recentById = new Map(recentList.map((r) => [r.id, r]))
 		let changed = false
 		const next = inbox.map((card) => {
-			if (card.state === 'won' || card.state === 'outbid' || card.state === 'no-sale' || card.state === 'no-bidders') return card
+			if (card.outcome || card.state === 'expired') return card
 			const final = recentById.get(card.lotId)
-			if (!final) return card
+			const recorded = (final ?? activeLotForCard(card))?.bids.some(
+				bid => bid.bidderId === card.bidderId && bid.amount === card.myAmount
+			)
+			if (!final) {
+				if (card.state !== 'sending' || !recorded) return card
+				changed = true
+				return { ...card, state: 'submitted' }
+			}
 			changed = true
 			let nextState = card.state
-			if (final.status === 'sold') {
-				if (final.winnerId === me?.id) nextState = 'won'
+			if (card.myAmount !== null && !recorded) {
+				nextState = 'missed'
+			} else if (final.status === 'sold') {
+				if (final.winnerId === card.bidderId) nextState = 'won'
 				else nextState = 'outbid'
 			} else if (final.status === 'no-sale') {
 				nextState = 'no-sale'
@@ -186,7 +216,7 @@
 	}
 
 	function submitBid(card, amount) {
-		if (!pushReady || card.state !== 'pending' || Date.now() >= card.deadlineAt) return
+		if (!pushReady || card.state !== 'pending' || performance.now() >= card.expiresAt) return
 		const lot = activeLotForCard(card)
 		const top = lot ? topBid(lot) : null
 		const floor = top ? top.amount + 1 : card.startingPrice
@@ -201,12 +231,9 @@
 			return
 		}
 		card.floorNotice = ''
-		card.resolve({
-			amount,
-			bidderName: me?.name ?? '(unknown)',
-			bidderColor: me?.color ?? '#888888'
-		})
-		inbox = inbox.map((c) => c.lotId === card.lotId ? { ...c, state: 'submitted', myAmount: amount } : c)
+		card.resolve({ amount })
+		card.myAmount = amount
+		card.state = 'sending'
 	}
 
 	function passCard(card) {
@@ -317,6 +344,9 @@
 	function inboxStateLabel(s) {
 		switch (s) {
 			case 'pending':     return 'place your bid'
+			case 'expired':     return 'request expired'
+			case 'sending':     return 'sending bid'
+			case 'missed':      return 'bid not received'
 			case 'submitted':   return 'bid placed, waiting'
 			case 'passed':      return 'passed, waiting'
 			case 'won':         return 'you won'
@@ -330,6 +360,8 @@
 	function inboxStateClass(s) {
 		switch (s) {
 			case 'won':         return 'alert-success'
+			case 'expired':
+			case 'missed':
 			case 'outbid':      return 'alert-warning'
 			case 'no-sale':     return 'alert-warning'
 			case 'no-bidders':  return 'alert-info'
@@ -342,7 +374,7 @@
 	function lastResultLabel(r) {
 		if (!r) return ''
 		if (r.status === 'sold') return `sold to ${r.winnerName} for $${r.soldPrice}`
-		if (r.status === 'no-sale') return 'no-sale (reserve not met)'
+		if (r.status === 'no-sale') return r.bids.length === 0 ? 'no-sale (no bids received)' : 'no-sale (reserve not met)'
 		if (r.status === 'no-bidders') return 'no-bidders (nobody else online)'
 		if (r.status === 'listed') return 'listed - bidding is open'
 		return r.status
@@ -393,7 +425,7 @@
 						{@const lot = activeLotForCard(card)}
 						{@const top = lot ? topBid(lot) : null}
 						{@const liveTop = liveTopForCard(card)}
-						{@const left = secondsLeft(card.deadlineAt)}
+						{@const left = Math.max(0, Math.ceil((card.expiresAt - tickMs) / 1000))}
 						{@const isOver = left === 0}
 						<li class="alert {inboxStateClass(card.state)} flex-col items-stretch gap-2" data-testid="inbox-card">
 							<div class="flex items-center gap-2 flex-wrap">
@@ -452,6 +484,19 @@
 										<span class="text-xs text-warning" data-testid="inbox-card-floor-note">{card.floorNotice}</span>
 									{/if}
 								</form>
+							{:else if card.state === 'sending'}
+								<p class="text-xs" role="status">Waiting for the server to confirm your ${card.myAmount} bid.</p>
+							{:else if card.state === 'expired' || card.state === 'missed'}
+								<div class="flex items-center gap-2">
+									<p class="text-sm flex-1" role="status" data-testid="inbox-card-outcome">
+										{#if card.state === 'expired'}
+											Connection changed. This bid request has expired.
+										{:else}
+											Your ${card.myAmount} bid did not reach the server.
+										{/if}
+									</p>
+									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
+								</div>
 							{:else if card.state === 'submitted'}
 								<p class="text-xs" data-testid="inbox-card-submitted">
 									You bid <strong>${card.myAmount}</strong>. Watching the race for
@@ -679,7 +724,7 @@
 		<p>
 			Server: <code>createAuction(args)</code> publishes the lot, then
 			<code>Promise.allSettled(recipientIds.map((id) =&gt; live.push(&#123; userId: id &#125;, ...)))</code>.
-			Each push that resolves with a valid <code>&#123; amount, bidderName, bidderColor &#125;</code>
+			Each push that resolves with a valid <code>&#123; amount &#125;</code>
 			gets appended to <code>lot.bids</code> and a fresh <code>'updated'</code>
 			event is published immediately, so spectators see the bid waterfall fill in real time.
 		</p>
@@ -688,9 +733,8 @@
 			Promise for each incoming bid request. The recipient's Bid / Pass
 			click resolves the promise with the reply value; the value travels
 			back to the server's awaiting <code>live.push</code> call.
-			The card stays in a "submitted" state and shows the live top bid
-			(reading from the same active-lots stream) until the lot closes
-			and lands in recent results.
+			The card confirms a bid when it appears in the active stream.
+			If the final results omit it, the card reports the missed bid.
 		</p>
 	</aside>
 </div>

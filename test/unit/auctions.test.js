@@ -35,6 +35,7 @@ async function auctionsModule({ listed = true, updated = true, reply = { pass: t
 		LiveError,
 		TOPICS: { demoAuctionsActive: 'active', demoAuctionsRecent: 'recent' },
 		redis,
+		galleryPresence: { profiles: async ids => ids.map(id => ({ id, name: 'Verified bidder', color: '#007788' })) },
 		createAuctionLots: () => lots,
 		publishToEveryScope,
 		AUCTION_LIMITS
@@ -95,6 +96,8 @@ test('a bid updates the persisted lot and a sold run releases its seller slot be
 	const closed = calls.published.at(-1)[2]
 	assert.equal(closed.status, 'sold')
 	assert.equal(closed.winnerId, bidderId)
+	assert.equal(closed.winnerName, 'Verified bidder')
+	assert.equal(closed.winnerColor, '#007788')
 	assert.equal(closed.soldPrice, 40)
 })
 

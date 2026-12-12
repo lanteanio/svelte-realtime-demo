@@ -8,7 +8,7 @@
  * bidder's tab pops a card with the lot info plus a live current top
  * bid (driven by the active-lots stream). They enter an amount and
  * click Bid (or Pass, or just let it time out). The push reply
- * resolves with `{ amount, bidderName, bidderColor }` or
+ * resolves with `{ amount }` or
  * `{ pass: true }`. The server uses `Promise.allSettled` to wait for
  * every reply (or its timeout) by the deadline, then awards the lot
  * to the highest valid bid above the reserve.
@@ -29,7 +29,7 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
-import { redis } from '$lib/server/redis'
+import { galleryPresence, redis } from '$lib/server/redis'
 import { AUCTION_LIMITS, createAuctionLots } from '$lib/server/auction-lots'
 import { publishToEveryScope } from '$lib/server/tenants'
 
@@ -137,6 +137,7 @@ function sanitizeColor(s) {
  * renders caps and the push event name without hard-coding them.
  */
 export const myAuctionsState = live(async () => ({
+	serverTime: await lots().time(),
 	maxItemLen: MAX_ITEM_LEN,
 	maxPrice: MAX_PRICE,
 	minDurationSec: MIN_DURATION_SEC,
@@ -160,23 +161,24 @@ export const myAuctionsState = live(async () => ({
  * Publication can continue after the listing RPC returns. Each change
  * reaches the public gallery and both tenant scopes.
  */
-async function runAuction(ctx, lot, recipientIds) {
+async function runAuction(ctx, lot, recipientIds, bidders) {
 	const { id, startingPrice, reservePrice } = lot
-	const finishAt = performance.now() + lot.durationSec * 1000
-	const timeoutMs = lot.durationSec * 1000 + PUSH_GRACE_MS
-	const payload = publicLot(lot)
+	const remainingMs = Math.max(0, lot.deadlineAt - await lots().time())
+	const finishAt = performance.now() + remainingMs
+	const timeoutMs = remainingMs + PUSH_GRACE_MS
+	const payload = { ...publicLot(lot), remainingMs }
 
 	await Promise.allSettled(recipientIds.map(async (toUserId) => {
 		try {
-			const reply = await live.push({ userId: toUserId }, PUSH_EVENT, payload, { timeoutMs })
+			const reply = await live.push({ userId: toUserId }, PUSH_EVENT, { ...payload, bidderId: toUserId }, { timeoutMs })
 			if (!reply || reply.pass === true) return
 			const amount = Math.floor(Number(reply.amount))
 			if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_PRICE) return
 			if (amount < startingPrice) return
 			lot.bids.push({
 				bidderId: toUserId,
-				bidderName: sanitizeName(reply.bidderName),
-				bidderColor: sanitizeColor(reply.bidderColor),
+				bidderName: sanitizeName(bidders.get(toUserId)?.name),
+				bidderColor: sanitizeColor(bidders.get(toUserId)?.color),
 				amount,
 				ts: Date.now()
 			})
@@ -304,6 +306,9 @@ export const createAuction = live(async (ctx, args) => {
 		if (recipientIds.length >= MAX_RECIPIENTS) break
 	}
 
+	// Use the same public profiles the listing roster showed. An amount
+	// comes from the bidder's reply, but it cannot rename the winner.
+	const bidders = new Map((await galleryPresence.profiles(recipientIds)).map(user => [user.id, user]))
 	const id = crypto.randomUUID()
 	const startedAt = await lots().time()
 	const deadlineAt = startedAt + durationSec * 1000
@@ -339,7 +344,7 @@ export const createAuction = live(async (ctx, args) => {
 		throw error
 	}
 
-	runAuction(ctx, lot, recipientIds).catch(async (error) => {
+	runAuction(ctx, lot, recipientIds, bidders).catch(async (error) => {
 		console.error('[auctions] bidding run failed', error?.name)
 		await releaseFailedLot(ctx, lot)
 	})
