@@ -71,19 +71,20 @@ const PRODUCTS_INITIAL = [
  */
 const CLAIM_SCRIPT = `
 local userId = ARGV[1]
+local generation = tonumber(redis.call('GET', KEYS[3]) or '0')
 if redis.call('EXISTS', KEYS[2]) == 0 then
   redis.call('SET', KEYS[2], ARGV[2])
 end
 if redis.call('SADD', KEYS[1], userId) == 0 then
-  return { 0, tonumber(redis.call('GET', KEYS[2])) }
+  return { 0, tonumber(redis.call('GET', KEYS[2])), generation }
 end
 local pool = redis.call('DECR', KEYS[2])
 if pool < 0 then
   redis.call('INCR', KEYS[2])
   redis.call('SREM', KEYS[1], userId)
-  return { -1, tonumber(redis.call('GET', KEYS[2])) }
+  return { -1, tonumber(redis.call('GET', KEYS[2])), generation }
 end
-return { 1, pool }
+return { 1, pool, generation }
 `
 
 const SALES_KEY = 'demos:flash:sales'
@@ -103,7 +104,7 @@ const soldKey = (id) => `demos:flash:sold:${id}`
  */
 async function seedIfNeeded() {
 	try {
-		const ok = await redis.redis.set(SEEDED_KEY, '1', 'NX', 'EX', 3600)
+		const ok = await redis.redis.set(SEEDED_KEY, '1', 'EX', 3600, 'NX')
 		if (ok !== 'OK') return
 		const pipeline = redis.redis.multi()
 		for (const p of PRODUCTS_INITIAL) {
@@ -149,29 +150,26 @@ async function publicProduct(p) {
 	}
 }
 
-async function getPool() {
-	const v = await redis.redis.get(POOL_KEY)
-	if (v === null) return COUPON_POOL_INITIAL
-	const n = Number(v)
-	return Number.isFinite(n) ? n : COUPON_POOL_INITIAL
-}
-
-/** Page-load probe. Returns caps and the user's coupon-redemption state. */
+// Read the holder and reset generation together. A delayed response from
+// before a reset must never restore the badge in the new sale.
 export const myFlashState = live(async (ctx) => {
-	const userId = ctx.user?.id ?? null
-	const [pool, alreadyClaimed] = await Promise.all([
-		getPool(),
-		typeof userId === 'string'
-			? redis.redis.sismember(HOLDERS_KEY, userId).then((n) => n === 1)
-			: Promise.resolve(false)
-	])
+	const userId = ctx.user?.id
+	const snapshot = await redis.redis.multi()
+		.get(POOL_KEY)
+		.get(SALES_GENERATION_KEY)
+		.sismember(HOLDERS_KEY, typeof userId === 'string' ? userId : '')
+		.exec()
+	if (!snapshot || snapshot.some(([error]) => error)) throw new Error('Coupon state unavailable')
+	const pool = snapshot[0][1] == null ? COUPON_POOL_INITIAL : Number(snapshot[0][1])
+	const alreadyClaimed = typeof userId === 'string' && snapshot[2][1] === 1
 	return {
 		productLockMaxWaitMs: PRODUCT_LOCK_MAX_WAIT_MS,
 		perBuyDelayMs: PER_BUY_DELAY_MS,
 		salesCap: SALES_CAP,
 		couponCode: COUPON_CODE,
 		couponPoolInitial: COUPON_POOL_INITIAL,
-		couponPoolRemaining: pool,
+		couponPoolRemaining: Number.isFinite(pool) ? pool : COUPON_POOL_INITIAL,
+		salesGeneration: Number(snapshot[1][1]),
 		alreadyClaimed
 	}
 })
@@ -267,13 +265,15 @@ export const claimCoupon = live.idempotent(
 		// commands, so a worker dying between them recorded a holder against a
 		// pool that never moved - a coupon held that nobody paid for, with no
 		// compensating write left to run. A script has no gap to die in.
-		const [outcome, newPool] = await redis.redis.eval(
-			CLAIM_SCRIPT, 2, HOLDERS_KEY, POOL_KEY, userId, String(COUPON_POOL_INITIAL)
+		const claim = await redis.redis.eval(
+			CLAIM_SCRIPT, 3, HOLDERS_KEY, POOL_KEY, SALES_GENERATION_KEY, userId, String(COUPON_POOL_INITIAL)
 		)
+		if (!Array.isArray(claim) || claim.length !== 3) throw new Error('Unexpected coupon response')
+		const [outcome, newPool, salesGeneration] = claim
 		if (outcome === 0) {
 			// Already a holder. The pool comes back from the same read, so this
 			// reply cannot report a number that races the caller's own claim.
-			return { ok: true, code: COUPON_CODE, poolRemaining: newPool }
+			return { ok: true, code: COUPON_CODE, poolRemaining: newPool, salesGeneration }
 		}
 		if (outcome === -1) {
 			// Nothing was recorded: the script released the gate itself, so this
@@ -286,8 +286,8 @@ export const claimCoupon = live.idempotent(
 		// claim's GET, which races this decrement and returns the pre-claim
 		// number. Publishing lets the replica that actually performed the
 		// decrement be the one that reports it.
-		publishToEveryScope(ctx, TOPICS.demoFlashCoupons, 'set', { poolRemaining: newPool })
-		return { ok: true, code: COUPON_CODE, poolRemaining: newPool }
+		publishToEveryScope(ctx, TOPICS.demoFlashCoupons, 'set', { poolRemaining: newPool, salesGeneration })
+		return { ok: true, code: COUPON_CODE, poolRemaining: newPool, salesGeneration }
 	}
 )
 
@@ -319,6 +319,7 @@ export const resetSale = live(async (ctx) => {
 	pipeline.del(SALES_KEY)
 	const [salesResult, revisionResult, generationResult] = await pipeline.exec()
 	const salesRaws = salesResult[1]
+	if (!Array.isArray(salesRaws)) throw new Error('Recent sales unavailable')
 	const revision = revisionResult[1]
 	const salesGeneration = generationResult[1]
 	await idempotencyStore.clear()
@@ -329,12 +330,6 @@ export const resetSale = live(async (ctx) => {
 			publishToEveryScope(ctx, TOPICS.demoFlashSales, 'deleted', { id: s.id })
 		} catch { /* corrupt entry already gone */ }
 	}
-	// `reset: true` is the one bit the pool number cannot carry: a claim and a
-	// reset both arrive as 'set' with a poolRemaining, and a subscriber holding
-	// a green "Claimed" badge has no way to tell "the pool moved" from "your
-	// claim was wiped" without it. The marker rides the event only - the
-	// stream's loader never returns it - so a fresh subscriber cannot mistake
-	// the resting value for a reset that concerns it.
 	publishToEveryScope(ctx, TOPICS.demoFlashCoupons, 'set', { poolRemaining: COUPON_POOL_INITIAL, reset: true, salesGeneration })
 	for (const p of PRODUCTS_INITIAL) {
 		publishToEveryScope(ctx, TOPICS.demoFlashProducts, 'updated', {

@@ -64,6 +64,25 @@ test.describe('/demos/flash-sales', () => {
 		})
 	}
 
+	test('a claim missed by a reset during cooldown is cleared on the next snapshot', async ({ browser, page }) => {
+		const other = await browser.newPage()
+		try {
+			await reset(other)
+			const seen = await refuseRpc(page, 'demos/flash-sales/couponPool', { retryAfter: 5000 })
+			await openSale(page)
+			await expect(page.getByTestId('sale-interruption')).toContainText('Retrying')
+			await page.getByTestId('coupon-claim').click()
+			await expect(page.getByTestId('coupon-result')).toContainText('Claimed')
+			await expect(other.getByTestId('coupon-pool')).toHaveText('49')
+			await confirmSaleReset(other)
+			expect(seen.attempts).toBe(1)
+			await expect(page.getByTestId('coupon-pool')).toHaveText('50', { timeout: 10000 })
+			await expect(page.getByTestId('coupon-result')).toHaveCount(0)
+			await expect(page.getByTestId('coupon-claim')).toHaveText('Claim coupon')
+			expect(seen.connections).toBe(1)
+		} finally { await other.close() }
+	})
+
 	test('renders the complete catalog, prices, stock, stress controls, coupon, and identity', async ({ page }) => {
 		await reset(page)
 		await expect(page.getByRole('heading', { name: 'Flash sales: atomic inventory under contention' })).toBeVisible()

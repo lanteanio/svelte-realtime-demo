@@ -42,7 +42,10 @@
 	})
 
 	onMount(async () => {
-		try { state = await myFlashState() } catch {}
+		try {
+			const snapshot = await myFlashState()
+			if (acceptGeneration(snapshot.salesGeneration) && !couponResult) state = snapshot
+		} catch {}
 	})
 
 	// --- Live streams ---
@@ -90,26 +93,28 @@
 	// falls back to the page-load probe only until then.
 	let poolLive = $state(/** @type {number | null} */ (null))
 
+	// The loader and every claim include the generation. A reset that
+	// happened while disconnected is visible even if its event was missed.
+	function acceptGeneration(generation) {
+		if (generation < salesGeneration) return false
+		if (generation > salesGeneration) {
+			salesGeneration = generation
+			couponResult = null
+			poolLive = null
+			state = { ...state, alreadyClaimed: false }
+		}
+		return true
+	}
+
 	$effect(() => {
-		const off = pool.subscribe((v) => {
-			if (v && typeof v.poolRemaining === 'number') poolLive = v.poolRemaining
-			// A delayed purchase publication can arrive after the reset's
-			// deletion. Keep sales from earlier generations out of the feed.
-			if (typeof v?.salesGeneration === 'number') {
-				salesGeneration = Math.max(salesGeneration, v.salesGeneration)
-			}
-			// A reset made in ANY browser wipes every claim server-side, and the
-			// pool number alone cannot say so - a claim and a reset both arrive
-			// as a new poolRemaining. Without clearing here, this tab kept its
-			// green "Claimed" badge beside a full pool: the reset applied and
-			// the per-visitor flag lied. The marker rides only the reset event,
-			// so an ordinary claim elsewhere never clears anyone's badge.
-			if (v?.reset) {
-				couponResult = null
-				state = { ...state, alreadyClaimed: false }
+		return pool.subscribe((v) => {
+			if (!v || !acceptGeneration(v.salesGeneration)) return
+			// Claims only decrease the pool within one sale. Keep a delayed
+			// publication from making a coupon available a second time.
+			if (typeof v.poolRemaining === 'number') {
+				poolLive = Math.min(poolLive ?? Infinity, v.poolRemaining)
 			}
 		})
-		return () => off()
 	})
 
 	const poolRemaining = $derived(poolLive ?? state.couponPoolRemaining)
@@ -211,13 +216,17 @@
 			let heldBefore = state.alreadyClaimed
 			try {
 				const authoritative = await myFlashState()
-				heldBefore = authoritative.alreadyClaimed
-				state = { ...state, ...authoritative }
+				if (acceptGeneration(authoritative.salesGeneration)) {
+					heldBefore = authoritative.alreadyClaimed
+					state = { ...state, ...authoritative }
+				} else heldBefore = false
 			} catch {
 				// Probe failed: fall back to this tab's own belief, which is
 				// right for the single-tab case.
 			}
 			const result = await claimCoupon()
+			if (result.salesGeneration > salesGeneration) heldBefore = false
+			if (!acceptGeneration(result.salesGeneration)) return
 			couponResult = heldBefore
 				? { kind: 'duplicate', code: result.code, poolRemaining: result.poolRemaining }
 				: { kind: 'ok', code: result.code, poolRemaining: result.poolRemaining }
