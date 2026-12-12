@@ -396,12 +396,9 @@ async function runHarness(scenario) {
  * Move what a failed harness run left for its failed tests (traces,
  * screenshots, videos) to a place the next harness run leaves alone.
  *
- * The harness keeps them in test-results/srd-build-<pid>-<timestamp> and
- * removes that directory itself after a clean run. Its next run in the same
- * directory removes every such directory whose pid is gone, which by then
- * includes the one a failed run kept on purpose. A qualification runs the
- * harness several times in one copy, so without this only the last run's
- * evidence would still be there when the copy is kept.
+ * The harness keeps failed projects under test-results/srd-build-<pid>-<timestamp>-<tier>.
+ * Move those directories beside the scenario report before another run of
+ * the same tier can remove them.
  *
  * @param {string} name the scenario the harness run belongs to
  */

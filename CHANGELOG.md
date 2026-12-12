@@ -258,6 +258,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Failed Playwright projects keep their traces, screenshots and videos in separate directories under `test-results/srd-build-<pid>-<timestamp>-<tier>/` until the same tier runs again or you remove them.
+
 - Browser tests now read shared topics and events in grouped messages, coalesced topic IDs and arena clock replies.
 
 - `/demos/cluster-cron` assigns the tick number and stores the tick in one Redis script, so a dropped connection cannot leave a gap in the tick log's numbering.

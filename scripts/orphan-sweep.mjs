@@ -20,6 +20,19 @@ export const HARNESS_CONTAINER = /^srd-test-(?:postgres|redis)-(\d+)-\d+$/
 /** `srd-build-12345-1785482486622` -> owning pid in group 1. */
 export const HARNESS_BUILD_DIR = /^srd-build-(\d+)-\d+$/
 
+/** Playwright clears its output directory on every project invocation. */
+export function projectOutput(run, project) {
+	return `${run}/${project}`
+}
+
+/** Only a repeat of the same tier can retire its previous evidence. */
+export function expiredResults(names, tier, isAlive = pidAlive) {
+	return names.filter((name) => {
+		const match = /^srd-build-(\d+)-\d+-([a-z]+)$/.exec(name)
+		return match && match[2] === tier && !isAlive(Number(match[1]))
+	})
+}
+
 /**
  * The owning pid of a harness artifact, or null for a name this rule does not
  * recognise. One rule for both kinds: they carry the same suffix by design, so

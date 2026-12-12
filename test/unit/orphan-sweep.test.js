@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { selectOrphans, ownerPid, pidAlive, HARNESS_BUILD_DIR, HARNESS_CONTAINER } from '../../scripts/orphan-sweep.mjs'
+import { expiredResults, projectOutput, selectOrphans, ownerPid, pidAlive, HARNESS_BUILD_DIR, HARNESS_CONTAINER } from '../../scripts/orphan-sweep.mjs'
 
 const dead = () => false
 const alive = () => true
+
+test('projects keep separate output and only a repeat of their tier retires evidence', () => {
+	const old = 'srd-build-123-456-safe'
+	const projects = ['main', 'isolated', 'field'].map((project) => projectOutput(old, project))
+	assert.deepEqual(projects, [old + '/main', old + '/isolated', old + '/field'])
+	const listed = [old, 'srd-build-789-456-safe', 'srd-build-123-456-cluster', 'srd-build-123-456', 'other-safe']
+	assert.deepEqual(expiredResults(listed, 'safe', (pid) => pid === 789), [old])
+	assert.deepEqual(expiredResults(listed, 'main', dead), [])
+	assert.deepEqual(expiredResults(listed, 'safe', alive), [])
+})
 
 test('a container whose owning run is gone is swept', () => {
 	const names = ['srd-test-postgres-64708-1785482486622', 'srd-test-redis-64708-1785482486622']

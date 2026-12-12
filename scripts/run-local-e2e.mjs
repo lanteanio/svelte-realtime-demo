@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { readdir, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-import { selectOrphans } from './orphan-sweep.mjs'
+import { expiredResults, projectOutput, selectOrphans } from './orphan-sweep.mjs'
 import { startProjectReplicas } from './e2e-topology.mjs'
 import { postgresImage, redisImage } from './test-images.mjs'
 import { SESSION_SOURCE_CAPACITY } from '../src/lib/server/session-admission.js'
@@ -38,7 +38,7 @@ const buildDir = `${BUILD_RUNS}/srd-build-${suffix}`
 // writing - which surfaces as ENOENT on a .css resource and a truncated zip at
 // context.close(), on a test whose assertions all passed.
 const TEST_RESULTS = 'test-results'
-const outputDir = `${TEST_RESULTS}/srd-build-${suffix}`
+const outputDir = `${TEST_RESULTS}/srd-build-${suffix}-${tier}`
 // Windows holds a handle on a module file for a moment after the process that
 // loaded it exits, so removing 700 of them straight after a SIGTERM can fail
 // on a file that is about to be released. Retrying is the difference between
@@ -105,6 +105,7 @@ try {
 
 			const env = {
 				...commonEnvironment(),
+				PLAYWRIGHT_OUTPUT_DIR: projectOutput(outputDir, project),
 				...targets,
 				...tierEnv,
 				...(project === 'main' ? { LOCAL_E2E_SESSION_RENEWAL: '1' } : {}),
@@ -169,7 +170,6 @@ function commonEnvironment() {
 	return {
 		...process.env,
 		LOCAL_E2E: '1',
-		PLAYWRIGHT_OUTPUT_DIR: outputDir,
 		DATABASE_URL: databaseURL,
 		REDIS_URL: redisURL,
 		TEST_POSTGRES_CONTAINER: postgresName,
@@ -349,12 +349,11 @@ async function cleanup() {
 	// startup sweep reclaims what is left either way.
 	await rm(buildDir, REMOVE_TREE)
 		.catch((error) => console.error(`could not remove ${buildDir}: ${error.message}`))
-	// The artifacts are the run's evidence on a failure, so they are kept when
-	// anything failed and swept on a clean run; the startup sweep reclaims what
-	// a killed run leaves either way.
-	if (results.every((result) => result.status === 0)) {
+	if (results.length === selectedProjects.length && results.every((result) => result.status === 0)) {
 		await rm(outputDir, REMOVE_TREE)
 			.catch((error) => console.error(`could not remove ${outputDir}: ${error.message}`))
+	} else {
+		console.log(`Playwright evidence (if produced): ${outputDir}`)
 	}
 }
 
@@ -404,7 +403,7 @@ async function sweepOrphanedBuilds() {
 		} catch {
 			continue
 		}
-		const orphans = selectOrphans(listed)
+		const orphans = root === TEST_RESULTS ? expiredResults(listed, tier) : selectOrphans(listed)
 		if (!orphans.length) continue
 		console.log(`orphaned run directories: removing ${orphans.length} from ${root}, left by dead harness runs`)
 		for (const orphan of orphans) {
