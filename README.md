@@ -67,7 +67,7 @@ Every page lives at `/demos/<slug>`, backed by one module in
 | `upload` | Streaming uploads with content-addressed dedup |
 | `auctions` | Deadline-bounded bid race over live.push |
 | `schema-evolution` | Subscribe-time migrate hooks |
-| `flash-sales` | Atomic inventory under contention (live.lock) |
+| `flash-sales` | Atomic inventory across workers (Redis script), per-worker queues (live.lock) |
 | `pagination` | Cursor-based load-more with live merges. Keeps the 200 seed entries and up to 200 visitor entries. Shared retained rows, allocated Redis list bytes and visitor rows awaiting purge are exposed at `/metrics`. |
 | `effect` | Server-side reactive side effects |
 | `from-seq` | Replay buffer or delta.fromSeq gap fill |

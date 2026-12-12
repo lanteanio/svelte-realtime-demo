@@ -247,11 +247,8 @@ export const buyProduct = live.lock(
 )
 
 /**
- * One-coupon-per-user rule. `live.idempotent` gives fast same-replica
- * dedup; the cluster-correctness comes from the SISMEMBER guard +
- * compensating-INCR on the SADD-was-already-present race. A user
- * hitting a different replica on a retry cannot extract a second
- * coupon from the new replica's empty idempotency cache.
+ * The Redis script checks membership and claims the coupon in one
+ * operation across replicas. live.idempotent caches the result for retries.
  */
 export const claimCoupon = live.idempotent(
 	{

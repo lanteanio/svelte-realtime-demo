@@ -282,8 +282,9 @@
 			Three products with limited stock. Click Buy and watch the count
 			tick down in real time. Server runs
 			<code>live.lock(&#123; key: (ctx, id) =&gt; 'flash:product:' + id, maxWaitMs: {state.productLockMaxWaitMs} &#125;, ...)</code>
-			so concurrent buys on one product serialize FIFO and stock never
-			goes negative. Spam the stress button to surface
+			to queue buys for one product in arrival order on each worker.
+			A Redis script checks and decrements stock atomically across all
+			workers. Use the stress button to surface
 			<code>LOCK_TIMEOUT</code>: queued waiters past the bound get
 			rejected instead of holding the request indefinitely.
 		</p>

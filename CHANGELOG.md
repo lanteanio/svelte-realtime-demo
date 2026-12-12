@@ -259,6 +259,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Flash sales record the purchase even when a legacy buyer name contains an unpaired surrogate. Redis protects stock across workers, and each worker queues its own buyers.
+- Pressing Cancel in a note draft discards it even in browsers that move focus away before the click.
+- The erasure page explains which step stopped after a change of identity and offers a reload.
+- Each newsroom worker accepts up to 32 simultaneous webhook requests and two per network. Aborted and malformed bodies count toward the invalid request limit. A worker that sees the limit exhausted refuses that network for a minute before reading another body.
+
 - Failed Playwright projects keep their traces, screenshots and videos in separate directories under `test-results/srd-build-<pid>-<timestamp>-<tier>/` until the same tier runs again or you remove them.
 
 - Browser tests now read shared topics and events in grouped messages, coalesced topic IDs and arena clock replies.
