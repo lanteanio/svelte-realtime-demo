@@ -586,25 +586,23 @@ test('creation holds the lock until each replay scope has the row an arrangement
 test('memory queues same-board writers through failed delivery while other boards proceed', { timeout: 5000 }, async () => {
 	const { withBoardNoteLock } = await loadBoardDatabase()
 	const order = []
-	let resume
-	const pending = new Promise(resolve => { resume = resolve })
-	let signal
-	const started = new Promise(resolve => { signal = resolve })
+	const pending = Promise.withResolvers()
+	const started = Promise.withResolvers()
 	const first = withBoardNoteLock('board', async (client, afterCommit) => {
 		assert.equal(client, null)
 		afterCommit(async () => {
 			order.push('sending')
-			signal()
-			await pending
+			started.resolve(undefined)
+			await pending.promise
 			throw new Error('delivery failed')
 		})
 	})
-	await started
+	await started.promise
 	const second = withBoardNoteLock('board', () => order.push('second'))
 	const third = withBoardNoteLock('board', () => order.push('third'))
 	await withBoardNoteLock('other', () => order.push('other'))
 	assert.deepEqual(order, ['sending', 'other'])
-	resume()
+	pending.resolve(undefined)
 	await assert.rejects(first, /delivery failed/)
 	await Promise.all([second, third])
 	assert.deepEqual(order, ['sending', 'other', 'second', 'third'])
