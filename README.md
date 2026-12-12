@@ -389,17 +389,39 @@ The app runs as 4 independent replicas by default using `network_mode: host`
 and `SO_REUSEPORT`. The Linux kernel distributes incoming connections across
 the processes. Redis handles cross-process pub/sub.
 
-1. Point a domain at your server (A record)
-2. Create a `.env` file:
+1. Point your domain's A record at the server.
+2. On a fresh host, create a private `.env` in the repository root. Keep an
+   existing deployment's file and credentials when upgrading.
 
-```bash
-DOMAIN=your-domain.com
-POSTGRES_PASSWORD=pick-a-strong-password
-STICKYNOTES_APP_PASSWORD=pick-a-different-strong-password
-DEMO_NEWS_WEBHOOK_SECRET=generate-a-long-random-secret
-```
+   ```bash
+   (umask 077 && cp -n .env.example .env)
+   ```
 
-3. Get the initial certificate. The explicit entrypoint is required because
+   Edit `.env` before starting Compose. Replace the sample `DOMAIN` with
+   your hostname, without `https://` or a path. Run `openssl rand -hex 32`
+   separately for each password, secret or token. Use the same values on
+   all replicas and keep the file out of Git.
+
+   - Replace all three `change-me` values in `POSTGRES_PASSWORD`,
+     `STICKYNOTES_APP_PASSWORD` and `DEMO_NEWS_WEBHOOK_SECRET`.
+     Set `DEMO_PRIVACY_SECRET` too. Without it anyone with the source
+     can reproduce the privacy demo's noise.
+   - Set `ROOMS_CODE_SECRET` and `DEMO_OUTBOUND_WEBHOOK_SECRET` in
+     production to replace the development defaults.
+   - Set `METRICS_SCRAPE_TOKEN` on public deployments and supply it in
+     your scraper's `X-Scrape-Token` header. Otherwise `/metrics` is open.
+     Set `REDIS_PASSWORD` if access extends beyond one trusted host.
+     It is optional for loopback on a trusted host.
+   - Leave `ADMIN_TOKEN` empty to deny all admin requests. Set a separate
+     token only if you intend to use the admin plane.
+
+   See [Environment variables](#environment-variables) for the full list.
+   Run `docker compose -f docker-compose.yml config --quiet` to validate
+   the configuration without printing secrets. Compose accepts the sample
+   values, so verify that you replaced them yourself.
+
+3. Use the same hostname in place of `your-domain.com` to get the initial
+   certificate. The explicit entrypoint is required because
    the long-running certbot service itself uses a shell renewal loop:
 
 ```bash
