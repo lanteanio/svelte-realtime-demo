@@ -2182,6 +2182,7 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 - Arena panning verifies the camera reaches the world boundary. The empty resume test uses the keyboard to pause again before the next live tick.
 
+- The pause test holds animation callbacks until a live row arrives, then checks the frozen list and the cursor sent on resume.
 - A real Redis replay read checks delivery labels on the public ticker, both tenant tickers and an unrelated stream.
 
 - Replay checks cover unconfirmed storage in one scope and observe the pause countdown during the gap.

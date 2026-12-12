@@ -71,7 +71,8 @@
 		// stream between the toggle and this effect's teardown cannot merge a
 		// foreign sequence domain into the freshly cleared list.
 		const armed = fastPath
-		const off = stream.subscribe((v) => {
+		/** @param {unknown} v */
+		function receive(v) {
 			untrack(() => {
 				if (armed !== fastPath || !Array.isArray(v)) return
 				streamLoaded = true
@@ -89,8 +90,19 @@
 				}
 				entries = [...merged.values()].sort((a, b) => b.seq - a.seq)
 			})
-		})
-		return () => off()
+		}
+		const off = stream.subscribe(receive)
+		return () => {
+			off()
+			// Teardown still sees the previous subscription state. Check for
+			// a pause after the stream's release microtask, when the retained
+			// cursor includes frames received before the next paint.
+			queueMicrotask(() => {
+				if (subscribed || armed !== fastPath) return
+				receive(stream.current)
+				pausedAtSeq = entries[0]?.seq ?? 0
+			})
+		}
 	})
 
 	const tierCounts = $derived.by(() => {
@@ -139,9 +151,9 @@
 	}
 
 	let nowMs = $state(Date.now())
-	let clockTimer = null
 	onMount(() => {
-		clockTimer = setInterval(() => { nowMs = Date.now() }, 250)
+		const clockTimer = setInterval(() => { nowMs = Date.now() }, 250)
+		return () => clearInterval(clockTimer)
 	})
 
 	function pausedFor() {
@@ -329,10 +341,9 @@
 		<p>
 			Default stream:
 			<code>live.stream(topic, loader, &#123; replay: true &#125;)</code>.
-			On resume, a gap the bounded replay buffer still covers is replayed
-			(events keep the <code>live</code> tag they were published with);
-			a longer gap reloads the recent window through the loader, tagged
-			<code>rehydrate</code>.
+			On resume, rows from the replay buffer carry the <code>replay</code>
+			tag. A longer gap reloads the recent window through the loader.
+			Those rows carry the <code>rehydrate</code> tag.
 		</p>
 		<p>
 			fromSeq stream:

@@ -348,6 +348,26 @@ test.describe('/demos/from-seq', () => {
 		await expectIntegrity(page)
 	})
 
+	test('pause includes live rows received before the next browser paint', async ({ page }) => {
+		const wire = captureFastWire(page)
+		await page.clock.install()
+		await open(page)
+		await armFastStream(page)
+		await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)))
+		const painted = await lastSeq(page)
+		const received = () => wire.findLast(entry => entry.kind === 'live')?.dataSeq
+		await expect.poll(received, { timeout: 6_000 }).toBeGreaterThan(painted)
+		// The socket is live while the browser's animation callbacks are held.
+		expect(await lastSeq(page)).toBe(painted)
+		const pending = received()
+		await setPaused(page, true)
+		const frozen = await lastSeq(page)
+		expect(frozen).toBeGreaterThanOrEqual(pending)
+		expect((await tiersBySeq(page)).get(pending)).toBe('live')
+		await page.clock.resume()
+		await expectResumeFrom(page, wire, frozen)
+	})
+
 	// The topic is never published through the replay buffer, so the buffer's
 	// counter for it reads 0. A resume that misses nothing must leave the
 	// cursor where it was rather than take that counter; from 0, the next
