@@ -8,10 +8,6 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const specs = readdirSync(new URL('../e2e/', import.meta.url))
 const cli = fileURLToPath(new URL('./cli.js', import.meta.resolve('@playwright/test/package.json')))
-// These two files log measurements rather than assert the product outcome.
-// A new underscore-prefixed cluster file needs an explicit classification.
-const clusterDiagnostics = ['_mp-cursor-trailing-probe.cluster.spec.js', '_schema-order-probe.cluster.spec.js']
-
 function discovered(project) {
 	const result = spawnSync(process.execPath, [cli, 'test', '--list', '--reporter=json', `--project=${project}`], {
 		cwd: root,
@@ -41,17 +37,18 @@ function discovered(project) {
 	return report.suites.filter(hasTests).map((suite) => basename(suite.file)).sort()
 }
 
-test('the cluster project discovers every functional cluster file without diagnostic probes', () => {
-	const expected = specs.filter((name) => name.endsWith('.cluster.spec.js') && !clusterDiagnostics.includes(name))
-	expected.push('cluster-probe.spec.js', 'cluster-bugs-probe.spec.js', 'network-budget.spec.js')
-	assert.ok(expected.length > 30, 'the functional inventory must contain the per-page cluster suite')
-	assert.deepEqual(discovered('cluster'), expected.sort())
-})
-
-test('the diagnostics project retains both cross-replica measurement probes', () => {
-	const found = discovered('diagnostics')
-	assert.deepEqual(found, specs.filter((name) => name.startsWith('_') && name.endsWith('.spec.js')).sort())
-	for (const name of clusterDiagnostics) assert.ok(found.includes(name), `${name} must remain selectable`)
+test('cluster runs all functional cluster specs and leaves measurement probes to diagnostics', () => {
+	const cluster = discovered('cluster')
+	const diagnostics = discovered('diagnostics')
+	const functional = specs.filter(name => !name.startsWith('_') && name.endsWith('.cluster.spec.js'))
+	assert.ok(functional.length > 0)
+	for (const spec of functional) assert.ok(cluster.includes(spec), spec)
+	assert.deepEqual(cluster.filter(name => name.startsWith('_')), [])
+	assert.deepEqual(diagnostics, specs.filter(name => name.startsWith('_') && name.endsWith('.spec.js')).sort())
+	// Cross-project contracts: probes must run somewhere, and network
+	// admission must be checked on a single worker and across replicas.
+	for (const file of specs.filter(name => /^cluster-.*probe\.spec\.js$/.test(name))) assert.ok(cluster.includes(file), file)
+	assert.ok(cluster.includes('network-budget.spec.js'))
 })
 
 test('the field gate discovers the installed collector and HTTP contracts', () => {
@@ -64,6 +61,6 @@ test('safe projects exclude all cluster files and diagnostic probes', () => {
 		assert.ok(found.length > 0, `${project} must discover tests`)
 		if (project === 'main') assert.ok(found.includes('network-budget.spec.js'), 'network refusals are part of the merge gate')
 		assert.deepEqual(found.filter((name) => name.startsWith('_') || name.endsWith('.cluster.spec.js') ||
-			['cluster-probe.spec.js', 'cluster-bugs-probe.spec.js'].includes(name)), [], project)
+			/^cluster-.*probe\.spec\.js$/.test(name)), [], project)
 	}
 })

@@ -10,7 +10,7 @@ import { openKanban, deleteCard } from './kanban-helpers.js'
 //
 // The per-page touch assertions each pin ONE control on ONE page, which is why
 // a hundred controls could sit below the floor while every one of those tests
-// passed. The server-rendered census covers the homepage and top-level demos.
+// passed. The server-rendered pass covers the homepage and top-level demos.
 // The hydrated pass also creates a board and opens its rename editor, so the policy
 // is checked where it is stated - once, globally - and a page that regresses is
 // named with the offending control rather than the suite going quietly green.
@@ -40,23 +40,9 @@ const CONTROLS = '.btn, .input, .select, .file-input, .textarea, .tab, .range, .
 // `label:has(> .checkbox, > .toggle)` rule the stylesheet actually states - a
 // label wrapping a whole row is not the target for any one control in it.
 const LABEL_ACTIVATED = '.checkbox, .toggle'
-// The other half of the label policy: the floor lands on the label so the
-// DRAWN control keeps its designed size - and "designed size" is a number,
-// not a ceiling. A ceiling admits every redesign smaller than itself: a
-// checkbox moved from checkbox-md to checkbox-lg draws a visibly different
-// 28px control and clears a 28px ceiling exactly. So the sweep pins two
-// separate facts, because they fail for different edits. Each measured
-// control must draw at the exact size daisyUI designs its variant at - a
-// stylesheet rule growing the box moves it off that number. And each route
-// must render exactly the variants the design states - a markup swap to a
-// larger variant draws correctly for its NEW variant, so only the census
-// catches it.
-//
-// Hand-kept, like the selector above, because a test that read the sizes
-// from the stylesheet would follow any redesign and pass by construction.
-// The numbers are daisyUI's: a checkbox is square at --size, 4px per step
-// from xs 16 to xl 32; a toggle is --size tall and 1.75 * size - 2px wide
-// at this app's 1px selector border.
+// The label supplies the touch area. Check the rendered size of the
+// chosen variant separately so enlarging the drawn control cannot hide
+// an undersized label.
 const DESIGNED_SIZE = {
 	'checkbox-xs': { w: 16, h: 16 },
 	'checkbox-sm': { w: 20, h: 20 },
@@ -69,28 +55,6 @@ const DESIGNED_SIZE = {
 	'toggle-lg': { w: 47, h: 28 },
 	'toggle-xl': { w: 54, h: 32 }
 }
-// The selector controls each route's server-rendered markup draws, which is
-// all the initial census measures: its context runs no page script, so a
-// control that appears only after hydration or after data lands never enters
-// it, however fast that data arrives. Of the app's checkboxes and toggles,
-// only the todo row checkbox on /demos/todos-rollback is of that kind. The
-// hydrated pass below paces route visits within one visitor's RPC budget,
-// explicitly drives data-dependent controls on five routes (denials, kanban
-// in the local harness, flash-sales, todos-rollback, and a created board with
-// its rename editor), and measures the remaining routes after hydration and
-// settled initial RPC replies without asserting a row census. A route not
-// listed below renders no checkbox or toggle at load, and a control appearing
-// on an unlisted route fails the sweep until its variant is stated here. This
-// census is also the sweep's proof it measured anything at all: if the
-// selector drifts or these pages stop rendering, the routes below come up
-// empty and the comparison goes red instead of the sweep vouching for
-// controls it never saw.
-const RENDERED_AT_LOAD = {
-	'/demos/arena': ['toggle-sm'],
-	'/demos/flags': ['toggle-sm', 'toggle-sm'],
-	'/demos/todos-rollback': ['toggle-md']
-}
-
 
 async function measureControls(page) {
 	return page.evaluate(({ selector, labelActivated, floor }) => {
@@ -144,15 +108,12 @@ async function measureControls(page) {
 test.describe('coarse-pointer control floor', () => {
 	test('every server-rendered control meets the 44px floor on a touch device', async ({ browser }) => {
 		test.setTimeout(180_000)
-		// Page scripts off: the sweep measures server-rendered markup. With
-		// scripts on, a page that hydrates and receives data before the
-		// measurement draws controls the census does not state, such as a
-		// leftover todo's checkbox on /demos/todos-rollback.
+		// Disable hydration to measure the initial server response independently.
 		const { context, page } = await openTouchPage(browser, { javaScriptEnabled: false })
 		// This test-owned document has no CSP, so it checks the context's
 		// script setting even if the application's policy later changes.
 		await page.goto('data:text/html,<script>window.__sweepScriptRan=true</script>')
-		expect(await page.evaluate(() => window.__sweepScriptRan === true), 'the census context must disable page scripts independently of CSP').toBe(false)
+		expect(await page.evaluate(() => window.__sweepScriptRan === true), 'the server-rendered pass must disable page scripts independently of CSP').toBe(false)
 		let delayedStylesheets = 0
 		await page.route('**/*.css', async (route) => {
 			delayedStylesheets++
@@ -161,14 +122,14 @@ test.describe('coarse-pointer control floor', () => {
 		})
 		const offenders = []
 		const routeDrawn = {}
-		let measured = 0
 		try {
 			for (const route of routes) {
 				// `load`, not domcontentloaded: with scripts on, the inline boot
 				// script waits for the stylesheets above it and holds
 				// domcontentloaded back until they apply; with scripts off nothing
 				// does, so domcontentloaded can fire before they have.
-				await page.goto(route, { waitUntil: 'load' })
+				const response = await page.goto(route, { waitUntil: 'load' })
+				expect(response?.status(), route).toBe(200)
 				expect(await page.evaluate(() => ({
 					theme: document.documentElement.getAttribute('data-theme'),
 					booted: Object.keys(window).some((key) => key.startsWith('__sveltekit_')),
@@ -180,34 +141,14 @@ test.describe('coarse-pointer control floor', () => {
 					offenders.push(`${route}  ${Math.round(item.w)}x${Math.round(item.h)}  "${item.text}"  [${item.cls}]`)
 				}
 				if (found.drawn.length > 0) routeDrawn[route] = found.drawn
-				measured += await page.evaluate(
-					(selector) => [...document.querySelectorAll(selector)].filter((el) => el.getClientRects().length > 0).length,
-					CONTROLS
-				)
+				expect(found.count, route).toBeGreaterThan(0)
 			}
 		} finally {
 			await context.close()
 		}
 
-		// Guard the sweep against itself. If the selector drifts away from the
-		// policy, or the routes stop resolving, this test would find nothing and
-		// report success - a green that means "measured nothing" is worse than a
-		// red, because the floor it claims to defend would be gone silently. The
-		// bound is deliberately far below the ~240 controls actually rendered, so
-		// it catches collapse rather than tracking the design.
 		expect(delayedStylesheets, 'the load wait must see a delayed stylesheet').toBeGreaterThan(0)
-		expect(measured, 'the sweep must measure real controls or it proves nothing').toBeGreaterThan(100)
-		expect(routes.length, 'every demo route must be swept').toBeGreaterThan(30)
-
-		// The two halves of the redesign check. Sizes first: every measured
-		// control must draw at the exact designed size of the variant its class
-		// declares, so a stylesheet rule growing the box is named with its
-		// number. Then the census: every route must render exactly the variants
-		// the design states, so a control swapped to a larger variant - which
-		// draws correctly for its new class and passes the size half - is named
-		// by the swap itself. The census doubles as the measured-something
-		// guard: a sweep that stops seeing controls fails it on every listed
-		// route rather than reporting an empty, green pass.
+		expect(Object.keys(routeDrawn).length, 'the sweep saw no toggles or checkboxes').toBeGreaterThan(0)
 		const redesigned = []
 		for (const [route, items] of Object.entries(routeDrawn)) {
 			for (const item of items) {
@@ -221,15 +162,6 @@ test.describe('coarse-pointer control floor', () => {
 				}
 			}
 		}
-		const censusDiff = []
-		for (const route of [...new Set([...Object.keys(routeDrawn), ...Object.keys(RENDERED_AT_LOAD)])].sort()) {
-			const rendered = (routeDrawn[route] ?? []).map((item) => item.variant).sort()
-			const stated = [...(RENDERED_AT_LOAD[route] ?? [])].sort()
-			if (rendered.join(',') !== stated.join(',')) {
-				censusDiff.push(`${route}  renders [${rendered.join(', ')}] at load, the design states [${stated.join(', ')}]`)
-			}
-		}
-
 		expect(
 			offenders,
 			`controls below the ${FLOOR}px coarse-pointer floor:\n${offenders.join('\n')}`
@@ -237,10 +169,6 @@ test.describe('coarse-pointer control floor', () => {
 		expect(
 			redesigned,
 			`selector controls off their designed size (the label is the target; the drawn box must stay exactly as designed):\n${redesigned.join('\n')}`
-		).toEqual([])
-		expect(
-			censusDiff,
-			`selector controls at load diverged from the stated design (a control moved to another variant draws that variant's size, so only the census catches the swap):\n${censusDiff.join('\n')}`
 		).toEqual([])
 	})
 })

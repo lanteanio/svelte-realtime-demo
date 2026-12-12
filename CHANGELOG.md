@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser discovery and touch checks exercise the routes without requiring duplicate Markdown rows or fixed per-page control counts.
 - The host suite checks the effective Compose listener and build settings with Docker Compose.
 - Browser tests verify that client-side navigation reuses the socket and that the server releases sockets from replaced documents.
 - The README starts with a two-tab example and local setup. Separate guides cover deployment, recovery, configuration, limits, and testing.
