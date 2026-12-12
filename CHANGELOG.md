@@ -277,6 +277,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The backup verifier compares restored and archived row counts in table-name order, including names such as `note` and `note_deletion`.
 - Fresh Linux checkouts can run `./scripts/deploy.sh` and the reset and certificate commands directly.
 - Successful deployments save the revision image and replica count in `.env` for subsequent Compose commands. Failed scale changes roll back to the previous running count.
+- The deployment guide explains how to recover from a failed rollout, including a manual rollback to a local revision image.
 
 
 - The home page groups the boards and demo gallery in one main landmark. The shared canvas in Multiplayer has an accessible name.

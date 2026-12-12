@@ -440,6 +440,45 @@ not edit the file or run another deployment during rollout. Avoid scaling
 through Compose directly. It bypasses the migration and smoke checks, and
 deployments made before this script saved the tag can revert to `:local`.
 
+### Deployment recovery
+
+An automatic rollback leaves the checkout at the failed revision and keeps
+any completed migrations. The app runs the previous image and replica count
+with `docker-compose.rollback.yml`, which disables container healthchecks for
+images that predate `/healthz`. A successful rollback confirms running process
+count, homepage and WebSocket upgrade only. Check the actual state with:
+
+```bash
+docker compose -f docker-compose.yml ps -q app | xargs -r docker inspect --format '{{.Name}} image={{.Config.Image}} running={{.State.Running}} health={{with index .State "Health"}}{{.Status}}{{else}}none{{end}}'
+```
+
+If automatic rollback fails, confirm that the target image is compatible with
+the current schema and configuration. Use the full previous revision from
+the deployment log and the previously healthy replica count. In Bash, with
+Node installed on the host:
+
+```bash
+(
+  set -euo pipefail
+  : "${previous_revision:?set the previous full Git revision}"
+  : "${previous_count:?set the previous healthy replica count}"
+  : "${DEPLOY_BASE_URL:?set the public HTTPS origin}"
+  [[ "$previous_revision" =~ ^[0-9a-f]{40}$ && "$previous_count" =~ ^[1-9][0-9]*$ ]]
+  export APP_IMAGE="svelte-realtime-demo-app:$previous_revision" APP_REPLICAS="$previous_count"
+  docker image inspect "$APP_IMAGE" --format '{{.Id}}'
+  docker compose -f docker-compose.yml -f docker-compose.rollback.yml up -d --no-deps --no-build --pull never --force-recreate --scale "app=$APP_REPLICAS" app
+  . scripts/compose-health.sh
+  wait_for_app_running 180 "$APP_REPLICAS"
+  node scripts/deployment-smoke.mjs "$DEPLOY_BASE_URL" --skip-readiness
+)
+```
+
+This replaces the app replicas together and leaves the saved settings unchanged.
+Do not start a maintenance restart or use a plain Compose update in this
+state. Fix or revert the failing revision upstream, then run
+`APP_REPLICAS="$previous_count" ./scripts/deploy.sh` with that known-good
+count. Confirm the new image, healthy status on every app replica and the
+normal deployment smoke before resuming maintenance.
 
 ### Host access policy
 
