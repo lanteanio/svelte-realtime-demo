@@ -2183,6 +2183,8 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Added
 
+- Flash-sale recovery checks recognize both stock levels and a sold-out catalogue.
+
 - The socket fixture checks the initial storage update. The npm build probe now verifies failure
   propagation and the Docker context check covers character classes in exceptions.
 
