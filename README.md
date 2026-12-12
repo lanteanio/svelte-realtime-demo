@@ -1083,7 +1083,20 @@ operator's private evidence storage so the arithmetic can be reproduced.
 
 ## E2E tests
 
-Playwright tests covering:
+Start Docker before running `npm test` or any browser tier. Each run starts
+disposable PostgreSQL and Redis containers even if your development server
+uses existing services. After `npm ci`, install Playwright's matching Chromium
+build. Repeat the install when Playwright changes. On Linux the system
+dependencies may require administrator privileges.
+
+```bash
+npx playwright install --with-deps chromium
+```
+
+On Windows and macOS with system dependencies already installed, you can
+use `npx playwright install chromium` instead.
+
+The browser suite covers the following areas.
 
 - Board CRUD, note operations (create, edit, drag, delete, color, z-order)
 - Board settings (title, background), persistence across refresh

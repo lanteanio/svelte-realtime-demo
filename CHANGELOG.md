@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The browser test instructions include the Chromium installation step and Docker requirement.
 - The setup guide lists the supported Node.js and native server platforms, PostgreSQL test version and Redis or Valkey requirements.
 - `dev.env.example` pairs local PostgreSQL and Redis containers with the development server. Redis is required for WebSocket admission even on a single worker.
 - `npm run migrate` reads `DATABASE_URL` from the project's `.env` file when the shell does not supply it.
