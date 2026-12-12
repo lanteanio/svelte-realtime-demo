@@ -101,7 +101,7 @@ awk '
  active { count++ }
  END { if (active || tables < 1) exit 72 }
 ' /tmp/source-data.sql > /tmp/archive-counts.tsv
-sort /tmp/archive-counts.tsv
+LC_ALL=C sort -t '|' -k1,1 /tmp/archive-counts.tsv
 printf 'END_ARCHIVE_COUNTS\n'
 pg_dump --data-only -h /tmp -U restore_verifier -d "$RESTORE_DB" --file=/tmp/restored-data.sql
 for item in source restored; do

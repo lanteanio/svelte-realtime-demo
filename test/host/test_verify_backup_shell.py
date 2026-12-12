@@ -26,8 +26,13 @@ class BackupShellTests(unittest.TestCase):
         return subprocess.run([BASH, '-s', '--', *args], input='set -euo pipefail\n' + code,
                               text=True, capture_output=True, env=env)
 
+    def parse_archive(self, dump):
+        start = "awk '\n /^COPY"
+        code = start + between(start, "printf 'END_ARCHIVE_COUNTS")
+        (self.directory / 'source-data.sql').write_bytes(dump.encode())
+        return self.run_shell(code.replace('/tmp/', '"$FIXTURE"/'))
+
     def test_copy_count_parser(self):
-        code = "awk '\n /^COPY" + between("awk '\n /^COPY", "' /tmp/source-data.sql") + "' \"$FIXTURE/dump.sql\""
         good = 'COPY public.notes (id) FROM stdin;\n1\n2\n\\.\n'
         cases = [(good, True, 'public.notes|2\n'),
                  (good.replace('public.notes', '"public"."notes"'), True, 'public.notes|2\n'),
@@ -40,8 +45,7 @@ class BackupShellTests(unittest.TestCase):
                  ('COPY public.bad-name (id) FROM stdin;\n1\n\\.\n', False, '')]
         for dump, valid, output in cases:
             with self.subTest(dump=dump):
-                (self.directory / 'dump.sql').write_text(dump)
-                result = self.run_shell(code)
+                result = self.parse_archive(dump)
                 self.assertEqual(result.returncode == 0, valid, result.stderr)
                 if valid: self.assertEqual(result.stdout, output)
 
@@ -61,8 +65,13 @@ class BackupShellTests(unittest.TestCase):
     def test_section_extraction_and_archive_comparison(self):
         code = 'for section in COUNTS OWNERSHIP ROLES ARCHIVE_COUNTS; do' + between(
             'for section in COUNTS OWNERSHIP ROLES ARCHIVE_COUNTS; do', "printf 'archive_row_counts_match=passed")
-        good = 'BEGIN_COUNTS\npublic.notes|2\nEND_COUNTS\nBEGIN_OWNERSHIP\nowner\nEND_OWNERSHIP\nBEGIN_ROLES\ndigest\nEND_ROLES\nBEGIN_ARCHIVE_COUNTS\npublic.notes|2\nEND_ARCHIVE_COUNTS\n'
-        for content, valid in [(good, True), (good.replace('BEGIN_ARCHIVE_COUNTS\npublic.notes|2', 'BEGIN_ARCHIVE_COUNTS\npublic.notes|3'), False)]:
+        archive = self.parse_archive('COPY public.note_deletion (id) FROM stdin;\n1\n\\.\n'
+                                     'COPY public.note (id) FROM stdin;\n1\n2\n\\.\n')
+        self.assertEqual(archive.returncode, 0, archive.stderr)
+        good = ('BEGIN_COUNTS\npublic.note|2\npublic.note_deletion|1\nEND_COUNTS\n'
+                'BEGIN_OWNERSHIP\nowner\nEND_OWNERSHIP\nBEGIN_ROLES\ndigest\nEND_ROLES\n'
+                f'BEGIN_ARCHIVE_COUNTS\n{archive.stdout}END_ARCHIVE_COUNTS\n')
+        for content, valid in [(good, True), (good.replace('public.note|2', 'public.note|3', 1), False)]:
             (self.directory / 'postgres-result.txt').write_text(content)
             result = self.run_shell('work="$FIXTURE"\n' + code)
             self.assertEqual(result.returncode == 0, valid, result.stderr)
