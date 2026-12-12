@@ -84,7 +84,7 @@ The document client submits edits through the update RPC. The test counts JSON u
 
 ## Shared streams on separate replicas
 
-Run `npm run test:e2e:cluster -- shared-streams shared-feeds shared-orders shared-timers` with disposable local services. Each test opens two browsers on separate replicas for at least two minutes. Writers alternate. A pair of turns gives each browser one local action and one peer action on each page. The limits below are averages per browser after initial sync. A closed or replacement socket fails the steady-state check.
+Run `npm run test:e2e:cluster -- shared-streams shared-feeds shared-orders shared-timers shared-controls` with disposable local services. Each test opens two browsers on separate replicas for at least two minutes. Writers alternate. A pair of turns gives each browser one turn as writer and one as observer. The limits below are averages per browser after initial sync. A closed or replacement socket fails the steady-state check.
 
 | Page | Sent per pair (frames / KiB) | Received (frames / KiB) | Receive interval |
 |---|---:|---:|---|
@@ -98,10 +98,14 @@ Run `npm run test:e2e:cluster -- shared-streams shared-feeds shared-orders share
 | News | 8 / 1 | 32 / 32 | Second |
 | Alarms | 12 / 2 | 24 / 24 | Pair |
 | Jobs | 6 / 1 | 6 / 4 | Second |
+| Flags | 4 / 1 | 8 / 3 | Pair |
+| Schema evolution | 4 / 1 | 8 / 3 | Pair |
+| Cluster cron | 2 / 0.5 | 4 / 1 | Second |
 
 - [Chat, guestbook and todos](test/e2e/shared-streams.cluster.spec.js) run 32 turns four seconds apart. Each message and entry reaches both histories. Each todo passes through creation, a peer toggle and deletion. After measurement the guestbook must also reconcile an offline entry and a missed write.
 - [Leaderboards and replay](test/e2e/shared-feeds.cluster.spec.js) run 16 turns 8.1 seconds apart. Top K changes speed and bias, and up to four replicas publish four time windows. The counter and sequence feed tick once a second. Each visitor resets the counter and pauses and resumes the feed to recover a gap.
 - [Orders and News](test/e2e/shared-orders.cluster.spec.js) run 14 turns 9.4 seconds apart. Checkout sends five requests and receives five replies plus shared count updates. News publishes a signed headline and changes speed. Story lists and multiple ranking windows account for its larger receive budget.
 - [Alarms and jobs](test/e2e/shared-timers.cluster.spec.js) run 16 turns 8.1 seconds apart. A scheduled alarm moves from pending to the shared log once. Each short job returns a receipt, reports completion on both pages and is cleared by the peer. Periodic queue updates continue between submissions.
+- [Flags, schema evolution and cluster cron](test/e2e/shared-controls.cluster.spec.js) run 32 turns four seconds apart. Both visitors see each new banner in the editor and on the page. A counter increment updates both schema versions. The read-only ticker adds and retires rows each second. Both visitors must see the same uninterrupted sequence and the same publisher for each tick.
 
-These pages use JSON for control messages, subscriptions and ordinary RPCs. The tests count named outgoing calls, binary frames and total WebSocket payload bytes in each direction, including replies and control traffic. The reports omit message contents. They exclude transport headers and HTTP requests such as the News webhook. Top K, News and Alarms use public sessions. The other seven pages check shared behavior between Acme and Globex sessions.
+These pages use JSON for control messages, subscriptions and ordinary RPCs. The tests count named outgoing calls, binary frames and total WebSocket payload bytes in each direction, including replies and control traffic. The reports omit message contents. They exclude transport headers and HTTP requests such as the News webhook. Top K, News and Alarms use public sessions. The other ten pages check shared behavior between Acme and Globex sessions.
