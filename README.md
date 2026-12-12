@@ -10,6 +10,11 @@ Open the page, get a random name, drop notes on a shared canvas. Every note, cur
 
 **Source:** [github.com/lanteanio/svelte-realtime-demo](https://github.com/lanteanio/svelte-realtime-demo)
 
+To run the demo locally, follow [Getting started](#getting-started) on the
+`dev` branch. Start PostgreSQL and Redis, copy `dev.env.example` to `.env`,
+then run `npm run migrate` and `npm run dev`. See [E2E tests](#e2e-tests)
+for the browser setup.
+
 ---
 
 ## What it demonstrates

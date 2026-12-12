@@ -170,6 +170,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The local setup and test instructions are linked from the introduction. The migration reference groups commands and conventions separately from the numbered SQL files.
+
 - Each worker limits concurrent job admission checks to one per network and half its database pool (at least one). A busy worker now prompts you to try again instead of reporting an uncertain submission.
 
 - Both Docker stages use Node 22.24.0 on Debian trixie and install dependencies without Git. CI runs on Ubuntu 24.04.
