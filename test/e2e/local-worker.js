@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 
 // Launch an extra worker only for tests that need a different process setting.
 // Keep the main app on its normal production settings throughout the suite.
-export async function localWorker({ fastRenewal = false } = {}) {
+export async function localWorker({ fastRenewal = false, limitedRedis } = {}) {
 	if (process.env.LOCAL_E2E !== '1' || !process.env.LOCAL_E2E_BUILD) throw new Error('Local build required')
 	const host = '127.0.0.1'
 	const probe = createServer().listen(0, host)
@@ -15,25 +15,33 @@ export async function localWorker({ fastRenewal = false } = {}) {
 	await once(probe, 'close')
 	const origin = 'http://' + host + ':' + port
 	const entry = process.env.LOCAL_E2E_BUILD + '/index.js'
-	const child = spawn(process.execPath, [entry], {
+	const command = limitedRedis
+		? ['sh', '-c', 'ulimit -n 128 && exec "$@"', 'sh', process.execPath, entry]
+		: [process.execPath, entry]
+	const child = spawn(command[0], command.slice(1), {
 		stdio: 'inherit',
 		env: {
-			...process.env, HOST: host, PORT: String(port), ORIGIN: origin,
+			...process.env, REDIS_URL: limitedRedis ?? process.env.REDIS_URL,
+			HOST: host, PORT: String(port), ORIGIN: origin,
 			CLUSTER_WORKERS: '', NODE_ENV: 'production',
 			SRD_LOCAL_E2E_SESSION_RENEWAL: fastRenewal ? '1' : '0'
 		}
 	})
-	const closed = once(child, 'close')
+	const closed = new Promise(resolve => child.once('close', resolve))
+	let spawnError
+	child.once('error', error => { spawnError = error })
 	async function stop() {
 		if (child.exitCode === null && !child.signalCode) child.kill()
-		await closed
+		const force = setTimeout(() => child.kill('SIGKILL'), 5000)
+		try { await closed } finally { clearTimeout(force) }
 	}
 	try {
 		await expect.poll(async () => {
+			if (spawnError) throw spawnError
 			if (child.exitCode !== null || child.signalCode) throw new Error('Local worker stopped during startup')
 			return fetch(origin, { signal: AbortSignal.timeout(1500) }).then(r => r.ok, () => false)
 		}, { timeout: 30_000 }).toBe(true)
-		return { origin, stop }
+		return { origin, stop, pid: child.pid }
 	} catch (error) {
 		await stop()
 		throw error

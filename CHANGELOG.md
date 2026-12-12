@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Linux browser tests fill the descriptor table of a production worker and verify that pressure readings recover on the same instance.
 - The deployment guide explains dual-stack proxies and how watcher counts recover when a replica rejoins. Redis tests cover expired remote counts.
 - The main browser suite uses the production session renewal interval. Only the renewal test starts a worker on a five-second interval.
 
