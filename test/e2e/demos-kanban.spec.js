@@ -1,4 +1,11 @@
 import { test, expect } from '@playwright/test'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { createRateLimit } from 'svelte-adapter-uws-extensions/redis/ratelimit'
+import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
+import { DOCUMENT_BYTE_BUDGET, documentBudgetKey } from '../../src/lib/server/document-limits.js'
+import { rpcBudgetKey } from '../../src/lib/server/rpc-budget-key.js'
+import { connect, visitor } from './visitor-sockets.js'
+import { callRpc } from './ws-rpc.js'
 import {
 	addCard,
 	assertColumnCount,
@@ -18,11 +25,77 @@ import {
 	waitInColumn,
 	writeCardThroughReplica
 } from './kanban-helpers.js'
-import { expectTouchTarget, openTouchPage } from './helpers.js'
+import { confirmAndClick, expectTouchTarget, openTouchPage } from './helpers.js'
 
 test.describe.configure({ mode: 'serial' })
 
 test.describe('/demos/kanban', () => {
+	test('a refused delete drops only its own undo and a refused restore stays retryable', async ({ playwright, browser, page, baseURL }) => {
+		test.skip(process.env.LOCAL_E2E !== '1' || !process.env.REDIS_URL, 'uses disposable local Redis')
+		test.setTimeout(60_000)
+		const origin = assertSafeE2ETarget(baseURL).origin
+		expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(process.env.REDIS_URL).hostname)
+		const client = createRedisClient({ url: process.env.REDIS_URL })
+		const limiter = createRateLimit(client, {
+			...DOCUMENT_BYTE_BUDGET, tenant: () => null, keyBy: ws => documentBudgetKey(rpcBudgetKey(ws))
+		})
+		const peer = await browser.newPage({ baseURL })
+		const sockets = []
+		const ids = []
+		try {
+			const cookie = await visitor(playwright, origin)
+			await page.context().addCookies([{ name: 'identity', value: cookie.split('=')[1], url: origin }])
+			const { ws } = await connect(origin, cookie, sockets)
+			const user = await callRpc(ws, 'demos/chaos/myChaosState', [])
+			const subject = { getUserData: () => user }
+			const key = documentBudgetKey(rpcBudgetKey(subject))
+			await Promise.all([openKanban(page), openKanban(peer)])
+			ids.push(await addCard(page, 'doing', 'accepted-' + Date.now()))
+			ids.push(await addCard(page, 'todo', 'refused-' + Date.now()))
+			const [accepted, refused] = ids
+			await waitInColumn(peer, accepted, 'doing')
+			await waitInColumn(peer, refused, 'todo')
+			await deleteCard(page, accepted)
+			await expect(card(peer, accepted)).toHaveCount(0)
+			await expect(undoToast(page, accepted)).toHaveAccessibleName('Undo delete')
+
+			// A full document budget interval outlasts the ordinary undo window.
+			await limiter.reset(key)
+			expect((await limiter.consume(subject, DOCUMENT_BYTE_BUDGET.points)).remaining).toBe(0)
+			await confirmAndClick(page.getByTestId('kb-delete-' + refused), undefined, { undoable: true })
+			const warning = page.getByTestId('document-refusal')
+			await expect(warning).toContainText('Editing too quickly')
+			await expect(page.getByTestId('kb-synced-badge')).toBeVisible()
+			await waitInColumn(page, refused, 'todo')
+			await waitInColumn(peer, refused, 'todo')
+			// Check now. Polling until the stale toast expires would also pass.
+			expect(await undoToast(page, refused).count()).toBe(0)
+			await expect(undoToast(page, accepted)).toBeVisible()
+			await expect(undoToast(page, accepted)).toBeDisabled()
+			await expect(warning).toBeHidden({ timeout: 15_000 })
+			await expect(undoToast(page, refused)).toHaveCount(0)
+			await expect(undoToast(page, accepted)).toBeEnabled()
+
+			await limiter.ban(key, 2_000)
+			await undoToast(page, accepted).click()
+			await expect(warning).toContainText('Editing too quickly')
+			await expect(page.getByTestId('kb-synced-badge')).toBeVisible()
+			await expect(card(page, accepted)).toHaveCount(0)
+			await expect(card(peer, accepted)).toHaveCount(0)
+			await expect(warning).toBeHidden({ timeout: 15_000 })
+			await undoDeleteCard(page, accepted)
+			await waitInColumn(peer, accepted, 'doing')
+			await expect(undoToast(page, accepted)).toHaveCount(0)
+			await deleteCard(page, refused)
+			await expect(card(peer, refused)).toHaveCount(0)
+			await expect(undoToast(page, refused)).toBeVisible()
+		} finally {
+			for (const socket of sockets) socket.terminate()
+			for (const id of ids) await deleteCard(peer, id)
+			await Promise.allSettled([peer.close(), client.redis.quit()])
+		}
+	})
+
 	test('a refused update keeps drafts and undo, and a delayed refusal cannot discard the next mount', async ({ page }) => {
 		const mounts = []
 		let deliver

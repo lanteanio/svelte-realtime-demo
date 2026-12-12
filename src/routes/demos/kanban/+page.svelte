@@ -133,6 +133,48 @@
 	const UNDO_WINDOW_MS = 8000
 	let pendingUndos = $state([])
 	const undoTimers = new Map()
+	let syncedBoard = $state.raw(null)
+	let syncedRefusal = $state.raw(null)
+	// A byte-rate refusal replaces the handle. Size refusals reload the
+	// replica inside the same handle. Neither empty interim map is evidence
+	// that a delete took effect.
+	const reloading = $derived(board !== syncedBoard || board.lastRefusal !== syncedRefusal)
+	const undoPaused = $derived(reloading || !!session.refusal)
+	const visibleUndos = $derived(pendingUndos.filter(entry => !entry.restoring && !cards.has(entry.id)))
+
+	function startUndoTimer(token) {
+		clearTimeout(undoTimers.get(token))
+		if (!undoPaused) undoTimers.set(token, setTimeout(() => forgetUndo(token), UNDO_WINDOW_MS))
+	}
+
+	// A cooldown can last longer than the entire undo window.
+	$effect(() => {
+		const paused = undoPaused
+		untrack(() => {
+			for (const { token } of pendingUndos) {
+				if (paused) clearTimeout(undoTimers.get(token))
+				else startUndoTimer(token)
+			}
+		})
+	})
+
+	$effect(() => {
+		if (!board.synced) return
+		const refreshed = reloading
+		syncedBoard = board
+		syncedRefusal = board.lastRefusal
+		for (const entry of pendingUndos) {
+			const present = cards.has(entry.id)
+			if (refreshed && !present) {
+				// The delete survived, but an optimistic restore did not.
+				entry.restoring = false
+			} else if (refreshed || present !== entry.restoring) {
+				// A reloaded card needs no undo. Also retire the snapshot if
+				// a peer restored it or deleted it again after our restore.
+				forgetUndo(entry.token)
+			}
+		}
+	})
 
 	function forgetUndo(token) {
 		const timer = undoTimers.get(token)
@@ -157,15 +199,14 @@
 			})
 			if (!isCardRecord(record)) return
 			const token = crypto.randomUUID()
-			pendingUndos = [...pendingUndos, { token, id, record, colId, index }]
-			undoTimers.set(token, setTimeout(() => forgetUndo(token), UNDO_WINDOW_MS))
+			pendingUndos = [...pendingUndos, { token, id, record, colId, index, restoring: false }]
+			startUndoTimer(token)
 		})
 	}
 
 	function undoDelete(token) {
 		const entry = pendingUndos.find((item) => item.token === token)
-		if (entry === undefined) return
-		forgetUndo(entry.token)
+		if (!entry || entry.restoring || undoPaused) return
 		markLocal(entry.id)
 		tryEdit(() => {
 			const order = orders[entry.colId]
@@ -179,6 +220,10 @@
 				cards.set(entry.id, entry.record)
 				order.insert(Math.min(entry.index, order.length), entry.id)
 			})
+			// Hide the action immediately, but retain its snapshot for a
+			// refusal. The local map reflects writes before admission.
+			entry.restoring = true
+			startUndoTimer(token)
 		})
 	}
 
@@ -297,15 +342,16 @@
      toast from swallowing clicks aimed at the board underneath it; the button
      takes its own events back. -->
 <div class="toast toast-end z-50 pointer-events-none" role="status" aria-live="polite">
-	{#each pendingUndos as undo (undo.token)}
+	{#each visibleUndos as undo (undo.token)}
 		<div class="alert alert-warning py-2 px-3 text-sm shadow-lg gap-2" data-testid="kb-undo-toast">
-			<span class="truncate max-w-[12rem]">Deleted "{undo.record.title}"</span>
+			<span class="truncate max-w-[12rem]">"{undo.record.title}"</span>
 			<button
 				class="btn btn-xs pointer-events-auto pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+				disabled={undoPaused}
 				onclick={() => undoDelete(undo.token)}
 				data-testid="kb-undo-{undo.id}"
 			>
-				Undo
+				Undo delete
 			</button>
 		</div>
 	{/each}
