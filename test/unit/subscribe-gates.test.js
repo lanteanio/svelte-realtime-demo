@@ -169,6 +169,26 @@ test('both document editors spend bytes before execution and refuse unavailable 
 	])
 })
 
+test('binary writes on both documents use the byte budget of the submitting mount', async () => {
+	const notices = []
+	const costs = []
+	const ws = { getUserData: () => ({ id: 'editor' }), send: data => notices.push(JSON.parse(data)) }
+	const ordinary = { consume: () => assert.fail('binary updates use the document budget') }
+	const check = boardBeforeExecute(ordinary, localRevocation(), ordinary, {
+		async consume(socket, bytes) {
+			assert.equal(socket, ws)
+			costs.push(bytes)
+			return { allowed: costs.length === 1, resetMs: 2000 }
+		}
+	})
+	await check(ws, 'demos/kanban/kanban/__doc/update', [new Uint8Array(12).subarray(3, 8), 3])
+	await assert.rejects(check(ws, 'demos/collab-editor/editorDoc/__doc/update', [new Uint8Array(7), 4]), { code: 'RATE_LIMITED' })
+	assert.deepEqual(costs, [5, 7])
+	assert.deepEqual(notices.map(n => [n.topic, n.event, n.data.document, n.data.mount]), [
+		['demos:document-write', 'refused', 'collab-editor', 4]
+	])
+})
+
 test('a refusal identifies the submitting mount even after another sync', async () => {
 	const notices = []
 	const ws = { getUserData: () => ({ id: 'editor' }), send: data => notices.push(JSON.parse(data)) }

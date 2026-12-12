@@ -670,13 +670,14 @@ export const message = createMessage({
 			// Bind notices in receive order, before either limiter awaits Redis.
 			ws.send(JSON.stringify({ topic: DOCUMENT_FEEDBACK, event: 'mount', data: { document, mount } }))
 		}
-		if (document && rpcPath.endsWith('/update') && Array.isArray(args?.[0]) && args[0].length) {
+		const update = args?.[0]
+		if (document && rpcPath.endsWith('/update') && (Array.isArray(update) || update instanceof Uint8Array) && update.length) {
 			// A volatile write has no ordinary RPC reply. Send the refusing
 			// socket a direct reset notice before stopping the handler. No
 			// document state is applied, persisted or relayed on this path.
 			let decision
 			try {
-				decision = await documentLimiter.consume(ws, args[0].length)
+				decision = await documentLimiter.consume(ws, update.length)
 			} catch {
 				decision = { allowed: false, resetMs: REDIS_BREAKER_RESET_MS, unavailable: true }
 			}
