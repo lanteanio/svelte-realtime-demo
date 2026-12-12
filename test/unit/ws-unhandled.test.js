@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { storageSnapshot } from '../../src/lib/server/redis-breakers.js'
 import { registerDiagnosticSocket, reportSocketDiagnostic } from '../../src/lib/server/socket-diagnostics.js'
 
 // Replay accepted connections in process, with only the gallery membership
@@ -14,7 +15,7 @@ function extractOpen(galleryPresence) {
 		.map(node => source.slice(node.start, node.end)).join('\n')
 	const hooks = { open() {} }
 	const deps = {
-		registerDiagnosticSocket, reportSocketDiagnostic, galleryPresence, sourceCapacityRefusal: Symbol(),
+		registerDiagnosticSocket, reportSocketDiagnostic, storageSnapshot, galleryPresence, sourceCapacityRefusal: Symbol(),
 		sourceCapacity: { open: () => true }, env: {}, sourceAddressBucket() {},
 		sessionRevocation: { track: () => true }, sessionRenewal: { track() {} }, sessionOf() {},
 		tenantScopeTracker: hooks, bus: { hooks }, realtimeConfig: hooks, registry: { hooks }
@@ -60,9 +61,11 @@ test('four presence failures and a missing message type correlate to their accep
 		cursor: { hooks: { message() {} } }, presence: { hooks: { message() {} } }
 	})
 	function connect(index, fail) {
-		const ws = { fail, getUserData: () => ({ id: 'private-user-' + index, tenant: index === 2 ? 'acme' : 'private-tenant' }) }
+		const sent = []
+		const ws = { fail, send: frame => sent.push(frame), getUserData: () => ({ id: 'private-user-' + index, tenant: index === 2 ? 'acme' : 'private-tenant' }) }
 		const platform = { requestId: 'private-request-' + index }
 		enter(ws, { platform })
+		assert.deepEqual(sent, [storageSnapshot()])
 		return frame => onUnhandled(ws, encodeFrame(frame), platform)
 	}
 	const normal = connect(0, false)

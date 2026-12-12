@@ -2183,6 +2183,9 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Added
 
+- The socket fixture checks the initial storage update. The npm build probe now verifies failure
+  propagation and the Docker context check covers character classes in exceptions.
+
 - A Redis integration test publishes through the application replay factory and checks the one-hour
   expiry on both events and resume metadata.
 

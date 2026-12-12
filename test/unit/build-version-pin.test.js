@@ -581,7 +581,9 @@ function assertContextLeavesOut(dir, text = readRepoFile('.dockerignore')) {
 			continue
 		}
 		const first = pattern.split('/')[0]
-		if (first === '**' || posix.matchesGlob(dir, first)) excluded = false
+		// In Docker [!u] includes both ! and u. Node instead treats the
+		// leading ! as negation. Neither output name contains a literal !.
+		if (first === '**' || posix.matchesGlob(dir, first.replaceAll('[!', '['))) excluded = false
 	}
 	assert.ok(excluded, `.dockerignore must exclude ${dir} and its contents`)
 }
@@ -589,25 +591,25 @@ function assertContextLeavesOut(dir, text = readRepoFile('.dockerignore')) {
 test('build exclusions tolerate unrelated edits and reject re-included output', () => {
 	const rules = '# Verzeichnisse für lokale Builds\n/build/\n!docs/*.md'
 	assertContextLeavesOut('build', rules)
-	for (const exception of ['build', 'fixtures/../build/index.js', 'b*ld/**', '**/index.js']) {
+	for (const exception of ['build', 'fixtures/../build/index.js', 'b*ld/**', 'b[!u]ild/**', '**/index.js']) {
 		assert.throws(() => assertContextLeavesOut('build', rules + '\n!' + exception), /must exclude build/)
 	}
 })
 
 // Let npm interpret the actual project settings and package script. Substitute
 // a recorder for the build to check which entry point the shell reaches.
-function checkNpmBuild(scripts, config) {
+function checkNpmBuild(scripts, config, exitCode = 0) {
 	const dir = mkdtempSync(join(tmpdir(), 'srd-npm-build-'))
 	try {
 		mkdirSync(join(dir, 'scripts'))
 		writeFileSync(join(dir, 'package.json'), JSON.stringify({ private: true, scripts }))
 		writeFileSync(join(dir, '.npmrc'), config)
 		writeFileSync(join(dir, 'scripts/build.mjs'),
-			"import { appendFileSync } from 'node:fs'\nappendFileSync('calls', 'build\\n')\n")
+			`import { appendFileSync } from 'node:fs'\nappendFileSync('calls', 'build\\n')\nprocess.exitCode = ${exitCode}\n`)
 		const result = process.platform === 'win32'
 			? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'npm.cmd run build'], { cwd: dir, encoding: 'utf8', timeout: 10000 })
 			: spawnSync('npm', ['run', 'build'], { cwd: dir, encoding: 'utf8', timeout: 10000 })
-		assert.equal(result.status, 0, String(result.error || result.stderr || result.stdout))
+		assert.equal(result.status, exitCode, String(result.error || result.stderr || result.stdout))
 		assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'build\n')
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
@@ -622,6 +624,7 @@ test('every build entry point runs scripts/build.mjs: npm run build and the e2e 
 	const pkg = JSON.parse(readRepoFile('package.json'))
 	const npmrc = existsSync(new URL('../../.npmrc', import.meta.url)) ? readRepoFile('.npmrc') : ''
 	checkNpmBuild(pkg.scripts, npmrc)
+	checkNpmBuild(pkg.scripts, npmrc, 3)
 	// npm runs these around `build` on its own, outside the pin.
 	for (const hook of ['prebuild', 'postbuild']) {
 		assert.equal(pkg.scripts[hook], undefined, `npm run build would also run ${hook}`)
