@@ -1,15 +1,11 @@
 /**
- * Random identity and slug generation.
+ * Random identity generation.
  *
  * Users get a random name (like "Cosmic Penguin") and color on first visit.
- * Boards get a random slug (like "cosmic-penguin-742") for their URL.
  *
  * 30 adjectives x 30 nouns = 900 name combinations. Collisions are harmless
  * because names are just for display, not authentication. The UUID in the
  * identity cookie is what uniquely identifies a user.
- *
- * Slug collisions ARE handled - see boards.js which retries up to 5 times
- * with different random slugs if a duplicate is generated.
  */
 
 const adjectives = [
@@ -41,12 +37,4 @@ export function generateIdentity() {
 	const noun = nouns[Math.floor(Math.random() * nouns.length)]
 	const color = colors[Math.floor(Math.random() * colors.length)]
 	return { name: `${adj} ${noun}`, color }
-}
-
-/** Generate a URL-safe slug like "plucky-taco-576" for a new board. */
-export function generateSlug() {
-	const adj = adjectives[Math.floor(Math.random() * adjectives.length)].toLowerCase()
-	const noun = nouns[Math.floor(Math.random() * nouns.length)].toLowerCase()
-	const n = Math.floor(Math.random() * 900) + 100
-	return `${adj}-${noun}-${n}`
 }

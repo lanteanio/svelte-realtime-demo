@@ -6,7 +6,7 @@
 	- Drag: moves the note (pointer capture for smooth dragging)
 	- Double-click: enters edit mode (shows textarea)
 	- Blur saves an edit. Escape cancels it.
-	- Hover: shows delete (X) and color picker (palette) buttons
+	- Delete and color controls stay below the text.
 
 	The note doesn't own its data - it receives everything via props
 	and calls parent callbacks (onMove, onEdit, onDelete, onFocus) to
@@ -257,7 +257,6 @@
 
 	<!-- Keep controls and attribution in their own row, below the text. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<!-- On mobile, controls are always visible (no hover on touch devices) -->
 	<div class="flex shrink-0 items-center gap-1 px-2 py-1" onpointerdown={stopDrag}>
 		<span class="mr-auto min-w-0 truncate text-xs">{note.creator_name}</span>
 		<!-- Compact on fine pointers, 44px where taps land; the color popover trades its row for a grid on coarse pointers so full-size dots still fit the note. -->

@@ -108,6 +108,15 @@ test.describe('/board/[slug]', () => {
 		await page.waitForURL(/\/$/)
 	})
 
+	test('a repeated board title keeps a recognizable URL and gets a unique suffix', async ({ page }) => {
+		const stamp = Date.now()
+		const title = `Gr\u00f6\u00dfe ${stamp}`
+		const path = await createFreshBoard(page, title)
+		expect(path).toBe('/board/grosse-' + stamp)
+		const second = await createFreshBoard(page, title)
+		expect(second).toMatch(new RegExp('^' + path + '-[a-f0-9]{8}$'))
+	})
+
 	test('a double-click leaves the caret in the note, so the next keystroke lands', async ({ page }) => {
 		await createFreshBoard(page, `Board focus ${Date.now()}`)
 		const box = await boardCanvas(page).boundingBox()

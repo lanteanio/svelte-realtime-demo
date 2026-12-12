@@ -46,7 +46,7 @@ const PROTECTED_SLUGS = ['stress-me-out']
  */
 export const createBoard = live.idempotent({ ttl: 60 }, async (ctx, title) => {
 	const cleanTitle = validateBoardTitle(title)
-	const base = cleanTitle.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+	const base = cleanTitle.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('\u00df', 'ss')
 		.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/g, '') || 'board'
 	let board
 	for (let attempt = 0; attempt < 5; attempt++) {

@@ -289,6 +289,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+- New board links spell the German sharp s as ss. Browser tests check duplicate titles and verify both note controls stay visible below the text.
 - Navigation labels, captions and secondary text use a solid theme colour in light and dark mode. Text on alerts and coloured buttons keeps the foreground of its own surface.
 - The home page groups the boards and demo gallery in one main landmark. The shared canvas in Multiplayer has an accessible name.
 - The home link announces Svelte Realtime Demo once, even on narrow screens that show only the family mark.

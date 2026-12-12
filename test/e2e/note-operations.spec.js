@@ -76,14 +76,21 @@ test.describe.serial('Note Operations', () => {
 		await expect(note).toBeFocused();
 	});
 
-	test('the note exposes delete and color picker buttons without hovering', async ({ page }) => {
+	test('delete and color controls stay visible below the note text without hovering', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForWS(page);
 		await waitForBoardReady(page);
 
 		const note = getNotes(page).first();
-		await expect(note.getByRole('button', { name: 'Delete note' })).toBeVisible();
-		await expect(note.getByRole('button', { name: 'Pick color' })).toBeVisible();
+		const text = await note.locator('p').boundingBox();
+		expect(text.height).toBeGreaterThan(0);
+		for (const name of ['Delete note', 'Pick color']) {
+			const control = note.getByRole('button', { name });
+			await expect(control).toBeVisible();
+			expect(await control.evaluate(el => el.checkVisibility({ opacityProperty: true })), name).toBe(true);
+			const box = await control.boundingBox();
+			expect(box.y, name + ' overlaps the note text').toBeGreaterThanOrEqual(text.y + text.height);
+		}
 	});
 
 	test('color picker opens and changes note color', async ({ page }) => {
