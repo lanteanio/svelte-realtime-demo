@@ -74,12 +74,12 @@ test('the 16 KiB UTF-8 limit includes the final byte and cancels an oversized un
 
 test('each exact Core Web Vitals rating boundary stays in its inclusive histogram bucket', async () => {
 	const day = '2026-10-28'
-	const key = 'field-performance:v2:' + day + ':mobile:4g:unknown'
+	const key = 'field-performance:v2.1:' + day + ':mobile:4g:unknown'
 	for (const values of [[2500, 200, 0.1], [4000, 500, 0.25]]) {
 		const navigation = sample()
 		for (const [index, metric] of ['lcp', 'inp', 'cls'].entries()) navigation.metrics[metric] = { eligible: true, value: values[index] }
 		const fields = fieldPerformanceIncrements(parseFieldPerformanceSample(navigation))
-		const hash = { collectorVersion: '2.0.0' }
+		const hash = { collectorVersion: '2.1.0' }
 		for (const field of fields) hash[field] = '20'
 		const output = await readFieldPerformanceDay(redisWithRows({ [key]: hash }), day)
 		const summary = summarizeFieldPerformance(output)
@@ -99,10 +99,10 @@ test('a navigation is admitted and counted by one script over fixed bucket field
 	assert.equal(keyCount, 3)
 	const dayStart = Date.parse('2026-10-28T00:00:00Z') / 1000
 	assert.deepEqual(args, [
-		'field-performance:v2:2026-10-28:mobile:4g:unknown',
+		'field-performance:v2.1:2026-10-28:mobile:4g:unknown',
 		'field-performance:v2:budget:day:2026-10-28',
 		`field-performance:v2:budget:minute:${Math.floor(Date.parse('2026-10-28T12:00:30Z') / 60_000)}`,
-		'2.0.0', dayStart + 32 * 86_400, dayStart + 2 * 86_400, 20_000, 120,
+		'2.1.0', dayStart + 32 * 86_400, dayStart + 2 * 86_400, 20_000, 120,
 		Math.floor(Date.parse('2026-10-28T12:00:30Z') / 60000), Date.parse('2026-10-28T12:00:30Z') / 1000,
 		// 1200 ms falls in the bucket bounded by 1250 ms, CLS 0.04 in the one bounded by 0.05.
 		'navigationCount', 'lcp.eligibleCount', 'lcp.bucket:16', 'cls.eligibleCount', 'cls.bucket:3'
@@ -167,8 +167,8 @@ test('the body reader stops at the cap whatever length is declared', async () =>
 })
 
 test('daily exports read the fixed keys and report bucket bounds with missing coverage', async () => {
-	const key = 'field-performance:v2:2026-10-28:mobile:4g:unknown'
-	const row = { collectorVersion: '2.0.0', navigationCount: '2' }
+	const key = 'field-performance:v2.1:2026-10-28:mobile:4g:unknown'
+	const row = { collectorVersion: '2.1.0', navigationCount: '2' }
 	for (const name of ['lcp', 'inp', 'cls']) {
 		row[`${name}.eligibleCount`] = '2'
 		row[`${name}.missingCount`] = '1'
@@ -178,6 +178,7 @@ test('daily exports read the fixed keys and report bucket bounds with missing co
 	row['cls.bucket:3'] = '1'
 	const redis = redisWithRows({ [key]: row })
 	const output = await readFieldPerformanceDay(redis, '2026-10-28')
+	assert.equal(output.collectorVersion, '2.1.0')
 	assert.equal(redis.requested.length, 20)
 	assert.equal(output.segments.length, 1)
 	assert.deepEqual(output.window, { start: '2026-10-28', end: '2026-10-29' })
@@ -194,13 +195,13 @@ test('daily exports read the fixed keys and report bucket bounds with missing co
 })
 
 test('daily reads reject invalid dates and corrupt or inconsistent stored counters', async () => {
-	const key = 'field-performance:v2:2026-10-28:desktop:unknown:unknown'
+	const key = 'field-performance:v2.1:2026-10-28:desktop:unknown:unknown'
 	await assert.rejects(readFieldPerformanceDay(redisWithRows({}), '2026-02-30'), { code: 'FIELD_PERFORMANCE_INVALID' })
 	for (const row of [
-		{ collectorVersion: '2.0.0', navigationCount: 'not-a-count' },
+		{ collectorVersion: '2.1.0', navigationCount: 'not-a-count' },
 		{ collectorVersion: '1.0.0', navigationCount: '1' },
-		{ collectorVersion: '2.0.0', navigationCount: '1', 'lcp.eligibleCount': '1' },
-		{ collectorVersion: '2.0.0', navigationCount: '1', 'lcp.eligibleCount': '2', 'lcp.bucket:3': '2' }
+		{ collectorVersion: '2.1.0', navigationCount: '1', 'lcp.eligibleCount': '1' },
+		{ collectorVersion: '2.1.0', navigationCount: '1', 'lcp.eligibleCount': '2', 'lcp.bucket:3': '2' }
 	]) {
 		await assert.rejects(readFieldPerformanceDay(redisWithRows({ [key]: row }), '2026-10-28'), /invalid stored sample/)
 	}

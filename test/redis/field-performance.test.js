@@ -92,7 +92,7 @@ test('minute and UTC-day refusals report their actual reset and retain existing 
 	const dayKey = 'field-performance:v2:budget:day:' + day
 	const minuteIndex = Math.floor(now.getTime() / 60_000)
 	const minuteKey = 'field-performance:v2:budget:minute:' + minuteIndex
-	const segmentKey = 'field-performance:v2:' + day + ':desktop:unknown:unknown'
+	const segmentKey = 'field-performance:v2.1:' + day + ':desktop:unknown:unknown'
 	const input = sample(2500, 200, 0.1)
 	await replicaA.set(dayKey, '19998')
 	await replicaA.set(minuteKey, '119')
@@ -139,6 +139,6 @@ test('workers with clocks on different days consume the same Redis budget and re
 	assert.ok(refused.retryAfter >= end - latest && refused.retryAfter <= Math.min(86400, end - now))
 	for (const offset of [-3, 3]) {
 		const wrong = new Date((now + offset * 86400) * 1000).toISOString().slice(0, 10)
-		assert.equal(await replicaA.exists('field-performance:v2:' + wrong + ':desktop:unknown:unknown'), 0)
+		assert.equal(await replicaA.exists('field-performance:v2.1:' + wrong + ':desktop:unknown:unknown'), 0)
 	}
 })

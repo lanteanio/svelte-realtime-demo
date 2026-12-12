@@ -33,7 +33,7 @@ const BOUNDS = {
 }
 
 const RETENTION_SECONDS = 32 * 24 * 60 * 60
-const COLLECTOR_VERSION = '2.0.0'
+const COLLECTOR_VERSION = '2.1.0'
 export const FIELD_PERFORMANCE_BODY_BYTES = 16_384
 export const FIELD_PERFORMANCE_MINUTE_SAMPLES = 120
 export const FIELD_PERFORMANCE_DAY_SAMPLES = 20_000
@@ -81,7 +81,7 @@ function validDay(value) {
 }
 
 function keyFor(day, device, connection) {
-	return `field-performance:v2:${day}:${device}:${connection}:unknown`
+	return `field-performance:v2.1:${day}:${device}:${connection}:unknown`
 }
 
 export function fieldPerformanceEnabled() {
@@ -213,7 +213,8 @@ export async function readFieldPerformanceDay(redis, day) {
 	}
 	return {
 		schemaVersion: 1,
-		datasetKind: 'field',
+		// Collection is supported only on isolated test deployments.
+		datasetKind: 'test',
 		collectorVersion: COLLECTOR_VERSION,
 		window: { start: day, end: new Date(Date.parse(`${day}T00:00:00.000Z`) + 86_400_000).toISOString().slice(0, 10) },
 		coverage: dimensions,

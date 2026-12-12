@@ -45,7 +45,11 @@ test('opt-in collection exports aggregate browser performance without identity f
 			window.dispatchEvent(new PageTransitionEvent('pagehide'))
 			return navigator.connection?.effectiveType ?? 'unknown'
 		})
-		expect((await beacon).status()).toBe(202)
+		const response = await beacon
+		expect(response.status()).toBe(202)
+		const headers = await response.request().allHeaders()
+		expect(headers).not.toHaveProperty('cookie')
+		expect(headers).not.toHaveProperty('referer')
 		return connection
 	}
 
@@ -59,7 +63,7 @@ test('opt-in collection exports aggregate browser performance without identity f
 	}
 
 	await openNavigation(page)
-	// A fast click may fall below the collector's 40 ms Event Timing threshold.
+	// A fast click may fall below the browser's Event Timing threshold.
 	// Give this trusted click a measurable handler and independently observe when
 	// Chromium reports it before the collector snapshots the navigation.
 	const themeSwitch = page.locator('label.swap')
@@ -95,7 +99,7 @@ test('opt-in collection exports aggregate browser performance without identity f
 		return output.segments.reduce((total, segment) => total + segment.navigationCount, 0)
 	}).toBe(3, JSON.stringify(apiResponses))
 	expect(output.schemaVersion).toBe(1)
-	expect(output.datasetKind).toBe('field')
+	expect(output.datasetKind).toBe('test')
 	expect(output.coverage.geography).toEqual(['unknown'])
 	const passiveSegment = output.segments.find(row => row.device === 'mobile')
 	expect(passiveSegment.navigationCount).toBe(1)
@@ -126,10 +130,16 @@ test('field ingestion enforces its HTTP size, storage and budget contracts', asy
 			lcp: { eligible: true, value: 1001 }, inp: { eligible: false, value: null }, cls: { eligible: false, value: null }
 		}
 	}
+	// The admission script uses Redis TIME. The browser runner can be on
+	// the opposite side of a second or UTC boundary from its container.
+	async function redisTime() {
+		const [seconds, micros] = await client.time()
+		return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000)
+	}
 	async function expectRefusal(windowMs) {
-		const before = Date.now()
+		const before = await redisTime()
 		const response = await request.post(endpoint, { data })
-		const after = Date.now()
+		const after = await redisTime()
 		expect(response.status()).toBe(429)
 		const seconds = Number(response.headers()['retry-after'])
 		// If the request straddles the boundary, either admitted window can answer.
@@ -148,7 +158,7 @@ test('field ingestion enforces its HTTP size, storage and budget contracts', asy
 		expect((await request.post(endpoint, { data: valid.padEnd(16_385), headers })).status()).toBe(413)
 		data.metrics.lcp.value = 1002
 		expect((await request.post(endpoint, { data })).status()).toBe(202)
-		const now = Date.now()
+		const now = await redisTime()
 		const minutes = [0, 1].map(delta => 'field-performance:v2:budget:minute:' + (Math.floor(now / 60_000) + delta))
 		const days = [0, 1].map(delta => 'field-performance:v2:budget:day:' + new Date(now + delta * 86_400_000).toISOString().slice(0, 10))
 		keys = [...minutes, ...days]

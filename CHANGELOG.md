@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The optional browser performance collector sends measurements without cookies or a referrer. Version 2.1 groups layout shifts into sessions, ranks interactions and keeps its test data separate from earlier histograms.
 - CI allows an hour for the full verification job. Individual test deadlines and retry settings are unchanged.
 - The demo now uses SvelteKit 3 and Vite 8. The Docker image runs Node 22 on Debian trixie.
 - The app pins `svelte-adapter-uws` next.99, `svelte-adapter-uws-extensions` next.66 and `svelte-realtime` next.93.

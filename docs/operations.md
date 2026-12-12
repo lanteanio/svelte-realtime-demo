@@ -591,12 +591,26 @@ Keep collection disabled on the public demo. For an isolated test deployment,
 setting `FIELD_PERFORMANCE_COLLECTION=1` at runtime
 enables both the endpoint and the browser collector. The browser
 uses native PerformanceObserver entries for LCP, INP and CLS and sends one
-sample on pagehide or the first hidden transition. Redis retains only aggregate
+sample on pagehide or the first hidden transition. The request stays on the
+same origin, omits cookies and referrers, and refuses redirects. All exports
+from this test collector are labelled `test`. Redis retains only aggregate
 counts and bucketed value distributions, for 32 days after the UTC day they
 describe. No visitor or metric IDs, content, URLs, raw IPs or per-visit
 timestamps are collected. Geography is always `unknown` until a trustworthy
 classification source is configured. Collection across replicas shares the
 same daily Redis aggregates.
+
+Measurement starts after the collector loads on a visible document. It can
+miss early interactions and includes in-app navigation through the first hide.
+The collector drains pending entries before sending. It records the largest
+[layout shift session](https://web.dev/articles/cls) and ranks the longest
+event for each [interaction](https://web.dev/articles/inp). For INP it skips
+one slowest interaction per 50 interactions. Browser coverage varies. The
+[Event Timing threshold](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceObserver/observe)
+is 16 ms. Without a browser interaction count the rank uses observed interactions
+only. If the required duration is unavailable or the page exceeds 1,024 observed
+interactions, the collector reports a missing value. Interaction IDs stay in
+page memory and are discarded on submission.
 
 `POST /api/field-performance` accepts JSON samples of at most 16 KiB and reads
 no further than that, whatever length the request declares. Samples are
@@ -617,9 +631,10 @@ The daily reset takes precedence when both limits are reached.
 
 `GET /api/field-performance?date=YYYY-MM-DD` returns that UTC day's raw
 aggregate export and accepts the same `X-Scrape-Token` protection as
-`/metrics`. Exports read the version 2 histogram namespace introduced with
-collector 2.0.0. Dates with only version 1 aggregates return an
-empty segment list. Each version 1 hash expires 32 days after its last write.
+`/metrics`. Collector 2.1.0 reads separate histograms so updated measurements
+stay apart from earlier samples. Dates with only earlier aggregates return an
+empty segment list. The minute and day admission counters remain shared with
+2.0.0. Use a fresh isolated deployment when changing collectors.
 The existing offline validator summarizes either a downloaded export or a
 local fixture. Production collection must remain off until its
 deployment and retention are separately authorized.
