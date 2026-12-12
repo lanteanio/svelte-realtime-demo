@@ -3,10 +3,9 @@ import { once } from 'node:events'
 import { WebSocket } from 'ws'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { createRateLimit } from 'svelte-adapter-uws-extensions/redis/ratelimit'
-import { RPC_SOURCE_BUDGET, anonymousRpcIdentity, rpcBudgetKey, rpcSourceBudgetKey, sourceDigest } from '../../src/lib/server/rpc-budget-key.js'
+import { anonymousRpcIdentity, rpcBudgetKey, sourceDigest } from '../../src/lib/server/rpc-budget-key.js'
 import { assertSafeE2ETarget, toWebSocketURL, toHandshakeOrigin } from '../../scripts/test-target.mjs'
 import { callRpc } from './ws-rpc.js'
-import { connect, visitor } from './visitor-sockets.js'
 
 test('two replicas charge one anonymous principal and independent cookie-backed principals', async () => {
 	test.skip(!process.env.INSTANCE_B || !process.env.REDIS_URL, 'requires the isolated cluster and its Redis')
@@ -78,39 +77,4 @@ test('two replicas charge one anonymous principal and independent cookie-backed 
 		await expect.poll(() => issuance(origins[1])).toEqual(afterConfirm)
 		expect(await balance(source)).toBe(start - 2)
 	} finally { await client.redis.quit() }
-})
-
-test('authenticated tenants and temporary visitors spend the same network allowance across workers', async ({ playwright }) => {
-	test.skip(process.env.LOCAL_E2E !== '1' || !process.env.INSTANCE_B, 'requires isolated replica and Redis fixtures')
-	const origins = [process.env.BASE_URL, process.env.INSTANCE_B].map(url => assertSafeE2ETarget(url).origin)
-	const redisURL = new URL(process.env.REDIS_URL)
-	expect(redisURL.hostname).toBe('127.0.0.1')
-	const client = createRedisClient({ url: redisURL.href, autoShutdown: false })
-	const network = createRateLimit(client, { ...RPC_SOURCE_BUDGET, tenant: () => null, keyBy: rpcSourceBudgetKey })
-	const sockets = []
-	try {
-		const [cookieA, cookieB] = await Promise.all([
-			visitor(playwright, origins[0], { tenant: 'acme' }),
-			visitor(playwright, origins[1], { tenant: 'globex' })
-		])
-		const localAddress = '127.0.0.4'
-		const [a, b, guest, otherNetwork] = await Promise.all([
-			connect(origins[0], cookieA, sockets, { localAddress }),
-			connect(origins[1], cookieB, sockets, { localAddress }),
-			connect(origins[0], '', sockets, { localAddress }),
-			connect(origins[1], cookieB, sockets, { localAddress: '127.0.0.5' })
-		])
-		const digest = await sourceDigest(client.redis, client.key('identity-source-secret'), localAddress)
-		const budgetSocket = { getUserData: () => anonymousRpcIdentity({}, digest) }
-		// Reserve capacity through the limiter so the browser only needs four
-		// ordinary calls to cover success and refusal across both cookie modes.
-		expect(await network.consume(budgetSocket, RPC_SOURCE_BUDGET.points - 3)).toMatchObject({ allowed: true, remaining: 3 })
-		const read = socket => callRpc(socket.ws, 'demos/chaos/myChaosState', [])
-		for (const socket of [a, b, guest]) await expect(read(socket)).resolves.toMatchObject({ running: false })
-		await expect(read(a)).rejects.toMatchObject({ code: 'RATE_LIMITED' })
-		await expect(read(otherNetwork)).resolves.toMatchObject({ running: false })
-	} finally {
-		for (const socket of sockets) socket.terminate()
-		await client.redis.quit()
-	}
 })

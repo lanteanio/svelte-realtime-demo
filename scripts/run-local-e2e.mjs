@@ -251,7 +251,7 @@ async function resetState(project) {
 		// smaller source allowance explicitly.
 		await runChecked('main browser board fixtures', 'docker', [
 			'exec', postgresName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'stickynotes', '-c',
-			"UPDATE board_capacity_limit SET boards = (SELECT boards FROM board_capacity_limit WHERE kind = 'fleet') WHERE kind = 'source';"
+			"UPDATE board_capacity_limit SET (boards, notes, bytes) = (SELECT boards, notes, bytes FROM board_capacity_limit WHERE kind = 'fleet') WHERE kind = 'source';"
 		], process.env)
 	}
 }

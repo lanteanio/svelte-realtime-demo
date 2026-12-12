@@ -32,7 +32,7 @@ for the browser setup.
 | `status` store | svelte-adapter-uws | Connection status dot in navbar (green/yellow/red) |
 | Redis pub/sub bus | extensions | Multi-instance deployment with cross-instance updates |
 | Input validation | server | Board titles, note content, colors, and coordinates are validated and bounded |
-| Rate limiting | extensions | 100 action RPCs per 10 seconds per visitor and 800 per network across replicas |
+| Rate limiting | extensions | 100 budgeted RPCs per 10 seconds per visitor and 3,840 per network address across replicas |
 | Presence | extensions + app | The gallery streams total and per-board counts. Each board shows its visitors with heartbeat + maxAge cleanup. |
 | Cursors | extensions | Live cursor overlay with an 8 ms per-topic interval by default |
 | Cursor snapshots | extensions | Joining users instantly see existing cursor positions |
@@ -1324,7 +1324,9 @@ Each minute the deployment can issue up to 600 new identity cookies, including u
 
 The public deployment binds to IPv4 and publishes no AAAA record. The current /64 grouping assumes that IPv4-only ingress. Revisit the source prefix policy before binding an IPv6 or dual-stack address or adding AAAA DNS. An IPv6 ingress may need a broader bucket such as /48 to group address rotation across routed subnets.
 
-The RPC limiter checks the visitor's 100-action budget before spending from the network's shared 800-action budget per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Per-frame cursor moves, note drags, and document transport are exempt. Existing replicas enforce the network allowance after they upgrade.
+The RPC limiter checks the visitor's 100-call budget before spending from the network address's shared 3,840 calls per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Stream subscribes count. Per-frame cursor moves, note drags, and document transport are exempt.
+
+Cold loads in fresh Chromium contexts against a local production build sent 2 to 11 budgeted RPCs per page across 37 routes. Counting outgoing calls through one second after WebSocket connection gave 4 on the home page, 7 on the example board, 4 in general chat, 10 on News and 11 on Top K. The shared budget allows 12 calls for each of 80 sockets on each of four workers. A single visitor or the anonymous group still has the separate 100-call limit.
 
 During a rolling deploy, an upgraded cron leader reads watcher counts from upgraded workers. Leaderboard tabs on older workers may wait for a view update until those workers drain. A leader can also pause a firehose when a remote count expires while its Redis subscription reconnects. A worker that loses the cron lease stops producing events.
 

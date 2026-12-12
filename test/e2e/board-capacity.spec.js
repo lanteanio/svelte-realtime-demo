@@ -137,7 +137,7 @@ test('cookie-less reconnect churn shares one anonymous source quota without coll
 		const reply = envelopes(additional.frames).find(frame => frame?.topic === '__rpc')
 		expect(reply?.data).toMatchObject({
 			code: 'FULL',
-			error: "This write exceeds a network's share of board storage. Wait for old boards or notes to be removed."
+			error: 'Your network address has reached its shared board storage limit. Wait for old boards or notes to be removed.'
 		})
 
 		const peer = await connect(baseURL, '', sockets, { localAddress: '127.0.0.2' })

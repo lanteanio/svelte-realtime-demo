@@ -659,8 +659,9 @@ export const close = connectionMetricsHook(metrics, (ws, ctx) => {
  * Before each RPC executes, we check the rate limit (unless it's a
  * throttled RPC like cursor movement).
  *
- * Rate limit: 100 requests per 10 seconds per user. If exceeded, the
- * client gets a RATE_LIMITED error with a countdown.
+ * Every 10 seconds, including stream subscribes, allow 100 calls per
+ * visitor and 3,840 per network address across replicas. If exceeded,
+ * the client gets a RATE_LIMITED error with a countdown.
  */
 export const message = createMessage({
 	// No `platform` callback: svelte-realtime 0.5.7 owns cluster routing
@@ -681,7 +682,7 @@ export const message = createMessage({
 			const { allowed, resetMs } = await limiter.consume(ws)
 			if (!allowed) throw new LiveError('RATE_LIMITED', `Retry in ${Math.ceil(resetMs / 1000)}s`, { retryAfter: resetMs })
 			const source = await sourceLimiter.consume(ws)
-			if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network has reached its request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`, { retryAfter: source.resetMs })
+			if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network address has reached its shared request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`, { retryAfter: source.resetMs })
 		} catch (error) {
 			if (isRedisAdmissionUnavailable(error)) {
 				throw new LiveError('SERVICE_UNAVAILABLE', 'Request admission is temporarily unavailable.', { retryAfter: REDIS_BREAKER_RESET_MS })

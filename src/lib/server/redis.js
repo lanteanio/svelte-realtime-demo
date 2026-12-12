@@ -71,15 +71,11 @@ export const breaker = realtimeBreaker
 export const bus = createPubSubBus(redis, { breaker })
 
 /**
- * Per-user rate limiter: 100 RPC calls per 10 seconds.
- * Throttled RPCs (cursor moves, note drags) are excluded in hooks.ws.js.
- *
- * keyBy: the default 'ip' mode would hand every visitor behind one NAT a
- * single shared budget (and locally, every test context shares 127.0.0.1,
- * which surfaced as spurious RATE_LIMITED denials in serial e2e runs).
- * HTTP-issued identities retain independent budgets. Anonymous sockets share
- * a deployment-wide address-derived budget across reconnects and replicas.
- * IPv6 addresses share their /64. Redis keys contain only a keyed digest.
+ * Charge 100 calls per visitor every 10 seconds, then check the shared
+ * network allowance across replicas and tenants. Each HTTP-issued identity
+ * has its own visitor budget. Anonymous sockets on one IPv4 address or IPv6
+ * /64 share a visitor budget too. Redis keys contain only a keyed digest of
+ * the address. Both limiters include subscribes and skip per-frame RPCs.
  */
 export const limiter = createRateLimit(redis, {
 	points: 100,

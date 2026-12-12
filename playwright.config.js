@@ -104,6 +104,7 @@ if (optionalProject === 'field') {
 		testIgnore: ['**/_*.spec.js'],
 		testMatch: [
 			'**/*.cluster.spec.js',
+			'**/network-budget.spec.js',
 			'**/cluster-probe.spec.js',
 			'**/cluster-bugs-probe.spec.js'
 		],

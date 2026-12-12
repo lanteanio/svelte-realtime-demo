@@ -202,7 +202,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deterministic chaos compares the first 60 decisions even when a run lasts longer than the strip can show.
 - Pagination keeps live appends in sequence when visitors load older rows, and sample severities match their log messages.
 - Aggregate privacy labels the latest protected value accurately, and submission feedback keeps the contributor button in place.
-- Budgeted RPCs share an 800-action allowance per network every 10 seconds across replicas and tenant scopes.
+- Budgeted RPCs, including stream subscribes, share 3,840 calls per network address every 10 seconds across replicas and tenants. Board storage and RPC refusals identify the shared address limit.
 - The effect burst uses the selected product and quantity for all five orders, and the feeds display rows in source order.
 - The offline guestbook keeps the composer in place, shows queued and posted counts, and preserves the composed time through replay.
 - The reconnect demos label skipped counter ranges and count replayed events separately from live deliveries.
