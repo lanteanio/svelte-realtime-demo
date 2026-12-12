@@ -122,7 +122,7 @@
 
 	async function handleForget() {
 		if (busyForget || !me || identityChanged) return
-		if (!window.confirm("End this identity's session and erase its traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")) return
+		if (!window.confirm("End this connection and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")) return
 		busyForget = true
 		lastError = ''
 		const retry = erasureAttempted
@@ -392,7 +392,7 @@
 			its own gate.
 		</p>
 		<p>
-			The RPC revokes the session in Redis and queues a notice for the other replicas.
+			For a visitor with a session cookie, the RPC revokes the session in Redis and queues a notice for the other replicas.
 			Each replica closes matching sockets when it receives that notice. Work already in
 			progress can still finish. The client handles close code <code>4403</code> as a revoked session.
 		</p>

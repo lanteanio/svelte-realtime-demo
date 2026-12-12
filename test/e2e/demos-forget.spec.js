@@ -34,7 +34,7 @@ test.describe('/demos/forget', () => {
 		await expect(page.getByTestId('fg-erased-list')).toContainText('what the framework stores about you')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('for connections with a session cookie, your board storage ownership stamps, your link to retained chat storage reservations, and your RPC rate-limit counter')
 		const prompt = await dismissConfirmation(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
-		expect(prompt).toBe("End this identity's session and erase its traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")
+		expect(prompt).toBe("End this connection and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")
 		await expect(page.getByTestId('fg-session-ended')).toHaveCount(0)
 		await expect(page.getByTestId('fg-forget')).toBeEnabled()
 		await page.getByTestId('fg-kept').locator('summary').click()

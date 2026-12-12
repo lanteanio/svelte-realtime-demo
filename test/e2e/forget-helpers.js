@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { confirmAndClick, waitForWS } from './helpers.js'
 
-export const personalErasureConfirmation = { affectedState: "End this identity's session" }
+export const personalErasureConfirmation = { affectedState: "End this connection" }
 
 export const EXPECTED_SURFACES = [
 	'appDemoLog',
