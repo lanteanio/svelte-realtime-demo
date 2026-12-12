@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The replay demo keeps a tick whose Redis reply was lost and sends it before the next tick. An incomplete durable range now reloads the recent window.
 - Binary edits in the shared editor and Kanban count toward the same visitor byte limit as JSON edits.
 - Counter resume marks a shared reset even if a browser receives the next tick before it can paint. Delayed ticks from before a reset no longer overwrite the new count. An unconfirmed reset keeps the local history and shows a warning. Replace all workers together and reload open tabs when updating or rolling back.
 - The privacy demo shows a protected value only when that snapshot confirms its release. The round countdown and contributor count no longer affect that decision.

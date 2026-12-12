@@ -21,7 +21,7 @@
  *   the missed entries from the durable hash tagged `fromSeq`. A gap older
  *   than the store reloads through the loader.
  *
- * Storage is cluster-shared via Redis (INCR counter + HASH keyed by seq).
+ * Storage is cluster-shared via Redis (counter + HASH keyed by seq).
  * The leader-gated cron is the only writer; every replica reads the same
  * view from its loader and delta.fromSeq paths.
  */
@@ -29,7 +29,8 @@
 import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { redis } from '$lib/server/redis'
-import { publishToEveryScope } from '$lib/server/tenants'
+import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
+import { publishTick } from '$lib/server/from-seq-store'
 
 const STORE_RETAIN = 200
 const RECENT_WINDOW = 20
@@ -54,15 +55,6 @@ async function getNextSeq(key = NEXT_SEQ_KEY) {
 	if (v === null) return 0
 	const n = Number(v)
 	return Number.isFinite(n) ? n : 0
-}
-
-async function pruneStore(currentSeq, key = DURABLE_KEY) {
-	if (currentSeq <= STORE_RETAIN) return
-	// The single publisher advances by one per tick, so exactly one field falls
-	// out of the window each time. Deleting it directly keeps this O(1); an
-	// HKEYS sweep would pull all ~200 retained field names off the wire every
-	// second just to identify that one field.
-	await redis.redis.hdel(key, String(currentSeq - STORE_RETAIN))
 }
 
 /**
@@ -110,41 +102,26 @@ export const myFromSeqState = live(async () => ({
  * publish. Stored events feed the loaders' recent-window rehydrate, and
  * the fromSeq stream's store also answers its `delta.fromSeq` gap-fill.
  *
- * INCR is atomic across replicas, so even though the cron is leader-
- * singleton (configureCron({ leader })) any handover to a new leader
- * resumes the same monotonic sequence without rebasing to zero.
+ * An interrupted reservation stays pending until the next cron call.
+ * The application id is stable across a repeated publication. Each scope
+ * has its own replay cursor, separate from the number on the row.
  */
 export const tickEvents = live.cron('* * * * * *', TOPICS.demoFromSeqEvents, async (ctx) => {
-	const seq = await redis.redis.incr(NEXT_SEQ_KEY)
-	const entry = {
-		id: 'evt-' + seq,
-		seq,
-		ts: Date.now(),
-		message: PHRASES[seq % PHRASES.length] + ' #' + seq,
-		tier: 'live'
-	}
-	await redis.redis.hset(DURABLE_KEY, String(seq), JSON.stringify(entry))
-	await pruneStore(seq)
-	// One public ticker for every visitor: a session with a tenant subscribes
-	// inside its tenant's namespace, so each tick goes to every scope.
-	publishToEveryScope(ctx, TOPICS.demoFromSeqEvents, 'created', entry)
+	const now = Date.now()
+	const topic = TOPICS.demoFromSeqEvents
+	await publishTick(redis.redis, NEXT_SEQ_KEY, DURABLE_KEY, 'evt-', now, STORE_RETAIN, PHRASES, async entry => {
+		const platform = ctx.platform
+		if (!platform?.replay) return publishToEveryScope(ctx, topic, 'created', entry)
+		// Wait for each scoped replay write before retiring the reservation.
+		const scopes = [topic, ...DEMO_TENANTS.map(tenant => '@t/' + tenant + '/' + topic)]
+		await Promise.all(scopes.map(wire => platform.replay.publish(platform, wire, 'created', entry)))
+	})
 
-	// The fromSeq stream has no replay buffer, so the application counter is
-	// the wire seq. One leader allocates and publishes each tick, in order.
-	// The extensions bus carries the explicit seq to every replica and marks
-	// each local delivery relay:false itself; passing relay:false here would
-	// keep the event on this replica.
-	const fastSeq = await redis.redis.incr(FAST_NEXT_SEQ_KEY)
-	const fastEntry = {
-		id: 'fast-evt-' + fastSeq,
-		seq: fastSeq,
-		ts: entry.ts,
-		message: PHRASES[fastSeq % PHRASES.length] + ' #' + fastSeq,
-		tier: 'live'
-	}
-	await redis.redis.hset(FAST_DURABLE_KEY, String(fastSeq), JSON.stringify(fastEntry))
-	await pruneStore(fastSeq, FAST_DURABLE_KEY)
-	publishToEveryScope(ctx, TOPICS.demoFromSeqFastEvents, 'created', fastEntry, { seq: fastSeq })
+	// The delta stream has no replay buffer. Its wire sequence is the
+	// durable application sequence, including after a leader change.
+	await publishTick(redis.redis, FAST_NEXT_SEQ_KEY, FAST_DURABLE_KEY, 'fast-evt-', now, STORE_RETAIN, PHRASES, entry => {
+		publishToEveryScope(ctx, TOPICS.demoFromSeqFastEvents, 'created', entry, { seq: entry.seq })
+	})
 })
 
 /**
@@ -176,6 +153,8 @@ async function loadFastEventsFromSeq(sinceSeq) {
 	const nextSeq = await getNextSeq(FAST_NEXT_SEQ_KEY)
 	if (!canAnswerFromSeq(sinceSeq, nextSeq)) return null
 	const entries = await readRange(sinceSeq + 1, nextSeq, FAST_DURABLE_KEY)
+	// A missing or corrupt durable row is a miss, never a partial replay.
+	if (entries.length !== nextSeq - sinceSeq || entries.some((row, i) => row?.seq !== sinceSeq + i + 1)) return null
 	return entries.map((e) => ({
 		event: 'created',
 		data: { ...e, tier: 'fromSeq' },
