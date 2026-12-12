@@ -265,6 +265,20 @@ test('real storage compacts the oldest protected notes in bounded batches and de
 	assert.ok((await app.boardCapacitySamples()).some(x=>x.kind==='board' && x.boards===1))
 })
 
+test('hydration and layouts follow the live append order across backward clock steps', async () => {
+	const boardId = await board()
+	const content = ['A', 'B', 'C']
+	for (const text of content) {
+		// Moving existing timestamps ahead simulates a clock adjustment before
+		// the next creation without changing the database server's clock.
+		await pool.query("UPDATE note SET created_at = created_at + interval '1 hour' WHERE board_id = $1", [boardId])
+		await app.withBoardNoteLock(boardId, client => app.createNote({
+			boardId, content: text, x: 100, y: 120, color: '#fef08a', creatorName: 'Test'
+		}, client))
+	}
+	assert.deepEqual((await app.listNotes(boardId)).map(row => row.content), content)
+})
+
 test('legacy overlong board hydration returns at most the ordinary visible limit in deterministic order', async () => {
 	const owner = randomUUID(), id = await board(owner)
 	await pool.query("UPDATE board_capacity_limit SET notes=$1 WHERE kind='board'",[BOARD_LIMITS.board.notes+3])

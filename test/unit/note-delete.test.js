@@ -4,7 +4,7 @@ import { loadNotesModule } from '../helpers/notes-module.js'
 import { loadBoardDatabase } from '../helpers/board-database.js'
 import { BOARD_LIMITS, BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 import { foldBoardNotes } from '../../src/lib/client/board-notes.js'
-import { shuffleGrid } from '../../src/lib/server/board-layout.js'
+import { cascadeColumns, shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '../../src/lib/server/note-buffer.js'
 import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
 import { publishNoteRow, publishToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
@@ -474,6 +474,27 @@ test('each arrangement folds pending moves on its board into one ordered patch i
 
 	await h.flush()
 	assert.ok(writes.includes('n2'), 'the independent timer still persists the other board drag')
+})
+
+test('color columns follow live note creation order when the clock steps backward', async t => {
+	const db = await loadBoardDatabase()
+	const { board_id: boardId } = db.createBoard({ title: 'Color columns', slug: 'columns' })
+	const h = await handlers({
+		cascadeColumns, withBoardNoteLock: db.withBoardNoteLock,
+		listNotes: db.listNotes, dbBatchUpdateNotes: db.batchUpdateNotes
+	})
+	let now = Date.now()
+	t.mock.method(Date, 'now', () => now--)
+	const rows = ['A', 'B', 'C'].map(content => db.createNote({
+		boardId, content, x: 100, y: 120, color: content === 'A' ? '#fef08a' : '#bbf7d0', creatorName: 'Test'
+	}))
+	await h.module.rearrangeNotes(h.ctx, boardId)
+	const patch = h.calls.published.find(([, event]) => event === 'arranged')[2]
+	const visible = foldBoardNotes([...rows, patch])
+	assert.deepEqual(visible.map(note => [note.content, note.x, note.y, note.z_index]), [
+		['A', 40, 40, 0], ['B', 300, 40, 1], ['C', 304, 75, 2]
+	])
+	assert.deepEqual(visible, db.listNotes(boardId))
 })
 
 test('a full board shuffle costs one replay entry per scope including every pending drag', async () => {

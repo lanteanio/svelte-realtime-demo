@@ -327,9 +327,13 @@ function pgListNotes(boardId, queryable = pool) {
 }
 
 function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null, sourceId = null, verifyActive = undefined }, lockedClient = null) {
+	// Live clients append under the board lock. Keep hydration and layout
+	// order identical even if the clock repeats or moves backward. The last
+	// visible timestamp is indexed by board and read in this same statement.
 	return withBoardOwner(ownerId, verifyActive, client => sql(`
-		INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner, capacity_source)
-		VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8)
+		INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner, capacity_source, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, GREATEST(statement_timestamp(),
+			(SELECT max(created_at) + interval '1 microsecond' FROM note WHERE board_id = $1 AND NOT is_archived)))
 		  RETURNING note_id, board_id, content, x, y, color, creator_name, z_index
 	`, [boardId, content, x, y, color, creatorName, ownerId, sourceId], client).then(rows => rows[0]), lockedClient)
 }
@@ -538,7 +542,8 @@ function memCreateNote({ boardId, content, x, y, color, creatorName, ownerId = n
 		creator_name: creatorName,
 		z_index: 0,
 		is_archived: false,
-		created_at: Date.now()
+		// Match the per-board order of pgCreateNote at millisecond precision.
+		created_at: boardNotes(boardId).reduce((time, row) => Math.max(time, row.created_at + 1), Date.now())
 	}
 	if (!boardsMap.has(boardId)) throw Object.assign(new Error('Board does not exist'), { code: '23503' })
 	memoryCapacity.change('note', null, note)
