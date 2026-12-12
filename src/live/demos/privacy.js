@@ -44,13 +44,6 @@ import { ROUND_TTL_SECONDS, roundOf, roundSetKey } from '$lib/server/privacy-rou
 
 const K = 3
 
-// Preserve roundInfo's release indicator for older pages. The current page
-// reads the marker on its own protected snapshot, including after a reconnect.
-let everPublishedHere = false
-export const observeReleasedMood = live.effect([TOPICS.demoPrivacyAggPrivate + ':round'], (event, value) => {
-	if (event === 'set') everPublishedHere = value?.released === true
-})
-
 /**
  * Submit a mood score (1..5). Publishes into the source topic both
  * aggregates watch; the event carries the contributor identity for the
@@ -100,7 +93,6 @@ export const roundInfo = live(async () => {
 		roundId: minute,
 		distinct,
 		k: K,
-		everPublished: everPublishedHere,
 		resetInSeconds: 60 - Math.floor((now / 1000) % 60)
 	}
 })

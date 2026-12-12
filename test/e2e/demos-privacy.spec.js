@@ -28,50 +28,38 @@ import {
 test.describe.configure({ mode: 'serial' })
 
 test.describe('/demos/privacy', () => {
-	test('legacy protected snapshots require release confirmation from the current socket', async ({ page }) => {
+	test('a new connection needs its own marked protected release', async ({ page }) => {
 		const connections = []
 		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 			const server = socket.connectToServer()
-			const released = connections.length === 0
-			const connection = {
-				roundReplies: [],
+			connections.push({
 				deliver: (topic, data) => socket.send(JSON.stringify({ topic, event: 'set', data })),
 				close: () => { socket.close({ code: 1012, reason: 'replica restart' }); server.close() }
-			}
-			connections.push(connection)
-			server.onMessage((payload) => {
-				if (!String(payload).includes('"everPublished"')) return socket.send(payload)
-				const reply = JSON.stringify(JSON.parse(String(payload), (key, value) => key === 'everPublished' ? released : value))
-				if (released) socket.send(reply)
-				else connection.roundReplies.push(() => socket.send(reply))
 			})
 		})
 		const wire = watchWire(page)
 		await openPrivacy(page)
 		await expect.poll(() => markDelivery(wire, 'privateMood').topic).toBeTruthy()
 		const { topic } = markDelivery(wire, 'privateMood')
-		const legacy = { sum: 0, n: 0, avg: 0 }
+		const reading = { sum: 6, n: 3, avg: 2 }
 		const value = page.getByTestId('pv-protected-value')
 		const held = page.getByTestId('pv-protected-held')
-		connections[0].deliver(topic, legacy)
-		await expect(value).toHaveText('0.00')
-		connections[0].deliver(topic, { ...legacy, released: false })
-		await expect(held).toBeVisible()
-
+		connections[0].deliver(topic, { ...reading, released: true })
+		await expect(value).toHaveText('2.00')
 		connections[0].close()
-		await expect.poll(() => connections[1]?.roundReplies.length ?? 0).toBeGreaterThan(0)
-		const next = connections[1]
-		// First prove the new subscription receives deliveries while its
-		// round RPC is pending, then send the old worker's unmarked seed.
-		await expect(async () => {
-			next.deliver(topic, { ...legacy, released: true })
-			await expect(value).toHaveText('0.00', { timeout: 500 })
-		}).toPass({ timeout: 5000 })
-		next.deliver(topic, legacy)
+		await expect.poll(() => connections.length).toBeGreaterThan(1)
 		await expect(held).toBeVisible()
-		next.roundReplies[0]()
 		await expect(page.getByTestId('pv-round-hint')).toBeVisible()
+		const next = connections.at(-1)
+		// Confirm that the new subscription receives deliveries before
+		// checking that a value without a release marker stays withheld.
+		await expect(async () => {
+			next.deliver(topic, { ...reading, avg: 4, sum: 12, released: true })
+			await expect(value).toHaveText('4.00', { timeout: 500 })
+		}).toPass({ timeout: 5000 })
+		next.deliver(topic, reading)
 		await expect(held).toBeVisible()
+		await expect(value).toHaveCount(0)
 	})
 
 	test('a released noisy zero and an empty seed render differently', async ({ page }) => {

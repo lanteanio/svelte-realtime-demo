@@ -827,8 +827,7 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
   the worker answers.
 
 - A visitor watching the privacy demo now sees a protected value released on another replica,
-  including after reconnecting. During rolling upgrades, older workers confirm their own releases
-  through the round RPC. An empty or erased aggregate still shows the held state.
+  including after reconnecting. An empty or erased aggregate still shows the held state.
 
 - An optimistic todo now keeps a single row when its server confirmation arrives before the add RPC
   returns, including during a five-item add.
@@ -2180,6 +2179,8 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
   leaderboard no longer holds every story id it ever counted.
 
 ## Testing and tooling
+
+- The privacy browser test reconnects and checks that a snapshot without a release marker stays hidden, even after a confirmed release.
 
 ### Added
 

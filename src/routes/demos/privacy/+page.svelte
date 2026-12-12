@@ -17,9 +17,9 @@
 	const me = $derived(visitor.current)
 
 	let raw = $state(/** @type {{ sum: number, n: number, avg: number } | undefined} */ (undefined))
-	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number, released?: boolean } | undefined} */ (undefined))
+	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number, released: boolean } | undefined} */ (undefined))
 
-	let round = $state(/** @type {{ roundId: number, distinct: number, k: number, everPublished: boolean, resetInSeconds: number } | null} */ (null))
+	let round = $state(/** @type {{ roundId: number, distinct: number, k: number, resetInSeconds: number } | null} */ (null))
 	let lastError = $state('')
 	let submitting = $state(false)
 	let submittedScore = $state(/** @type {number | null} */ (null))
@@ -49,7 +49,7 @@
 	onMount(() => {
 		const offRaw = rawMood.round.subscribe(v => { raw = v ?? undefined })
 		// Subscribing may synchronously replay a cached value from an earlier
-		// visit. Wait for this socket's delivery before pairing it with roundInfo.
+		// visit. Wait for a protected snapshot from this socket.
 		const offProtected = privateMood.round.subscribe(v => {
 			if (connected) protectedState = v ?? undefined
 		})
@@ -249,8 +249,7 @@
 					<span class="text-xs text-muted">k = 3, Laplace noise</span>
 				</div>
 				<div data-testid="pv-protected-value-area">
-					<!-- Older workers serve three fields and confirm release through their own round RPC. -->
-					{#if protectedState && (protectedState.released === true || (protectedState.released === undefined && round?.everPublished === true))}
+					{#if protectedState?.released === true}
 						<p class="text-4xl font-bold tabular-nums" data-testid="pv-protected-value">{fmt(protectedState.avg)}</p>
 						<!-- "noisy average of a noisy N submissions" parsed as a
 						     typo and buried the actual point: the COUNT is noised
