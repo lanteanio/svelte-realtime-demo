@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { connect, visitor } from './visitor-sockets.js'
+import { localWorker } from './local-worker.js'
 import { callRpc } from './ws-rpc.js'
 
 test('session capacity and the temporary identity notice follow the production Redis wiring', async ({ playwright, page, request, baseURL }) => {
@@ -91,15 +92,17 @@ test('session capacity and the temporary identity notice follow the production R
 })
 
 test('one connected visitor keeps its session while navigating between pages', async ({ page }) => {
-	test.skip(process.env.LOCAL_E2E_SESSION_RENEWAL !== '1', 'uses the local main harness renewal interval')
+	test.skip(!process.env.LOCAL_E2E_BUILD, 'uses the local main harness production build')
 	const url = new URL(process.env.REDIS_URL)
 	expect(url.hostname).toBe('127.0.0.1')
 	const store = createRedisClient({ url: url.href, autoShutdown: false })
 	const { redis } = store
+	let worker
 	const sockets = []
 	page.on('websocket', socket => sockets.push(socket))
 	try {
-		await page.goto('/demos/chat')
+		worker = await localWorker({ fastRenewal: true })
+		await page.goto(worker.origin + '/demos/chat')
 		await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible()
 		const cookie = (await page.context().cookies()).find(value => value.name === 'identity')
 		expect(cookie).toBeDefined()
@@ -118,6 +121,6 @@ test('one connected visitor keeps its session while navigating between pages', a
 		expect(sockets).toHaveLength(1)
 		expect(sockets[0].isClosed()).toBe(false)
 	} finally {
-		await redis.quit()
+		await Promise.all([worker?.stop(), redis.quit()])
 	}
 })

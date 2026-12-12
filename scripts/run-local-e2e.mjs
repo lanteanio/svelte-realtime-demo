@@ -97,7 +97,7 @@ try {
 			const targets = await startProjectReplicas(project, Number(clusterReplicas), {
 				freePort, startApp: (port) => startApp(port, {
 					...tierEnv,
-					SRD_LOCAL_E2E_SESSION_RENEWAL: project === 'main' ? '1' : '0'
+					SRD_LOCAL_E2E_SESSION_RENEWAL: '0'
 				})
 			})
 
@@ -108,7 +108,7 @@ try {
 				PLAYWRIGHT_OUTPUT_DIR: projectOutput(outputDir, project),
 				...targets,
 				...tierEnv,
-				...(project === 'main' ? { LOCAL_E2E_SESSION_RENEWAL: '1' } : {}),
+				...(project === 'main' ? { LOCAL_E2E_BUILD: buildDir } : {}),
 				...(project === 'resilience' ? { LOCAL_E2E_RESILIENCE: '1' } : {}),
 				// The named destroyer and complete commands are themselves the
 				// explicit authorization. Direct run-e2e calls retain their guard.

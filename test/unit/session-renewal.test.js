@@ -63,3 +63,25 @@ test('a session-store failure retries without closing the socket', async (t) => 
 	assert.equal(lookups, 2)
 	assert.deepEqual(ended, [])
 })
+
+test('the default renewal interval spreads a burst across ticks without dropping the tail', async (t) => {
+	t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 0 })
+	const ids = Array.from({ length: 33 }, (_, i) => String(i))
+	const seen = []
+	const renewal = createSessionRenewal({
+		lookup: async id => { seen.push(id); return {} },
+		expire: () => assert.fail('valid cookie expired')
+	})
+	t.after(() => renewal.stop())
+	renewal.start()
+	for (const id of ids) renewal.track(id, {})
+	t.mock.timers.tick(20 * 60_000 - 1000)
+	assert.deepEqual(seen, [])
+	t.mock.timers.tick(1000)
+	await setImmediate()
+	assert.equal(seen.length, 32)
+	t.mock.timers.tick(1000)
+	await setImmediate()
+	assert.equal(seen.length, ids.length)
+	assert.deepEqual(new Set(seen), new Set(ids))
+})
