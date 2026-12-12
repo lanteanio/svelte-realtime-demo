@@ -154,13 +154,13 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 
 // Two workers on one isolated key prefix. The first one consults `refused`
 // the way the app consults session revocation.
-async function gallery(t) {
+async function gallery(t, firstNow = () => 0) {
 	t.mock.timers.enable({ apis: ['setInterval'] })
 	if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 	const prefix = 'test:gallery:' + crypto.randomUUID() + ':'
 	const redis = createRedisClient({ url: process.env.REDIS_TEST_URL, keyPrefix: prefix })
 	const config = { redis, countBoard: async () => 0, now: () => 0 }
-	const first = createGalleryPresence(config)
+	const first = createGalleryPresence({ ...config, now: firstNow })
 	const second = createGalleryPresence(config)
 	const frames = []
 	const platform = { publish: (topic, event, data) => frames.push({ topic, event, data }) }
@@ -299,6 +299,41 @@ test('push recipients use current leases, exclude the seller and fetch only the 
 	assert.deepEqual(mget.mock.calls.map(call => call.arguments.length), [50])
 	await redis.redis.del(redis.key('gallery:{presence}:profile:' + currentId))
 	assert.equal(await second.pushRecipients(sellerId, 50, [currentId]), null, 'a lease without a profile is incomplete')
+})
+
+test('renewing the first bidder on a different worker keeps the same 50 invitations until someone leaves', async (t) => {
+	let now = 0
+	const { first, second, socket, redis, frames } = await gallery(t, () => now)
+	const early = socket('00000000-0000-4000-8000-000000000000')
+	const earlyId = early.getUserData().id
+	const seller = socket()
+	const sellerId = seller.getUserData().id
+	first.open(early)
+	await first.refresh()
+	second.open(seller)
+	const others = Array.from({ length: 50 }, () => socket())
+	for (const visitor of others) second.open(visitor)
+	await second.refresh()
+	const preview = (await second.initial('recipients')).map(u => u.id).filter(id => id !== sellerId).slice(0, 50)
+	assert.equal(preview[0], earlyId)
+	const invitations = async () => (await second.pushRecipients(sellerId, 50)).map(u => u.id)
+	assert.deepEqual(await invitations(), preview)
+	frames.length = 0
+
+	// Advance only the first worker's renewal clock. Verify that Redis
+	// really did move its sole bidder from the first lease to the last.
+	await new Promise(resolve => setTimeout(resolve, 5))
+	now = 16000
+	await first.refresh()
+	const leases = await redis.redis.zrange(redis.key('gallery:{presence}:online'), 0, -1)
+	assert.equal(leases.at(-1), earlyId)
+	await second.refresh()
+	assert.deepEqual(frames, [])
+	assert.deepEqual(await invitations(), preview)
+
+	first.close(early)
+	await first.refresh()
+	assert.deepEqual((await invitations()).sort(), others.map(s => s.getUserData().id).sort())
 })
 
 test('a history that cannot reach a pending first write keeps the visitor connected and counted', async (t) => {

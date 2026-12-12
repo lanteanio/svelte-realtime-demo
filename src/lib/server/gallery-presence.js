@@ -67,18 +67,23 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 return redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. now, '+inf')
 `
 
-// One extra slot lets the caller exclude the seller before applying the
-// limit. An explicit selection must still be online in its entirety.
+// Renewals change lease order. Keep a full preview if everyone in it
+// is online. Only automatic invitations can replace a departed bidder.
 const PUSH_IDS = `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-if #ARGV == 1 then
+local function current()
+  -- Leave room to exclude the seller.
   return redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. now, '+inf', 'LIMIT', 0, tonumber(ARGV[1]) + 1)
 end
-for i = 2, #ARGV do
-  if tonumber(redis.call('ZSCORE', KEYS[1], ARGV[i]) or 0) <= now then return false end
+if #ARGV == 2 then return current() end
+for i = 3, #ARGV do
+  if tonumber(redis.call('ZSCORE', KEYS[1], ARGV[i]) or 0) <= now then
+    if ARGV[2] == 'selected' then return false end
+    return current()
+  end
 end
-return {unpack(ARGV, 2)}
+return {unpack(ARGV, 3)}
 `
 
 const RENEW_BOARDS = `
@@ -404,7 +409,11 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 		async pushRecipients(sellerId, limit, selected) {
 			if (selected?.length === 0) return []
 			await requestSample('push')
-			const active = await db.eval(PUSH_IDS, 1, online, limit, ...(selected ?? []))
+			// A shorter preview still has room for new arrivals.
+			const preferred = selected ?? (lastProfiles?.length > limit
+				? lastProfiles.slice(0, limit + 1).filter(u => u.id !== sellerId).slice(0, limit).map(u => u.id)
+				: [])
+			const active = await db.eval(PUSH_IDS, 1, online, limit, selected ? 'selected' : 'online', ...preferred)
 			if (!active) return null
 			const ids = active.filter(id => id !== sellerId).slice(0, limit)
 			const rows = await profiles(ids)
