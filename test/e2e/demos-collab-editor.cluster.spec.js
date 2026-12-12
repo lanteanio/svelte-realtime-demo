@@ -169,6 +169,55 @@ test.describe('cluster: /demos/collab-editor cross-replica', () => {
 		}
 	})
 
+	test('a delayed clear notice survives intervening edits and stays for its full reading interval', async ({ browser }) => {
+		const editor = await browser.newPage()
+		const peer = await browser.newPage()
+		let release
+		try {
+			await peer.clock.install()
+			await peer.routeWebSocket(/\/ws(\?|$)/, socket => {
+				const server = socket.connectToServer()
+				server.onMessage(frame => {
+					const reaction = parseWsEnvelopes(String(frame)).some(event =>
+						event?.topic === 'demos:collab-editor:offset:reactions' && event.event === 'reaction')
+					if (reaction) release = () => socket.send(frame)
+					else socket.send(frame)
+				})
+			})
+			await Promise.all([openAt(editor, INSTANCE_A), openAt(peer, INSTANCE_B)])
+			await expect(peer.getByTestId('collab-offset-panel')).toContainText('1 other person')
+			const input = editor.getByTestId('collab-offset-textarea')
+			const alias = (await editor.getByTestId('visitor-name').textContent()).trim()
+			const notice = peer.getByTestId('reset-notice')
+			await input.fill('Before clear')
+			await expectDocument(peer, 'Before clear')
+			await peer.clock.pauseAt(new Date(await peer.evaluate(() => Date.now() + 1000)))
+			await confirmAndClick(editor.getByTestId('collab-clear'))
+			await expectDocument(peer, '')
+			await expect.poll(() => typeof release).toBe('function')
+			await input.fill('New text')
+			await expectDocument(peer, 'New text')
+			await expect(notice).toHaveCount(0)
+			await peer.clock.fastForward(2_000)
+			release()
+			// The room stream flushes events on the next animation frame.
+			// Stop the clock as soon as the notice starts its own timer.
+			await expect.poll(async () => {
+				await peer.clock.runFor(1)
+				return notice.isVisible()
+			}, { intervals: [10] }).toBe(true)
+			await expect(notice).toHaveText('Document cleared by ' + alias + '.')
+			await input.fill('New text continued')
+			await expectDocument(peer, 'New text continued')
+			await peer.clock.fastForward(14_999)
+			await expect(notice).toHaveText('Document cleared by ' + alias + '.')
+			await peer.clock.fastForward(1)
+			await expect(notice).toHaveCount(0)
+		} finally {
+			await Promise.allSettled([editor.close(), peer.close()])
+		}
+	})
+
 	test('a visitor opening an empty replica hydrates text written elsewhere inside the persist debounce window', async ({ browser }) => {
 		test.setTimeout(90_000)
 		const ctxA = await browser.newContext({ baseURL: INSTANCE_A })

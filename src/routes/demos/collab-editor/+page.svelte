@@ -294,11 +294,15 @@
 		const wasPopulated = hadText
 		previousClear = marker
 		hadText = doc.synced && body.value.length > 0
-		clearNotice = null
 		if (!doc.synced || !wasPopulated || hadText || !changed || typeof marker !== 'string' || marker === localClear) return
 		awaitingClear = marker
+	})
+	// Once the deletion arrived, later typing changes neither its author
+	// nor the reading interval that starts when the room event arrives.
+	$effect(() => {
+		if (!awaitingClear) return
 		const timer = setTimeout(() => { awaitingClear = null }, 15_000)
-		return () => { clearTimeout(timer); awaitingClear = null }
+		return () => clearTimeout(timer)
 	})
 	$effect(() => {
 		const reactions = offsetView.reactions
