@@ -154,7 +154,7 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 
 // Two workers on one isolated key prefix. The first one consults `refused`
 // the way the app consults session revocation.
-async function erasureFence(t) {
+async function gallery(t) {
 	t.mock.timers.enable({ apis: ['setInterval'] })
 	if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 	const prefix = 'test:gallery:' + crypto.randomUUID() + ':'
@@ -162,7 +162,8 @@ async function erasureFence(t) {
 	const config = { redis, countBoard: async () => 0, now: () => 0 }
 	const first = createGalleryPresence(config)
 	const second = createGalleryPresence(config)
-	const platform = { publish: () => true }
+	const frames = []
+	const platform = { publish: (topic, event, data) => frames.push({ topic, event, data }) }
 	const refused = new Set()
 	await first.start(platform, { refuses: ws => refused.has(ws) })
 	await second.start(platform)
@@ -180,7 +181,7 @@ async function erasureFence(t) {
 		end: (code, reason) => closed.push([identity, code, reason])
 	})
 	return {
-		redis, first, second, refused, closed, socket,
+		redis, first, second, refused, closed, socket, frames,
 		history: redis.key('gallery:{presence}:rotations'),
 		generation: redis.key('gallery:{presence}:generation'),
 		worker() {
@@ -195,8 +196,88 @@ async function erasureFence(t) {
 	}
 }
 
+test('a join during the last departure flush never loads or broadcasts zero', async (t) => {
+	const { first, socket, frames } = await gallery(t)
+	const online = first.options('online')
+	const previous = socket()
+	first.open(previous)
+	online.onSubscribe({}, 'online')
+	assert.equal(await first.initial('online'), 1)
+	online.onUnsubscribe({}, 'online')
+	first.close(previous)
+	frames.length = 0
+
+	const departure = first.refresh()
+	// Give the sampler a chance to hand the departure to Redis.
+	await Promise.resolve()
+	first.open(socket())
+	online.onSubscribe({}, 'online')
+	const count = await first.initial('online')
+	await departure
+	assert.equal(count, 1)
+	await first.refresh()
+	assert.deepEqual(frames, [{ topic: 'online', event: 'set', data: 1 }])
+})
+
+test('initial recipients reflect replacements before the next broadcast, even at the same count', async (t) => {
+	const { first, second, socket, frames } = await gallery(t)
+	const previous = socket(), seller = socket(), bidder = socket()
+	second.open(previous)
+	second.open(seller)
+	await second.refresh()
+	const ids = async () => (await second.initial('recipients')).map(p => p.id).sort()
+	const expected = pair => pair.map(s => s.getUserData().id).sort()
+	assert.deepEqual(await ids(), expected([seller, previous]))
+	frames.length = 0
+	second.close(previous)
+	second.open(bidder)
+	second.options('recipients').onSubscribe({}, 'recipients')
+	assert.deepEqual(await ids(), expected([seller, bidder]))
+	// No local change on the reading worker when the next user joins remotely.
+	first.open(previous)
+	await first.refresh()
+	assert.deepEqual(await ids(), expected([seller, bidder, previous]))
+	assert.deepEqual(frames, [], 'loading a stream does not broadcast to existing subscribers')
+	await second.refresh()
+	assert.deepEqual(frames.map(f => f.data.map(p => p.id).sort()), [expected([seller, bidder, previous])])
+})
+
+test('new count loaders share membership reads without broadcasting or fetching profiles', async (t) => {
+	const { first, socket, frames, redis } = await gallery(t)
+	const read = t.mock.method(redis.redis, 'eval')
+	const profiles = t.mock.method(redis.redis, 'mget')
+	const online = first.options('online')
+	const requests = []
+	for (let i = 0; i < 10; i++) {
+		first.open(socket())
+		online.onSubscribe({}, 'online')
+		requests.push(first.initial('online'))
+	}
+	assert.deepEqual(await Promise.all(requests), Array(10).fill(10))
+	assert.equal(read.mock.callCount(), 1)
+	assert.equal(profiles.mock.callCount(), 0)
+	assert.deepEqual(frames, [])
+	await first.refresh()
+	assert.deepEqual(frames, [{ topic: 'online', event: 'set', data: 10 }])
+})
+
+test('a count seen only by a loader still gets corrected when the change reverses', async (t) => {
+	const { first, socket, frames } = await gallery(t)
+	const online = first.options('online')
+	first.open(socket())
+	online.onSubscribe({}, 'online')
+	await first.refresh()
+	const visitor = socket()
+	first.open(visitor)
+	online.onSubscribe({}, 'online')
+	assert.equal(await first.initial('online'), 2)
+	first.close(visitor)
+	await first.refresh()
+	assert.deepEqual(frames.map(f => f.data), [1, 1])
+})
+
 test('a history that cannot reach a pending first write keeps the visitor connected and counted', async (t) => {
-	const { redis, first, second, closed, socket, history, roster, worker } = await erasureFence(t)
+	const { redis, first, second, closed, socket, history, roster, worker } = await gallery(t)
 
 	// Erasures keep arriving faster than the history can bridge, also
 	// between the first write and the one that checks it again.
@@ -233,7 +314,7 @@ test('a history that cannot reach a pending first write keeps the visitor connec
 })
 
 test('an identity that session revocation refuses is not registered when its write is checked again', async (t) => {
-	const { redis, first, second, refused, closed, socket, roster } = await erasureFence(t)
+	const { redis, first, second, refused, closed, socket, roster } = await gallery(t)
 	const revoked = socket()
 	first.open(revoked)
 	for (let i = 0; i < 33; i++) await second.purgeUser(null, crypto.randomUUID())
@@ -259,7 +340,7 @@ test('an identity that session revocation refuses is not registered when its wri
 })
 
 test('one erasure rotates the generation once across every scope', async (t) => {
-	const { redis, second, history, generation } = await erasureFence(t)
+	const { redis, second, history, generation } = await gallery(t)
 	const before = await redis.redis.get(generation)
 	const erased = crypto.randomUUID()
 	await second.purgeUser(null, erased)

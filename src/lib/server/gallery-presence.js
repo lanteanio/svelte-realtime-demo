@@ -120,7 +120,8 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 	let nextRenew = 0
 	let timer
 	let inFlight
-	let lastCount
+	let queued
+	let sampleNumber = 0
 	let lastVersion
 	let lastBoards
 	let lastProfiles
@@ -161,8 +162,11 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 		const entry = users.get(id)
 		if (entry?.sockets.delete(ws) && entry.sockets.size === 0) {
 			users.delete(id)
-			if ((possibleLeaseUntil.get(id) ?? 0) > now()) dirty.add(id)
-			else {
+			if ((possibleLeaseUntil.get(id) ?? 0) > now()) {
+				dirty.add(id)
+				// Other workers can read the roster before our next broadcast.
+				requestSample('write').catch(warn)
+			} else {
 				dirty.delete(id)
 				possibleLeaseUntil.delete(id)
 			}
@@ -264,34 +268,41 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 		return publish(topic, event, data, localDelivery) !== false
 	}
 
-	async function sample() {
+	function deliver(topics, stamp, data, broadcast) {
+		for (const [topic, audience] of topics) {
+			if (audience.sent === stamp) continue
+			// A loader can see a different value between broadcasts. Send the
+			// next value even if it returns to the previous one.
+			audience.sent = undefined
+			if (broadcast && audience.joined < sampleNumber && emit(topic, 'set', data)) audience.sent = stamp
+		}
+	}
+
+	async function sample(request) {
+		sampleNumber++
 		await flush()
-		if (audiences.online.size || audiences.recipients.size) {
+		// A first registration after a gap in erasure history needs a
+		// second, revocation-checked write before we answer a loader.
+		if ((request.online || request.recipients) && dirty.size) await flush()
+		const result = { online: 0, recipients: [] }
+		const readProfiles = request.recipients || (request.broadcast && audiences.recipients.size)
+		if (request.online || readProfiles || (request.broadcast && audiences.online.size)) {
 			const [count, version, generation] = await db.eval(READ_COUNT, 3, online, versionKey, base + 'generation')
 			if (generation) currentGeneration = generation
-			if (audiences.online.size) lastCount = count
-			for (const [topic, audience] of audiences.online) {
-				if (audience.sent === count) continue
-				// A new subscriber can load this count even if the publish fails.
-				// Retry the next sample, including a return to the earlier count.
-				audience.sent = undefined
-				if (emit(topic, 'set', count)) audience.sent = count
-			}
-			// The whole count key can expire between samples with no leave write.
-			const rosterStamp = version + ':' + count
-			if (audiences.recipients.size && rosterStamp !== lastVersion) {
-				const ids = await db.eval(ACTIVE_IDS, 1, online)
-				const roster = await profiles(ids)
+			result.online = count
+			deliver(audiences.online, count, count, request.broadcast && (count > 0 || !dirty.size))
+			if (readProfiles) {
+				// The whole count key can expire between samples with no leave write.
+				const stamp = version + ':' + count
+				result.recipients = stamp === lastVersion ? lastProfiles : await profiles(await db.eval(ACTIVE_IDS, 1, online))
 				if (audiences.recipients.size) {
-					lastProfiles = roster
-					lastVersion = rosterStamp
+					lastProfiles = result.recipients
+					lastVersion = stamp
 				}
-			}
-			for (const [topic, audience] of audiences.recipients) {
-				if (audience.sent !== rosterStamp && emit(topic, 'set', lastProfiles)) audience.sent = rosterStamp
+				deliver(audiences.recipients, stamp, result.recipients, request.broadcast)
 			}
 		}
-		if (audiences.boards.size) {
+		if ((request.broadcast || request.boards) && audiences.boards.size) {
 			const rows = await boardRows()
 			const counts = new Map(rows.map(row => [row.id, row.count]))
 			for (const [topic, audience] of audiences.boards) {
@@ -312,6 +323,7 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 			}
 			if (audiences.boards.size) lastBoards = counts
 		}
+		return result
 	}
 
 	async function profiles(ids) {
@@ -323,8 +335,33 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 		return roster
 	}
 
+	// Share a pending read across callers. Once flush has taken its dirty
+	// set, later loaders need the next read, even when one is still running.
+	function requestSample(kind) {
+		if (!queued) {
+			const request = {}
+			const run = () => {
+				queued = undefined
+				return sample(request)
+			}
+			const ready = (inFlight ?? Promise.resolve()).then(run, run).finally(() => {
+				if (inFlight === ready) inFlight = undefined
+			})
+			queued = request
+			inFlight = ready
+		}
+		queued[kind] = true
+		return inFlight
+	}
+
 	function tick() {
-		return inFlight ??= sample().finally(() => { inFlight = undefined })
+		return requestSample('broadcast')
+	}
+
+	function warn() {
+		if (now() - lastWarning < 60000) return
+		lastWarning = now()
+		console.warn('[presence] Gallery counts could not refresh. The next tick will retry.')
 	}
 
 	function options(kind) {
@@ -333,13 +370,14 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 			onSubscribe(_ctx, topic) {
 				const audience = topics.get(topic)
 				if (audience) audience.refs++
-				else topics.set(topic, { refs: 1, sent: undefined })
+				// Don't send an earlier sample to a new audience. Later joins
+				// still need the regular broadcasts to existing subscribers.
+				else topics.set(topic, { refs: 1, sent: undefined, joined: sampleNumber })
 			},
 			onUnsubscribe(_ctx, topic) {
 				const audience = topics.get(topic)
 				if (audience && --audience.refs === 0) topics.delete(topic)
 				if (!topics.size) {
-					if (kind === 'online') lastCount = undefined
 					if (kind === 'boards') lastBoards = undefined
 					if (kind === 'recipients') lastVersion = lastProfiles = undefined
 				}
@@ -358,14 +396,8 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 		},
 		leaveBoard,
 		async initial(kind) {
-			const cached = () => kind === 'online' ? lastCount : kind === 'boards' ? lastBoards : lastProfiles
-			if (cached() === undefined) {
-				// An in-flight sample may already have passed this audience.
-				if (inFlight) await inFlight
-				if (cached() === undefined) await tick()
-			}
-			if (kind === 'online') return lastCount ?? 0
-			if (kind === 'recipients') return lastProfiles ?? []
+			if (kind !== 'boards') return (await requestSample(kind))[kind]
+			if (lastBoards === undefined) await requestSample('boards')
 			return Array.from(lastBoards ?? [], ([id, count]) => ({ id, count }))
 		},
 		purgeUser(_tenant, id) {
@@ -390,11 +422,7 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 			// Publications target subscribers on this worker. Every worker reads
 			// the same cluster membership, including a worker without a writer.
 			publish = platform.publish.bind(platform)
-			timer = setInterval(() => tick().catch(() => {
-				if (now() - lastWarning < 60000) return
-				lastWarning = now()
-				console.warn('[presence] Gallery counts could not refresh. The next tick will retry.')
-			}), 1000)
+			timer = setInterval(() => tick().catch(warn), 1000)
 			timer.unref?.()
 			const generationKey = base + 'generation'
 			currentGeneration = await db.eval(`redis.call('SET', KEYS[1], ARGV[1], 'NX')
