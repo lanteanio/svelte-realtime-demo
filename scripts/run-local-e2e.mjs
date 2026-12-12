@@ -9,9 +9,9 @@ import { SESSION_SOURCE_CAPACITY } from '../src/lib/server/session-admission.js'
 
 const tier = process.argv[2]
 const playwrightArgs = process.argv.slice(3)
-const TIERS = new Set(['main', 'safe', 'isolated', 'field', 'admission', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics', 'complete'])
+const TIERS = new Set(['main', 'safe', 'isolated', 'field', 'admission', 'cluster', 'resilience', 'stress', 'destroyer', 'board-hour', 'diagnostics', 'complete'])
 if (!TIERS.has(tier)) {
-	console.error('Usage: node scripts/run-local-e2e.mjs <main|safe|isolated|field|admission|cluster|resilience|stress|destroyer|diagnostics|complete>')
+	console.error('Usage: node scripts/run-local-e2e.mjs <main|safe|isolated|field|admission|cluster|resilience|stress|destroyer|board-hour|diagnostics|complete>')
 	process.exit(2)
 }
 
@@ -149,7 +149,7 @@ function runProject(project, env) {
 	// provisioned local harness. Resilience is always direct because it is
 	// intentionally unreachable without the container names below.
 	if (project === 'resilience' || playwrightArgs.length > 0) {
-		const optional = ['field', 'admission', 'cluster', 'resilience', 'stress', 'destroyer', 'diagnostics'].includes(project)
+		const optional = ['field', 'admission', 'cluster', 'resilience', 'stress', 'destroyer', 'board-hour', 'diagnostics'].includes(project)
 		return run(process.execPath, [
 			'node_modules/@playwright/test/cli.js',
 			'test',
@@ -204,12 +204,12 @@ async function ensureProductionBuild() {
 		DEMO_NEWS_WEBHOOK_SECRET: 'local-e2e-webhook-secret',
 		BUILD_OUT_DIR: buildDir
 	}
-	// The admission tier validates the exact shipped WebSocket limits, so it
-	// must strip any inherited SRD_LOCAL_LOAD_TEST regardless of env key casing.
+	// Admission and long-running observation use the shipped WebSocket
+	// limits. Strip inherited overrides regardless of env key casing.
 	for (const key of Object.keys(buildEnv)) {
 		if (['SRD_LOCAL_LOAD_TEST', 'SRD_LOCAL_E2E_SESSION_RENEWAL'].includes(key.toUpperCase())) delete buildEnv[key]
 	}
-	if (tier !== 'admission') buildEnv.SRD_LOCAL_LOAD_TEST = '1'
+	if (tier !== 'admission' && tier !== 'board-hour') buildEnv.SRD_LOCAL_LOAD_TEST = '1'
 	if (selectedProjects.includes('main')) buildEnv.SRD_LOCAL_E2E_SESSION_RENEWAL = '1'
 	await runChecked('production build', process.execPath, ['scripts/build.mjs'], buildEnv)
 }

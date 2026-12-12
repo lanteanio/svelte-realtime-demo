@@ -1,5 +1,5 @@
 export async function startProjectReplicas(project, replicaCount, { freePort, startApp }) {
-	const count = project === 'cluster' || project === 'diagnostics' || project === 'admission' ? replicaCount : 1
+	const count = project === 'cluster' || project === 'diagnostics' || project === 'admission' || project === 'board-hour' ? replicaCount : 1
 	const origins = []
 	for (let index = 0; index < count; index++) {
 		const port = await freePort()

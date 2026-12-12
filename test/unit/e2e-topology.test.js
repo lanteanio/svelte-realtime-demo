@@ -12,8 +12,8 @@ async function start(project, count) {
 	return { started, targets }
 }
 
-test('cluster, diagnostics and admission start each configured replica and expose its own origin', async () => {
-	for (const project of ['cluster', 'diagnostics', 'admission']) {
+test('multi-replica tiers start each configured replica and expose its own origin', async () => {
+	for (const project of ['cluster', 'diagnostics', 'admission', 'board-hour']) {
 		for (const count of [2, 4]) {
 			const { started, targets } = await start(project, count)
 			assert.deepEqual(started, count === 2 ? [4301, 4302] : [4301, 4302, 4303, 4304], project)

@@ -32,6 +32,7 @@
 		"test:e2e:resilience": "node scripts/run-local-e2e.mjs resilience",
 		"test:e2e:stress": "node scripts/run-local-e2e.mjs stress",
 		"test:e2e:destroyer": "node scripts/run-local-e2e.mjs destroyer",
+		"observe:board-hour": "node scripts/run-local-e2e.mjs board-hour",
 		"test:e2e:diagnostics": "node scripts/run-local-e2e.mjs diagnostics",
 		"test:e2e:complete": "node scripts/run-local-e2e.mjs complete",
 		"test:e2e:all": "npm run test:e2e:complete",

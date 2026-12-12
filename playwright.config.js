@@ -29,7 +29,7 @@ const BASE_URL = resolveE2EBaseURL(process.env);
 //   would starve the cluster's quiet-cluster tests.
 // - `isolated`: workers=1, runs only the tests that assert they are alone.
 // - field: the safe gate starts one isolated process with collection enabled.
-// - resilience/cluster/stress/destroyer/diagnostics: opt-in projects exposed
+// - resilience/cluster/stress/destroyer/board-hour/diagnostics: opt-in projects exposed
 //   by the local tier runner. They are not registered during a default
 //   `playwright test`, which keeps expensive tests and diagnostic probes out
 //   of the everyday pass count.
@@ -70,7 +70,13 @@ const projects = [
 ];
 
 const optionalProject = process.env.E2E_OPTIONAL_PROJECT;
-if (optionalProject === 'field') {
+if (optionalProject === 'board-hour') {
+	projects.push({
+		name: 'board-hour', workers: 1, retries: 0,
+		testMatch: ['**/board-hour.observation.js'],
+		use: { browserName: 'chromium', trace: 'off', video: 'off' }
+	});
+} else if (optionalProject === 'field') {
 	projects.push({
 		name: 'field',
 		workers: 1,

@@ -55,10 +55,15 @@ test('the field gate discovers the installed collector and HTTP contracts', () =
 	assert.deepEqual(discovered('field'), ['_field-performance.spec.js'])
 })
 
+test('the board hour runs only on explicit request', () => {
+	assert.deepEqual(discovered('board-hour'), ['board-hour.observation.js'])
+})
+
 test('safe projects exclude all cluster files and diagnostic probes', () => {
 	for (const project of ['main', 'isolated']) {
 		const found = discovered(project)
 		assert.ok(found.length > 0, `${project} must discover tests`)
+		assert.ok(!found.includes('board-hour.observation.js'), project)
 		if (project === 'main') assert.ok(found.includes('network-budget.spec.js'), 'network refusals are part of the merge gate')
 		assert.deepEqual(found.filter((name) => name.startsWith('_') || name.endsWith('.cluster.spec.js') ||
 			/^cluster-.*probe\.spec\.js$/.test(name)), [], project)
