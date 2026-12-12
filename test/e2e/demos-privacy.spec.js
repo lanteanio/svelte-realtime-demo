@@ -29,9 +29,23 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('/demos/privacy', () => {
 	test('a new connection needs its own marked protected release', async ({ page }) => {
+		let hints = 0
 		const connections = []
 		await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 			const server = socket.connectToServer()
+			// Even a positive hint in a separate round reply cannot release
+			// an unmarked snapshot.
+			server.onMessage(frame => {
+				if (typeof frame !== 'string' || !frame.includes('"resetInSeconds"')) return socket.send(frame)
+				const reply = JSON.parse(frame, (_key, value) => {
+					if (value?.roundId != null && value.resetInSeconds != null) {
+						hints++
+						return { ...value, everPublished: true }
+					}
+					return value
+				})
+				socket.send(JSON.stringify(reply))
+			})
 			connections.push({
 				deliver: (topic, data) => socket.send(JSON.stringify({ topic, event: 'set', data })),
 				close: () => { socket.close({ code: 1012, reason: 'replica restart' }); server.close() }
@@ -46,9 +60,10 @@ test.describe('/demos/privacy', () => {
 		const held = page.getByTestId('pv-protected-held')
 		connections[0].deliver(topic, { ...reading, released: true })
 		await expect(value).toHaveText('2.00')
+		const firstHints = hints
 		connections[0].close()
 		await expect.poll(() => connections.length).toBeGreaterThan(1)
-		await expect(held).toBeVisible()
+		await expect.poll(() => hints).toBeGreaterThan(firstHints)
 		await expect(page.getByTestId('pv-round-hint')).toBeVisible()
 		const next = connections.at(-1)
 		// Confirm that the new subscription receives deliveries before
