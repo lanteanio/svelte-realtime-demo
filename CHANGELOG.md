@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The phone color picker gives each swatch its own column so adjacent buttons cannot cover one another.
 - Linux browser tests fill the descriptor table of a production worker and verify that pressure readings recover on the same instance.
 
+
+- Ops explains per-replica publish rates and background activity. The Jobs demo skips periodic list and stats queries when nobody on any replica is watching.
 - Gallery presence failures carry the same private connection and request references as malformed message warnings. A replay checks that ordinary connection and cursor traffic stays silent.
 - The deployment guide explains dual-stack proxies and how watcher counts recover when a replica rejoins. Redis tests cover expired remote counts.
 - The main browser suite uses the production session renewal interval. Only the renewal test starts a worker on a five-second interval.

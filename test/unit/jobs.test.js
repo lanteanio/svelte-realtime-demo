@@ -9,17 +9,17 @@ import { publicError } from '../../src/lib/server/job-error.js'
 async function load({
 	tasks = null, pgClient = null, jobs = { status: 'disabled', table: null }, taskFenceEnabled = false,
 	admission = () => /** @type {{status: string, requestId?: string}} */ ({ status: 'admitted', requestId: 'demo-job-receipt:unit' }),
-	deletedReceipts = 0
+	deletedReceipts = 0, jobsRefresh = { hooks: {}, observed: () => true }
 } = {}) {
 	const calls = { published: [], queries: [], purgedReceipts: 0, purgedAdmissions: 0, admissionArgs: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const live = Object.assign(handler => handler, {
-		stream: (_topic, handler) => handler,
+		stream: (_topic, handler, options) => Object.assign(handler, options),
 		cron: (_schedule, _topic, handler) => handler
 	})
 	const deps = {
 		createHash, publicError,
-		live, LiveError,
+		live, LiveError, jobsRefresh,
 		TOPICS: { demoJobsList: 'jobs:list', demoJobsStats: 'jobs:stats' },
 		tasks,
 		taskFenceEnabled,
@@ -70,6 +70,28 @@ test('with a job table difference the demo names the table and every RPC answers
 		await assert.rejects(call(), { code: 'UNAVAILABLE', message: state.unavailable.message })
 	}
 	assert.deepEqual([calls.queries.length, calls.published.length], [0, 0])
+})
+
+test('job refresh skips both database reads and publishes without observers and resumes when watched', async () => {
+	let watching = false
+	const queries = []
+	const tasks = {
+		async list() { queries.push('list'); return [] },
+		async counts() { queries.push('counts'); return { total: 0 } }
+	}
+	const hooks = { onSubscribe() { watching = true }, onUnsubscribe() { watching = false } }
+	const { module, ctx, calls } = await load({ tasks, pgClient: true, jobsRefresh: { hooks, observed: () => watching } })
+	await module.refreshTick(ctx)
+	assert.deepEqual(queries, [])
+	assert.deepEqual(calls.published, [])
+	for (const stream of [module.jobsList, module.jobsStats]) {
+		stream.onSubscribe()
+		await module.refreshTick(ctx)
+		stream.onUnsubscribe()
+		await module.refreshTick(ctx)
+		assert.deepEqual(queries.splice(0), ['list', 'counts'])
+		assert.deepEqual(calls.published.splice(0), [['jobs:list', 'set', []], ['jobs:stats', 'set', { total: 0 }]])
+	}
 })
 
 test('without PostgreSQL the demo keeps its Postgres-required answer', async () => {

@@ -69,6 +69,8 @@ test.describe('/demos/ops', () => {
 			expect(pressure).toBeLessThanOrEqual(1)
 			await expect(page.getByTestId('ops-protection')).not.toHaveText('-')
 			await expect(page.getByTestId('ops-publish-rate')).toHaveText(/^\d+$/)
+			await expect(page.getByTestId('ops-publish-explanation')).toContainText('this replica')
+			await expect(page.getByTestId('ops-publish-explanation')).toContainText('Even with no visitors')
 			// A reading or an honest blank - never a fabricated zero. If the
 			// adapter reports RSS at all it is a live process, so a plain 0
 			// would itself be the bug this assertion exists to catch. The panel

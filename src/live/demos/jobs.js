@@ -48,6 +48,7 @@
 import { createHash } from 'node:crypto'
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
+import { jobsRefresh } from '$lib/server/firehoses'
 import { publicError } from '$lib/server/job-error'
 import { tasks, pgClient, TASKS_TABLE, jobsStatus, taskFenceEnabled } from '$lib/server/tasks'
 import { purgeExpiredTaskReceipts } from '$lib/server/task-schema'
@@ -289,7 +290,7 @@ export async function purge(ctx) {
 export const jobsList = live.stream(
 	TOPICS.demoJobsList,
 	async () => readJobs(),
-	{ merge: 'set' }
+	{ merge: 'set', ...jobsRefresh.hooks }
 )
 
 /**
@@ -299,7 +300,7 @@ export const jobsList = live.stream(
 export const jobsStats = live.stream(
 	TOPICS.demoJobsStats,
 	async () => readStats(),
-	{ merge: 'set' }
+	{ merge: 'set', ...jobsRefresh.hooks }
 )
 
 /**
@@ -310,12 +311,12 @@ export const jobsStats = live.stream(
  * for a demo at this scale; the `onStateChange` callback
  * is the production-shape alternative for instant per-row updates.
  *
- * The cron always runs (no postgresAvailable() gate) so the stream
- * loaders return a non-empty placeholder shape even when DB is down;
- * the page reads myJobsState().available to decide what to render.
+ * Both stream loaders read current data on first subscribe. Skip the
+ * refresh queries and publishes while neither stream has an observer
+ * anywhere in the cluster. Task dispatch runs independently.
  */
 export const refreshTick = live.cron('* * * * * *', TOPICS.demoJobsList, async (ctx) => {
-	if (!postgresAvailable()) return
+	if (!postgresAvailable() || !jobsRefresh.observed(ctx)) return
 	publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', await readJobs())
 	publishToEveryScope(ctx, TOPICS.demoJobsStats, 'set', await readStats())
 })

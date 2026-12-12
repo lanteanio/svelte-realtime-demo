@@ -360,6 +360,12 @@
 						</div>
 					{/if}
 				</dl>
+				<p class="text-xs text-muted" data-testid="ops-publish-explanation">
+					Publish/s counts messages published by this replica in the last sample, including each message
+					in a batch. One publish can reach many visitors or none. Even with no visitors, the leader
+					keeps replay history, the cron log and pressure readings current. A single Pressure demo
+					burst can add thousands of messages.
+				</p>
 			{:else}
 				<p class="text-xs text-muted" data-testid="ops-pressure-missing">
 					No transport pressure snapshot on this platform.
