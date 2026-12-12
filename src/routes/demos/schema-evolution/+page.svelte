@@ -112,7 +112,7 @@
 
 	async function reset() {
 		if (busy) return
-		if (!confirmDestructive('Reset every shared schema-evolution counter?')) return
+		if (!await confirmDestructive('Reset every shared schema-evolution counter?')) return
 		busy = true
 		lastError = ''
 		try {

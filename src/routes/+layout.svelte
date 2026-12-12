@@ -13,6 +13,7 @@
 	On narrow screens the identity name wraps and the online count waits for desktop.
 -->
 <script>
+	import DestructiveDialog from '$lib/components/DestructiveDialog.svelte'
 	import '../app.css'
 	import { status, failure } from 'svelte-adapter-uws/client'
 	import { onlineCount } from '$live/gallery'
@@ -325,3 +326,4 @@
 
 	{@render children()}
 </div>
+<DestructiveDialog />

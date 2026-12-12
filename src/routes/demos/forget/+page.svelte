@@ -9,6 +9,7 @@
 	and offers a reload as a new visitor.
 -->
 <script>
+	import { confirmDestructive } from '$lib/confirm-destructive'
 	import { onMount } from 'svelte'
 	import { leaveTraces, saveDraft, auditTraces, erasureSubject, forgetMe } from '$live/demos/forget'
 	import { revoked } from 'svelte-adapter-uws/client'
@@ -122,7 +123,8 @@
 
 	async function handleForget() {
 		if (busyForget || !me || identityChanged) return
-		if (!window.confirm("End this connection, revoke any matching session and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")) return
+		if (!await confirmDestructive("End this connection, revoke any matching session and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.", { personal: true, label: 'Forget me' })) return
+		if (identityChanged) return
 		busyForget = true
 		lastError = ''
 		const retry = erasureAttempted

@@ -30,7 +30,7 @@ async function todosModule({ addOutcome = 'OK', toggled = null, removed = null, 
 		metrics: { counter(name) { return { inc: (_labels, count = 1) => calls.metrics.push([name, count]) } } },
 		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader }),
 		LiveError,
-		TOPICS: { demoTodos: 'todos' },
+		TOPICS: { demoTodos: 'todos', demoTodosReset: 'reset' },
 		redis,
 		createTodosStore: () => store,
 		DEMO_TENANTS,
@@ -106,13 +106,16 @@ test('purge continues publishing after a delivery failure and exposes the result
 	const { module, calls } = await todosModule({ purged: [{ id: 'a' }, { id: 'b' }], remaining: 2 })
 	const attempts = []
 	const ctx = {
+		user: { name: 'Public visitor' },
 		async publish(_topic, _event, item) {
+			if (_topic === 'reset') { attempts.push(['reset', item.name]); return }
 			attempts.push(['public', item.id])
 			if (item.id === 'a') throw Error('injected delivery failure')
 		},
-		tenant: id => ({ publish: (_topic, _event, item) => attempts.push([id, item.id]) })
+		tenant: id => ({ publish: (topic, _event, item) => attempts.push([id, topic === 'reset' ? item.name : item.id]) })
 	}
 	assert.deepEqual(await module.clearAll(ctx), { cleared: 2, remaining: 2, failedAnnouncements: 1 })
-	assert.deepEqual(attempts, [['public', 'a'], ['acme', 'a'], ['globex', 'a'], ['public', 'b'], ['acme', 'b'], ['globex', 'b']])
+	assert.deepEqual(attempts, [['public', 'a'], ['acme', 'a'], ['globex', 'a'], ['public', 'b'], ['acme', 'b'], ['globex', 'b'],
+		['reset', 'Public visitor'], ['acme', 'Public visitor'], ['globex', 'Public visitor']])
 	assert.deepEqual(calls.metrics, [['demo_todos_purged_rows_total', 2], ['demo_todos_deletion_publish_failures_total', 1]])
 })

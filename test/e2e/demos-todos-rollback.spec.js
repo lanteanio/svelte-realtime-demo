@@ -28,8 +28,6 @@ async function clearAll(page) {
 	await expect(page.getByTestId('todos')).toHaveAttribute('data-hydrated', 'true', { timeout: 10_000 })
 	const clear = page.getByTestId('clear-button')
 	if (await clear.isVisible().catch(() => false)) {
-		// Clear-all is confirm-gated (shared demo state); a bare click's
-		// dialog is auto-dismissed by Playwright and the RPC never fires.
 		await confirmAndClick(clear)
 		await expect(page.getByTestId('todos')).toContainText(/No todos yet/i, { timeout: 10_000 })
 	}
@@ -383,6 +381,9 @@ test.describe('/demos/todos-rollback', () => {
 			await a.getByTestId('add-button').click()
 			await expect(a.getByTestId('todos').locator('li', { hasText: text })).toHaveCount(1, { timeout: 10_000 })
 			await expect(b.getByTestId('todos').locator('li', { hasText: text })).toHaveCount(1, { timeout: 10_000 })
+			await clearAll(a)
+			const alias = (await a.getByTestId('visitor-name').textContent()).trim()
+			await expect(b.getByTestId('reset-notice')).toHaveText('Todos cleared by ' + alias + '.')
 		} finally {
 			await ctxA.close()
 			await ctxB.close()

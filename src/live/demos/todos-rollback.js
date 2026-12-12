@@ -131,4 +131,10 @@ export async function purge(ctx) {
 	return { todos: cleared }
 }
 
-export const clearAll = live((ctx) => clearBatch(ctx))
+export const clearAll = live(async (ctx) => {
+	const result = await clearBatch(ctx)
+	if (result.cleared > 0) publishToEveryScope(ctx, TOPICS.demoTodosReset, 'set', { name: ctx.user.name })
+	return result
+})
+
+export const resetNotice = live.stream(TOPICS.demoTodosReset, () => null, { merge: 'set' })

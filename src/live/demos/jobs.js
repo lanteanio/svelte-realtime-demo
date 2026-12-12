@@ -260,6 +260,7 @@ export const clearJobs = live(async (ctx) => {
 	requireAvailable()
 	await pgClient.query(`DELETE FROM ${TASKS_TABLE} WHERE name = $1`, [TASK_NAME])
 	publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', [])
+	publishToEveryScope(ctx, TOPICS.demoJobsReset, 'set', { name: ctx.user.name })
 	publishToEveryScope(ctx, TOPICS.demoJobsStats, 'set', await readStats())
 	return { ok: true }
 })
@@ -318,3 +319,5 @@ export const refreshTick = live.cron('* * * * * *', TOPICS.demoJobsList, async (
 	publishToEveryScope(ctx, TOPICS.demoJobsList, 'set', await readJobs())
 	publishToEveryScope(ctx, TOPICS.demoJobsStats, 'set', await readStats())
 })
+
+export const resetNotice = live.stream(TOPICS.demoJobsReset, () => null, { merge: 'set' })

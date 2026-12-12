@@ -202,6 +202,14 @@ test.describe('/demos/checkout idempotency', () => {
 
 		const beforeCancel = await readCount(page)
 		const historyBeforeCancel = await page.getByTestId('checkout-history-row').count()
+		await page.evaluate(() => { window.confirm = () => false })
+		const reset = page.getByTestId('checkout-reset')
+		await reset.click()
+		const dialog = page.getByRole('dialog')
+		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+		await page.keyboard.press('Escape')
+		await expect(dialog).toBeHidden()
+		await expect(reset).toBeFocused()
 		const warning = await dismissConfirmation(page.getByTestId('checkout-reset'))
 		expect(warning).toContain('Reset the checkout counter and history?')
 		await expect(page.getByTestId('checkout-count')).toHaveText(String(beforeCancel))
@@ -245,6 +253,8 @@ test.describe('/demos/checkout idempotency', () => {
 			for (const page of visitors) await expect(page.getByTestId('checkout-count')).toHaveText(String(before + 1))
 			await confirmAndClick(b.getByTestId('checkout-reset'))
 			for (const page of visitors) await expect(page.getByTestId('checkout-count')).toHaveText('0')
+			const alias = (await b.getByTestId('visitor-name').textContent()).trim()
+			await expect(a.getByTestId('reset-notice')).toHaveText('Checkout counter reset by ' + alias + '.')
 		} finally {
 			await Promise.allSettled([ctxA.close(), ctxB.close(), ctxPublic.close()])
 		}

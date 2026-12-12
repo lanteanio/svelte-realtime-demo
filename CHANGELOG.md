@@ -279,6 +279,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Connected visitors see who reset the checkout counter or cleared the shared jobs, todo list or collaborative document.
+- Shared resets and personal erasure now ask for confirmation on the page even when the browser suppresses native prompts. Cancel or press Escape to leave the data unchanged.
 - Flash sales record the purchase even when a legacy buyer name contains an unpaired surrogate. Redis protects stock across workers, and each worker queues its own buyers.
 - Pressing Cancel in a note draft discards it even in browsers that move focus away before the click.
 - The erasure page explains which step stopped after a change of identity and offers a reload.

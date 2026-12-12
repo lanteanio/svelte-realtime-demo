@@ -297,6 +297,8 @@ test.describe('/demos/jobs', () => {
 			await expectStats(a, { committed: 1, total: 1 })
 			await expectStats(b, { committed: 1, total: 1 })
 			await clearJobs(b)
+			const alias = (await b.getByTestId('visitor-name').textContent()).trim()
+			await expect(a.getByTestId('reset-notice')).toHaveText('Jobs cleared by ' + alias + '.')
 			await expect(a.getByTestId('jobs-list-empty')).toBeVisible({ timeout: 5_000 })
 			await expectStats(a, { total: 0 })
 		} finally {

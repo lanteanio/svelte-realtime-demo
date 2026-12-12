@@ -73,7 +73,7 @@
 	}
 	async function handleSimulate() { await simulateShed() }
 	async function handleClear() {
-		if (!confirmDestructive('Clear the shared shed log?')) return
+		if (!await confirmDestructive('Clear the shared shed log?')) return
 		await clearShedLog()
 	}
 

@@ -99,7 +99,7 @@
 	let clearing = $state(false)
 	async function handleClear() {
 		if (clearing) return
-		if (!confirmDestructive('Clear all three shared effect feeds?')) return
+		if (!await confirmDestructive('Clear all three shared effect feeds?')) return
 		clearing = true
 		try {
 			await clearFeeds()

@@ -42,5 +42,8 @@ export const count = live.stream(TOPICS.demoCheckoutCount, async () => {
 export const reset = live(async (ctx) => {
 	await redis.redis.set(COUNT_KEY, 0)
 	publishToEveryScope(ctx, TOPICS.demoCheckoutCount, 'set', 0)
+	publishToEveryScope(ctx, TOPICS.demoCheckoutReset, 'set', { name: ctx.user.name })
 	return { count: 0 }
 })
+
+export const resetNotice = live.stream(TOPICS.demoCheckoutReset, () => null, { merge: 'set' })

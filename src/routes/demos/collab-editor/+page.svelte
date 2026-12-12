@@ -28,6 +28,7 @@
 	of character-level merging.
 -->
 <script>
+	import ResetNotice from '$lib/components/ResetNotice.svelte'
 	import { editorDoc, offsetRoom, crdtRoom } from '$live/demos/collab-editor'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
@@ -273,10 +274,19 @@
 	const offsetRows = $derived(selectionRows(offsetView, 'offset', offsetPeers))
 	const crdtRows = $derived(selectionRows(crdtView, 'crdt', crdtPeers))
 
-	function clearDocument() {
-		if (!confirmDestructive('Clear the shared collaborative document?')) return
+	// Clear is a local CRDT edit, so pair it with an ephemeral room event.
+	// Its sender key is stamped by the server, just like a selection.
+	const lastReaction = $derived(offsetView.reactions.at(-1))
+	const clearingVisitor = $derived(lastReaction?.key === me?.id ? me : offsetPeers.get(lastReaction?.key)?.data)
+	const clearNotice = $derived(lastReaction?.token === 'clear' && clearingVisitor ? { name: clearingVisitor.name } : null)
+
+	async function clearDocument() {
+		if (!await confirmDestructive('Clear the shared collaborative document?')) return
 		try {
-			if (body.length > 0) body.delete(0, body.length)
+			if (body.length > 0) {
+				body.delete(0, body.length)
+				offsetView.react('clear')
+			}
 			localSelections = { offset: null, crdt: null }
 			editError = ''
 		} catch (err) {
@@ -315,6 +325,7 @@
 				<strong>{me.name}</strong>
 			</p>
 		{/if}
+		<ResetNotice notice={clearNotice} action="Document cleared" />
 	</header>
 
 	<ol class="text-sm text-muted list-decimal list-inside space-y-0.5" data-testid="collab-steps">

@@ -63,7 +63,8 @@ export const offsetRoom = live.multiplayer({
 	topic: (ctx) => TOPICS.demoCollabOffset,
 	topicArgs: 0,
 	presence: (ctx) => ({ name: ctx.user.name, color: ctx.user.color }),
-	selections: 'offset'
+	selections: 'offset',
+	reactions: true
 })
 
 export const crdtRoom = live.multiplayer({

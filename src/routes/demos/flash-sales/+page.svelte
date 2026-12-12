@@ -14,6 +14,7 @@
 	the coupon pool a second time.
 -->
 <script>
+	import { confirmDestructive } from '$lib/confirm-destructive'
 	import { onMount, onDestroy } from 'svelte'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import {
@@ -158,7 +159,7 @@
 	let stressResult = $state(/** @type {{ ok: number, soldOut: number, lockTimeout: number, other: number } | null} */ (null))
 
 	async function handleStress() {
-		if (stressBusy || confirmReset || resetting) return
+		if (stressBusy || resetting) return
 		stressBusy = true
 		const target = stressTarget
 		const n = Math.max(1, Math.min(200, Math.floor(stressCount)))
@@ -223,15 +224,14 @@
 
 	// --- Reset ---
 	let resetting = $state(false)
-	let confirmReset = $state(false)
 	let resetError = $state('')
 	async function handleReset() {
 		if (resetting || stressBusy) return
+		if (!await confirmDestructive('Reset the shared sale, stock, and coupon pool?', { label: 'Reset sale' })) return
 		resetting = true
 		resetError = ''
 		try {
 			await resetSale()
-			confirmReset = false
 			lastOutcome = null
 			stressResult = null
 			couponResult = null
@@ -414,22 +414,15 @@
 					<span class="text-muted text-xs">Count ({stressCount})</span>
 					<input type="range" class="range range-sm" min="1" max="50" step="1" bind:value={stressCount} disabled={stressBusy} data-testid="stress-count" />
 				</label>
-				<button class="btn btn-sm btn-warning" onclick={handleStress} disabled={stressBusy || confirmReset || resetting || productsList.length === 0} data-testid="stress-go">
+				<button class="btn btn-sm btn-warning" onclick={handleStress} disabled={stressBusy || resetting || productsList.length === 0} data-testid="stress-go">
 					{stressBusy ? 'Running...' : `Spam ${stressCount} buys`}
 				</button>
 				<!-- Page-scoped reset, so its label owns its real blast radius. -->
-				<button class="btn btn-sm btn-outline btn-error ml-auto" onclick={() => { confirmReset = true; resetError = '' }} disabled={confirmReset || stressBusy} data-testid="reset">
+				<button class="btn btn-sm btn-outline btn-error ml-auto" onclick={handleReset} disabled={resetting || stressBusy} data-testid="reset">
 					Reset demo (stock + coupons)
 				</button>
 			</div>
-			{#if confirmReset}
-				<div class="flex flex-wrap items-center gap-2">
-					<p class="text-sm">Reset the shared sale, stock, and coupon pool?</p>
-					<button class="btn btn-sm btn-error" onclick={handleReset} disabled={resetting} data-testid="reset-confirm">Reset sale</button>
-					<button class="btn btn-sm btn-ghost" onclick={() => { confirmReset = false }} disabled={resetting} data-testid="reset-cancel">Cancel</button>
-				</div>
-				{#if resetError}<p class="text-sm text-error" role="alert">{resetError}</p>{/if}
-			{/if}
+			{#if resetError}<p class="text-sm text-error" role="alert">{resetError}</p>{/if}
 			{#if stressResult}
 				<div class="flex flex-wrap gap-2 text-xs" data-testid="stress-result">
 					<span class="badge badge-success" data-testid="stress-ok">{stressResult.ok} ok</span>

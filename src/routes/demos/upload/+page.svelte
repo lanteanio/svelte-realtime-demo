@@ -203,7 +203,7 @@
 	}
 
 	async function handleClear() {
-		if (!confirmDestructive('Clear all shared uploaded-file records?')) return
+		if (!await confirmDestructive('Clear all shared uploaded-file records?')) return
 		try {
 			await clearFiles()
 		} catch (err) {

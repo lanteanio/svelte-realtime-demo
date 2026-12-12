@@ -239,6 +239,8 @@ test.describe('/demos/collab-editor', () => {
 			await Promise.all([expectDocument(a, fromB), expectDocument(b, fromB)])
 			await clear(b)
 			await expectDocument(a, '')
+			const alias = (await b.getByTestId('visitor-name').textContent()).trim()
+			await expect(a.getByTestId('reset-notice')).toHaveText('Document cleared by ' + alias + '.')
 			await expect(a.getByTestId('collab-error')).toHaveCount(0)
 			await expect(b.getByTestId('collab-error')).toHaveCount(0)
 		} finally {

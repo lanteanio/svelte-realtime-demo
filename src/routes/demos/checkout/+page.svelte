@@ -13,7 +13,8 @@
 	returned, so you can see retries hit the same value.
 -->
 <script>
-	import { count, placeOrder, reset } from '$live/demos/checkout'
+	import ResetNotice from '$lib/components/ResetNotice.svelte'
+	import { resetNotice, count, placeOrder, reset } from '$live/demos/checkout'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
 	let history = $state([])
@@ -63,7 +64,7 @@
 
 	async function handleReset() {
 		if (busy) return
-		if (!confirmDestructive('Reset the checkout counter and history?')) return
+		if (!await confirmDestructive('Reset the checkout counter and history?')) return
 		await reset()
 		history = []
 	}
@@ -91,6 +92,7 @@
 			demonstration: five real overlapping RPCs the client never
 			suppressed, deduped by their shared key on the server.
 		</p>
+		<ResetNotice notice={$resetNotice} action="Checkout counter reset" />
 	</header>
 
 	<div class="card bg-base-200 shadow">

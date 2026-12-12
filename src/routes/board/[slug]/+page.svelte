@@ -512,7 +512,7 @@
 	}
 
 	async function arrange(label, action) {
-		if (arranging || !confirmDestructive(label + '?')) return
+		if (arranging || !await confirmDestructive(label + '?')) return
 		closeArrangements()
 		arranging = true
 		try {

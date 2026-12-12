@@ -615,36 +615,15 @@ async function answerDestructiveConfirmation(locator, accept, clickOptions, {
 	undoable = false, affectedState = 'shared demo state for everyone'
 } = {}) {
 	const page = locator.page();
-	const dialogPromise = page.waitForEvent('dialog');
-	// A click on a confirm-gated control cannot settle until the dialog is
-	// answered, so the click can only win this race by failing outright - or by
-	// there being no gate at all. Racing does two things a bare `await
-	// dialogPromise` did not: a click rejection surfaces here instead of as an
-	// unhandled rejection while we are still parked on the event, and a control
-	// that has silently LOST its confirm gate fails loudly and immediately
-	// rather than stalling until the default event timeout.
-	let clickError = null;
-	const clickPromise = locator.click(clickOptions).catch((err) => { clickError = err; });
-	const dialog = await Promise.race([dialogPromise, clickPromise.then(() => null)]);
-	if (!dialog) {
-		throw clickError ?? new Error(
-			'Destructive control click completed without a confirmation dialog: the confirmDestructive gate is missing.'
-		);
-	}
-	const message = dialog.message();
-	// The consequence clause is asserted in BOTH directions: a surface that
-	// offers an undo must not claim the change is permanent, and the far more
-	// common permanent surface must not quietly soften its wording. Checking
-	// only who is affected would let either consequence drift unnoticed.
+	await locator.click(clickOptions);
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	const message = await dialog.getByTestId('confirmation-message').textContent();
 	const consequence = undoable ? 'You can undo it for a few seconds' : 'cannot be undone';
-	const valid = dialog.type() === 'confirm'
-		&& message.includes(affectedState)
-		&& message.includes(consequence);
-	if (accept) await dialog.accept();
-	else await dialog.dismiss();
-	await clickPromise;
-	if (clickError) throw clickError;
-	if (!valid) throw new Error(`Unexpected destructive confirmation: ${dialog.type()} ${message}`);
+	expect(message).toContain(affectedState);
+	expect(message).toContain(consequence);
+	await dialog.getByTestId(accept ? 'reset-confirm' : 'reset-cancel').click();
+	await expect(dialog).toBeHidden();
 	return message;
 }
 

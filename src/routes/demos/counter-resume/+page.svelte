@@ -110,7 +110,7 @@
 	})
 
 	async function handleReset() {
-		if (!confirmDestructive('Reset the shared counter and ledger for every connected visitor?')) return
+		if (!await confirmDestructive('Reset the shared counter and ledger for every connected visitor?')) return
 		await reset()
 		ledger = []
 	}

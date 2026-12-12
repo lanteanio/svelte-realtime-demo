@@ -8,6 +8,8 @@ export async function confirmSaleReset(page) {
 	const confirm = page.getByTestId('reset-confirm')
 	await confirm.click()
 	await expect(confirm).toBeHidden()
+	await expect(page.getByTestId('reset')).toBeEnabled()
+	await expect(page.getByRole('alert').filter({ hasText: 'Could not reset the sale' })).toHaveCount(0)
 }
 
 export async function openSale(page) {

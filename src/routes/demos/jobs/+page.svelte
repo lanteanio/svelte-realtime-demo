@@ -17,9 +17,11 @@
 	+ live.cron, all wired in src/lib/server/tasks.js.
 -->
 <script>
+	import ResetNotice from '$lib/components/ResetNotice.svelte'
 	import { status } from 'svelte-adapter-uws/client'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 	import {
+		resetNotice,
 		jobsList,
 		jobsStats,
 		enqueueJob,
@@ -201,7 +203,7 @@
 
 	async function handleClear() {
 		if (!available) return
-		if (!confirmDestructive('Clear all shared jobs?')) return
+		if (!await confirmDestructive('Clear all shared jobs?')) return
 		clearError = ''
 		try {
 			await clearJobs()
@@ -243,6 +245,7 @@
 			<code>live.cron</code> runs a 1Hz refresh tick that
 			polls the shared task table and publishes its rows and statistics to every visitor.
 		</p>
+		<ResetNotice notice={$resetNotice} action="Jobs cleared" />
 	</header>
 
 	{#if !available && stoppedReason}

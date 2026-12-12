@@ -121,6 +121,7 @@ declare module "$live/demos/checkout" {
 
   export const reset: (...args: any[]) => Promise<any>;
   export const count: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
+  export const resetNotice: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const placeOrder: (...args: any[]) => Promise<any>;
   export const empty: CurrentReadable<undefined>;
 }
@@ -139,7 +140,7 @@ declare module "$live/demos/collab-editor" {
   import type { CurrentReadable } from 'svelte-realtime/client';
 
   export const editorDoc: { status: import('svelte-realtime/client').CurrentReadable<string>, doc: (...args: any[]) => import('svelte-realtime/doc').DocHandle, [member: string]: any };
-  export const offsetRoom: { data: (...args: any[]) => StreamStore<any>, presence?: (...args: any[]) => StreamStore<any>, cursors?: (...args: any[]) => StreamStore<any>, owner?: (...args: any[]) => StreamStore<any>, status: import('svelte-realtime/client').CurrentReadable<string>, move: (...args: any[]) => void, reportViewport: (...args: any[]) => void, identify: (key: import('svelte-realtime/multiplayer').LocalKey) => void, room: (...args: any[]) => import('svelte-realtime/multiplayer').MultiplayerRoom, watch: (...args: any[]) => import('svelte-realtime/multiplayer').MultiplayerView, [action: string]: any };
+  export const offsetRoom: { data: (...args: any[]) => StreamStore<any>, presence?: (...args: any[]) => StreamStore<any>, cursors?: (...args: any[]) => StreamStore<any>, owner?: (...args: any[]) => StreamStore<any>, reactions: (...args: any[]) => StreamStore<any>, status: import('svelte-realtime/client').CurrentReadable<string>, move: (...args: any[]) => void, reportViewport: (...args: any[]) => void, identify: (key: import('svelte-realtime/multiplayer').LocalKey) => void, room: (...args: any[]) => import('svelte-realtime/multiplayer').MultiplayerRoom, watch: (...args: any[]) => import('svelte-realtime/multiplayer').MultiplayerView, [action: string]: any };
   export const crdtRoom: { data: (...args: any[]) => StreamStore<any>, presence?: (...args: any[]) => StreamStore<any>, cursors?: (...args: any[]) => StreamStore<any>, owner?: (...args: any[]) => StreamStore<any>, status: import('svelte-realtime/client').CurrentReadable<string>, move: (...args: any[]) => void, reportViewport: (...args: any[]) => void, identify: (key: import('svelte-realtime/multiplayer').LocalKey) => void, room: (...args: any[]) => import('svelte-realtime/multiplayer').MultiplayerRoom, watch: (...args: any[]) => import('svelte-realtime/multiplayer').MultiplayerView, [action: string]: any };
   export const empty: CurrentReadable<undefined>;
 }
@@ -239,6 +240,7 @@ declare module "$live/demos/jobs" {
   export type ErrorCode = "CONFLICT" | "ENQUEUE_UNCONFIRMED" | "FULL" | "SCOPE_CHANGED" | "UNAVAILABLE" | "VALIDATION";
   export const jobsList: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const jobsStats: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
+  export const resetNotice: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const empty: CurrentReadable<undefined>;
 }
 
@@ -414,6 +416,7 @@ declare module "$live/demos/todos-rollback" {
   export const clearAll: (...args: any[]) => Promise<any>;
   export type ErrorCode = "CONFLICT" | "FORCED" | "FULL" | "NOT_FOUND" | "VALIDATION";
   export const todosStream: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
+  export const resetNotice: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
   export const empty: CurrentReadable<undefined>;
 }
 

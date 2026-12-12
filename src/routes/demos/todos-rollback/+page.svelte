@@ -23,7 +23,8 @@
 	with no flicker.
 -->
 <script>
-	import { todosStream, addTodo, toggleTodo, removeTodo, clearAll } from '$live/demos/todos-rollback'
+	import ResetNotice from '$lib/components/ResetNotice.svelte'
+	import { resetNotice, todosStream, addTodo, toggleTodo, removeTodo, clearAll } from '$live/demos/todos-rollback'
 	import { FORCED_FAIL_DELAY_MS, TOAST_MS } from '../../../live/demos/todos-rollback.shared.js'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
@@ -131,7 +132,7 @@
 	}
 
 	async function handleClear() {
-		if (!confirmDestructive('Clear the shared todo list?')) return
+		if (!await confirmDestructive('Clear the shared todo list?')) return
 		await tryMutate('Clear all', async () => {
 			const result = await clearAll()
 			remainingAfterClear = result.remaining ?? 0
@@ -150,6 +151,7 @@
 			<code>Force fail</code> on, then "Spam x5": five placeholders
 			appear and disappear cleanly. Everyone in this demo edits the same todo list.
 		</p>
+		<ResetNotice notice={$resetNotice} action="Todos cleared" />
 	</header>
 
 	<div class="card bg-base-200">

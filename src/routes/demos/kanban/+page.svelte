@@ -144,8 +144,8 @@
 		pendingUndos = pendingUndos.filter((entry) => entry.token !== token)
 	}
 
-	function deleteCard(colId, id) {
-		if (!confirmDestructive('Delete this card from the shared board?', { undoable: true })) return
+	async function deleteCard(colId, id) {
+		if (!await confirmDestructive('Delete this card from the shared board?', { undoable: true })) return
 		// Read the body BEFORE the transaction; afterwards the map no longer
 		// has it, and an undo with no record would restore an empty card.
 		const record = cards.get(id)
