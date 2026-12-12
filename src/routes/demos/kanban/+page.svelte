@@ -32,9 +32,8 @@
 	import { cardIdsByColumn, isCardRecord, removeCardId } from '$lib/kanban-order'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	// One replica per page however many components mount it; the
 	// $effect teardown releases this component's reference. The named
@@ -326,7 +325,7 @@
 			(per-element CRDT identity), and offline edits reconcile in one
 			exchange on reconnect - the local replica IS the offline queue.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Editing as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

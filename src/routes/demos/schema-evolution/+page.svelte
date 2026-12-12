@@ -31,9 +31,8 @@
 	import { createNewestWins } from '$lib/newest-wins'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	// `subscribeAt` walks the testing-client wire path and reads
 	// `__streamPath` off the stream object. The SSR stub for `$live/`
@@ -225,7 +224,7 @@
 	     the header: the line wraps to two at phone widths, and the height
 	     above the panels is what decides whether a live row reaches the
 	     first screen of a phone. -->
-	{#if me}
+	{#if visitor.confirmed && me}
 		<p class="text-xs text-muted">
 			Watching as
 			<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

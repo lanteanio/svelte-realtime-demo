@@ -20,7 +20,7 @@
 	import { configureApp } from '$lib/configure-app'
 	import { provideVisitorIdentity } from '$lib/visitor-identity'
 	import { myIdentity } from '$live/visitor'
-	import { retryRefusedStream } from '$lib/refusal-retry'
+	import { isTemporaryRefusal, refusalDelay, retryRefusedStream } from '$lib/refusal-retry'
 	import { browser } from '$app/environment'
 	import { onMount } from 'svelte'
 	import { Icon, Wifi, WifiOff, Sun, Moon, User, Globe, TriangleExclamationPoint } from '@lucide/svelte'
@@ -70,13 +70,15 @@
 		let version = 0
 		let timer
 
-		function confirmVisitor(requestVersion) {
+		// Until this answers, the connection is unconfirmed and the pages
+		// that need the socket's identity show no peers, so a temporary
+		// refusal or a timeout is asked again after its cooldown.
+		function confirmVisitor(requestVersion, attempt = 0) {
 			myIdentity().then(profile => {
 				if (requestVersion === version) connectedVisitor = profile
 			}).catch(error => {
-				if (requestVersion !== version || error?.code !== 'SERVICE_UNAVAILABLE') return
-				const delay = Math.max(1000, error.retryAfter ?? 30_000)
-				timer = setTimeout(() => confirmVisitor(requestVersion), delay + Math.random() * 1000)
+				if (requestVersion !== version || !isTemporaryRefusal(error)) return
+				timer = setTimeout(() => confirmVisitor(requestVersion, attempt + 1), refusalDelay(error, attempt))
 			})
 		}
 
@@ -316,7 +318,7 @@
 
 	{#if temporaryIdentity}
 		<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" role="status" data-testid="temporary-identity">
-			<span class="text-sm">You're using a temporary identity. Your visitor-specific data may be unavailable after a reload or reconnect. You share board and chat limits with other visitors on your network.</span>
+			<span class="text-sm">You're using a temporary identity. Reloading or reconnecting changes your name and may make your visitor-specific data unavailable. You share board and chat limits with other visitors on your network.</span>
 		</div>
 	{/if}
 

@@ -17,9 +17,8 @@
 	import { onMount } from 'svelte'
 	import { feed, postTwo } from '$live/demos/phases'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	// The read-only attach-machine projection; safe to subscribe to
 	// without touching the stream subscription itself.
@@ -146,7 +145,7 @@
 			publishes into an all-or-nothing batch: a throw after an
 			<code>await</code> retracts publishes issued <em>before</em> it.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Reading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

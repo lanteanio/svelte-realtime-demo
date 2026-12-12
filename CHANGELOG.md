@@ -303,7 +303,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dragged note position whose PostgreSQL commit fails stays unsaved with its recovery context and is written once the database recovers.
 - The board's Arrange board actions open as a vertical stack above the button instead of a layout that overlapped it.
 - Below 1024 px each demo switcher group keeps its full width, so wrapped links no longer overlap the next group.
-- Visitors whose identity lookup is temporarily refused now see their confirmed name after the service recovers, without reloading the page.
+- Demo pages wait for the connection to confirm a visitor's name before displaying it. The header and demo then show the same name, even without cookies. Identity confirmation retries on the same connection after a timeout, a temporary refusal or a rate limit.
 - Scheduled notifications now retain a "fired" activity entry when the scheduler claims them. Delivery or timeout appears as a separate outcome. A lost Redis reply leaves the claim visible on reload and prevents a second dispatch. Live activity entries are added at the top in the order a reload shows.
 - The News, Notifications, and Shooter cluster tests now observe client entry requests from the start of navigation. A failed entry download can use the existing single recovery reload.
 

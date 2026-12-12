@@ -13,9 +13,8 @@
 	import { onMount } from 'svelte'
 	import { timers, schedule, cancel, pendingAlarm } from '$live/demos/alarms'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	let entries = $state(/** @type {Array<{ id: string, at: number, firedAt: number, lateMs: number, recovered: boolean }>} */ ([]))
 
@@ -131,7 +130,7 @@
 			and the fired record shows <code>recovered: true</code> when the restart ate
 			the precise timer and the leader's recovery poll fired it instead.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Scheduling as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

@@ -16,9 +16,8 @@
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { placeOrder, recentReceipts, deadLetters, replayOrders } from '$live/demos/outbound-webhooks'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	const POLL_MS = 3000
 
@@ -147,7 +146,7 @@
 			<em>failing</em> order and watch the retries exhaust into the
 			cluster-shared dead-letter queue, then replay it.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Ordering as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

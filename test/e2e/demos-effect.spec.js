@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { confirmAndClick, expectReadableText, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { confirmAndClick, expectReadableText, expectTouchTarget, openTouchPage, refuseRpc, waitForWS } from './helpers.js'
+import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 const PRODUCTS = [
 	{ name: 'bagel', price: 4 },
@@ -50,6 +51,20 @@ async function burst(page) {
 }
 
 test.describe('/demos/effect', () => {
+	test('a temporary visitor sees only the confirmed socket name under Acting as', async ({ page }) => {
+		await skipVisitorCookie(page)
+		const refused = await refuseRpc(page, 'visitor/myIdentity', { code: 'RATE_LIMITED', retryAfter: 3000 })
+		const response = await page.goto('/demos/effect')
+		expect(await response.text()).not.toContain('Acting as')
+		await expect.poll(() => refused.attempts).toBe(1)
+		const byline = page.locator('header p').filter({ hasText: 'Acting as' })
+		await expect(byline).toHaveCount(0)
+		await expect(page.getByTestId('temporary-identity')).toBeVisible({ timeout: 10_000 })
+		await expect(byline.locator('strong')).toHaveText(await page.getByTestId('visitor-name').innerText())
+		expect(refused.attempts).toBe(2)
+		expect(refused.connections).toBe(1)
+	})
+
 	test('renders the full product/quantity surface and hydrated identity', async ({ page }) => {
 		await openEffect(page)
 		await expect(page.getByRole('heading', { name: 'live.effect: one publish, three streams' })).toBeVisible()

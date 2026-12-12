@@ -126,6 +126,16 @@ test('document snapshots spend the action budget while edits and cleanup do not'
 	assert.deepEqual(networkCharged, [ws])
 })
 
+test('a spent visitor or network budget tells the caller when it refills', async () => {
+	const ready = { consume: async () => ({ allowed: true, resetMs: 0 }) }
+	const spent = (/** @type {number} */ resetMs) => ({ consume: async () => ({ allowed: false, resetMs }) })
+	const ws = { getUserData: () => ({ id: 'visitor' }) }
+	const visitor = boardBeforeExecute(spent(4200), localRevocation(), ready)
+	await assert.rejects(visitor(ws, 'visitor/myIdentity'), { code: 'RATE_LIMITED', retryAfter: 4200 })
+	const network = boardBeforeExecute(ready, localRevocation(), spent(7300))
+	await assert.rejects(network(ws, 'visitor/myIdentity'), { code: 'RATE_LIMITED', retryAfter: 7300 })
+})
+
 test('an open Redis admission circuit reports the cooldown to a gallery subscriber', async () => {
 	const ready = { consume: async () => ({ allowed: true, resetMs: 0 }) }
 	const unavailable = { consume: async () => { throw new CircuitBrokenError() } }

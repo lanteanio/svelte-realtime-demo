@@ -25,9 +25,8 @@
 		eventStreamFast
 	} from '$live/demos/from-seq'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	let state = $state({ storeRetain: 200, recentWindow: 20 })
 
@@ -243,7 +242,7 @@
 			<code>delta.fromSeq</code>. Gaps older than either reload through
 			the loader.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Watching as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

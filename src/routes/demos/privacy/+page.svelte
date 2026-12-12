@@ -13,9 +13,8 @@
 	import { status } from 'svelte-adapter-uws/client'
 	import { submitMood, roundInfo, rawMood, privateMood, inviteCompanions } from '$live/demos/privacy'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	let raw = $state(/** @type {{ sum: number, n: number, avg: number } | undefined} */ (undefined))
 	let protectedState = $state(/** @type {{ sum: number, n: number, avg: number, released?: boolean } | undefined} */ (undefined))
@@ -161,7 +160,7 @@
 				{/each}
 			</div>
 			<p class="text-xs text-muted">Each submission feeds both aggregates.</p>
-			{#if me}
+			{#if visitor.confirmed && me}
 				<p class="text-xs text-muted">
 					Submitting as
 					<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

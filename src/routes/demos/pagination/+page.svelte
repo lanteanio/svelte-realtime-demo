@@ -20,9 +20,8 @@
 		logFeed
 	} from '$live/demos/pagination'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	let state = $state({ totalAtBoot: 200, pageSize: 25, appendedCap: 200, severities: ['info', 'warn', 'error'] })
 
@@ -173,7 +172,7 @@
 			one past that replaces the oldest appended entry, which leaves
 			every viewer's list.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Reading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

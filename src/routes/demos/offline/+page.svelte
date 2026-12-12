@@ -22,6 +22,7 @@
 	are the consumer surface this page renders.
 -->
 <script>
+	import { untrack } from 'svelte'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { pendingMutations, uploading, offlineCheckpoint } from 'svelte-realtime/client'
 	import { connect, status } from 'svelte-adapter-uws/client'
@@ -34,7 +35,7 @@
 
 	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	// configureApp() keeps the app-wide options (resume grace, protocol
 	// version) while adding the offline queue. Enabling the queue here
@@ -47,7 +48,7 @@
 		offline: {
 			queue: true,
 			persist: true,
-			persistKey: data.identity.id,
+			persistKey: untrack(() => data.identity.id),
 			maxQueue: 100
 		}
 	})
@@ -157,7 +158,7 @@
 			<strong>Reconnect</strong> and watch the queue replay every entry
 			exactly once. No DevTools needed.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Posting as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

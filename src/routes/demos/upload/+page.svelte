@@ -45,9 +45,8 @@
 	// (clean dedup visualisation), no quibble with the adapter cap.
 	configureApp({ upload: { frameSize: 512 * 1024 } })
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	let maxFileBytes = $state(50 * 1024 * 1024)
 	let maxFiles = $state(30)
@@ -239,7 +238,7 @@
 			stores zero new bytes. On stream end <code>live.notify(&#123; userId &#125;)</code> sends a
 			fire-and-forget push to that user's most recently connected tab, locally or across workers.
 		</DemoLede>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1" data-testid="me">
 				Uploading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

@@ -20,9 +20,8 @@
 		notificationsStream
 	} from '$live/demos/effect'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	let state = $state({ products: [{ name: 'bagel', price: 4 }], feedCap: 30 })
 
@@ -153,7 +152,7 @@
 			runs on the server, and the original publisher (the
 			<code>placeOrder</code> RPC) doesn't wait for it.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Acting as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>

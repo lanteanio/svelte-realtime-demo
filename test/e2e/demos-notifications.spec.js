@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { NOTIFICATION_ACTIVITY_KEY } from '../../src/lib/server/notification-queue.js'
-import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { expectTouchTarget, openTouchPage, refuseRpc, waitForWS } from './helpers.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 // Exhaustive human-like coverage for /demos/notifications - live.push
@@ -180,6 +180,36 @@ test.describe('/demos/notifications', () => {
 		expect(attempts[1] - attempts[0]).toBeGreaterThanOrEqual(1500)
 		expect(attempts[2] - attempts[1]).toBeGreaterThanOrEqual(1500)
 		expect(connections).toBe(1)
+	})
+
+	test('a spent request budget delays identity confirmation only until it refills', async ({ browser }) => {
+		const refusedContext = await browser.newContext()
+		const peerContext = await browser.newContext()
+		try {
+			const page = await refusedContext.newPage()
+			const peer = await peerContext.newPage()
+			const refused = await refuseRpc(page, 'visitor/myIdentity', { code: 'RATE_LIMITED', retryAfter: 1500 })
+			await open(peer)
+			await open(page)
+			await expect(page.getByTestId('my-id')).toBeVisible({ timeout: 10_000 })
+			const peerId = await getMyId(peer)
+			await expect(page.getByTestId(`recipient-option-${peerId}`)).toBeAttached({ timeout: 10_000 })
+			expect(refused.attempts).toBe(2)
+			expect(refused.at[1] - refused.at[0]).toBeGreaterThanOrEqual(1500)
+			expect(refused.connections).toBe(1)
+		} finally {
+			await Promise.allSettled([refusedContext.close(), peerContext.close()])
+		}
+	})
+
+	test('an identity confirmation that timed out is asked again with a growing backoff', async ({ page }) => {
+		const refused = await refuseRpc(page, 'visitor/myIdentity', { code: 'TIMEOUT', times: 2 })
+		await open(page)
+		await expect(page.getByTestId('my-id')).toBeVisible({ timeout: 15_000 })
+		expect(refused.attempts).toBe(3)
+		expect(refused.at[1] - refused.at[0]).toBeGreaterThanOrEqual(1000)
+		expect(refused.at[2] - refused.at[1]).toBeGreaterThanOrEqual(2000)
+		expect(refused.connections).toBe(1)
 	})
 
 	test('temporary visitors see each other by name and cannot select themselves', async ({ browser }) => {

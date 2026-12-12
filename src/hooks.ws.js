@@ -679,9 +679,9 @@ export const message = createMessage({
 		if (isPerFrameRpc(rpcPath)) return
 		try {
 			const { allowed, resetMs } = await limiter.consume(ws)
-			if (!allowed) throw new LiveError('RATE_LIMITED', `Retry in ${Math.ceil(resetMs / 1000)}s`)
+			if (!allowed) throw new LiveError('RATE_LIMITED', `Retry in ${Math.ceil(resetMs / 1000)}s`, { retryAfter: resetMs })
 			const source = await sourceLimiter.consume(ws)
-			if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network has reached its request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`)
+			if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network has reached its request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`, { retryAfter: source.resetMs })
 		} catch (error) {
 			if (isRedisAdmissionUnavailable(error)) {
 				throw new LiveError('SERVICE_UNAVAILABLE', 'Request admission is temporarily unavailable.', { retryAfter: REDIS_BREAKER_RESET_MS })

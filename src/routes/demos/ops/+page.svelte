@@ -16,9 +16,8 @@
 	import { snapshot, dlqSummary } from '$live/demos/ops'
 	import { NO_READING, ageReading, pressureState, reading, statReading } from '$lib/ops-readings'
 
-	let { data } = $props()
 	const visitor = useVisitorIdentity()
-	const me = $derived(visitor.current ?? data.identity)
+	const me = $derived(visitor.current)
 
 	const POLL_MS = 3000
 
@@ -125,7 +124,7 @@
 			The same snapshot is served over HTTP by the auth-gated admin
 			plane described at the bottom.
 		</p>
-		{#if me}
+		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
 				Reading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
