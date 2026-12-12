@@ -36,12 +36,17 @@ test('two-peer board interaction across tab visibility and reconnect', async ({ 
 			// Keep no payloads or strong reference to a closed socket.
 			let active
 			window['__boardSocketOpens'] = 0
+			window['__boardSocketCloses'] = 0
 			window.WebSocket = new Proxy(window.WebSocket, {
 				construct(target, args, newTarget) {
 					const socket = Reflect.construct(target, args, newTarget)
 					if (new URL(socket.url).pathname === '/ws') {
 						active = new WeakRef(socket)
 						socket.addEventListener('open', () => window['__boardSocketOpens']++, { once: true })
+						socket.addEventListener('close', event => {
+							window['__boardSocketCloses']++
+							window['__boardLastClose'] = { code: event.code, at: Math.round(performance.now()) }
+						}, { once: true })
 					}
 					return socket
 				}
@@ -159,7 +164,24 @@ test('two-peer board interaction across tab visibility and reconnect', async ({ 
 				const [author, peer] = from === 0 ? [a, b] : [b, a]
 				latest = 'Board edit ' + ++sequence
 				const editStart = performance.now()
-				await editNote(boardNotes(author).first(), latest)
+				try {
+					await editNote(boardNotes(author).first(), latest)
+				} catch (error) {
+					// The editor closes before a save has been confirmed. Keep
+					// transport and replica health at failure, without note text,
+					// close reasons, URLs or a full hour of socket payloads.
+					const clients = await Promise.all([a, b].map(page => page.evaluate(() => ({
+						opens: window['__boardSocketOpens'],
+						closes: window['__boardSocketCloses'],
+						lastClose: window['__boardLastClose'] ?? null,
+						connected: !!document.querySelector('[aria-label="Connection status: Live updates connected"]'),
+						degraded: document.body.innerText.includes('Real-time updates paused, reconnecting...'),
+						visible: document.visibilityState === 'visible'
+					})).catch(() => null)))
+					await log({ type: 'edit-failure', minute: minute + 1, phase, sequence, author: from + 1,
+						elapsedMs: Math.round(performance.now() - start), at: new Date().toISOString(), clients })
+					throw error
+				}
 				edits[from]++
 				if (phase !== 'B-background') {
 					await expect(text(peer)).toHaveText(latest, { timeout: 15000 })

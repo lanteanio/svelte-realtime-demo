@@ -88,6 +88,8 @@ The visitors edit notes, move their pointers and check the roster. A blank tab c
 
 The command records roster counts, frame intervals, main-thread time, heap use, DOM counts and socket opens in `test-results/board-hour-*.jsonl`. Each minute covers the attached browsers. The returning tab reports the hidden interval separately. If a visible peer disappears from the roster for 15 seconds, the run fails and keeps recording. A stale roster during setup or recovery stops the run. Set `BOARD_HOUR_MINUTES=1` for a short setup check that includes one brief tab switch and a reconnect. Only the default run covers all 60 minutes.
 
+If a timed edit fails on the author's page, the report adds an `edit-failure` record before the assertion stops the test. It includes the edit number, the time and the connection and health indicators on each attached page. A detached tab has a null sample. The record omits note contents and socket close reasons.
+
 Each visible browser must keep its mean and 95th-percentile frame intervals at or below 50 ms and spend less than half the minute on main-thread work. After ten samples, the check compares the lowest heap use, DOM node count and listener count from the first and last five samples. Each must stay below twice its initial low. This catches large sustained increases while allowing temporary allocations between garbage collections.
 
 Reattaching Playwright can add listeners and heap usage to the second tab. If a count jumps on return, compare it with a blank page using the same tab switch and locator actions. Check whether it keeps growing during the following foreground minutes. A stable count after a single jump and a steady increase during ordinary edits call for different investigations.
