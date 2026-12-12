@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI allows an hour for the full verification job. Individual test deadlines and retry settings are unchanged.
 - The demo now uses SvelteKit 3 and Vite 8. The Docker image runs Node 22 on Debian trixie.
 - The app pins `svelte-adapter-uws` next.99, `svelte-adapter-uws-extensions` next.66 and `svelte-realtime` next.93.
 - The home page receives aggregate visitor counts and shares one subscription for board occupancy.
