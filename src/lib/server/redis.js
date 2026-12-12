@@ -204,12 +204,10 @@ export const cursor = createCursor(redis, {
  * editing session within a 1-hour TTL board. ttl=3600 matches the board
  * cleanup cron so replay buffers do not outlive their boards.
  *
- * localFanoutOnStorageFailure: true means dev-without-Redis still
- * delivers events live; only the cluster-wide replay capture is lost
- * when Redis is down. Production with Redis up sees the option as a
- * no-op (no failures, no fallbacks). The
- * replay_storage_fallbacks_total{topic} counter tracks fallback
- * frequency for ops visibility.
+ * localFanoutOnStorageFailure keeps local subscribers receiving live
+ * events if replay storage fails. It cannot admit new connections
+ * without Redis. The replay_storage_fallbacks_total{topic} counter
+ * tracks how often this happens.
  *
  * Capture is opted into per stream via `live.stream({ replay: true })`;
  * this factory has no per-topic knowledge - it just provides the buffer.

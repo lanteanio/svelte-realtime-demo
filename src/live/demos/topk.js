@@ -182,9 +182,8 @@ export const myTopkState = live(async () => {
  * and reduces them into per-window state.
  *
  * Single-flight - a slow tick doesn't overlap with itself.
- * In single-instance dev (no Redis configured) the leader check via
- * configureCron returns truthy, so the firehose runs. In a multi-
- * worker cluster, only the leader fires; non-leaders skip with
+ * Only the worker holding the Redis lease fires, even in a
+ * single-worker development server. Other workers skip with
  * cron{status:'not-leader'} (set up in hooks.ws.js init).
  *
  * The events are synthetic and only the leaderboards read them, so the
