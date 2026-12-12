@@ -2180,6 +2180,8 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ## Testing and tooling
 
+- Counter tests hold a reset until the following tick and compare each reset on both tenant connections with the visible ledger.
+
 - The privacy browser test reconnects and checks that a snapshot without a release marker stays hidden, even after a confirmed release.
 
 ### Added

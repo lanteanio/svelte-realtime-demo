@@ -40,8 +40,26 @@ function observeReplay(context) {
 	return trace
 }
 
+// Check the reset on the wire as well as in the ledger. A following tick
+// can share a paint with the reset, but must never substitute for delivery.
+function observeResets({ context, tenant }) {
+	const resets = []
+	context.on('page', page => page.on('websocket', socket => {
+		socket.on('framereceived', ({ payload }) => {
+			if (typeof payload !== 'string' || !payload.includes('demos:counter:tick')) return
+			for (const { topic, event, data } of frameEvents(JSON.parse(payload))) {
+				if (topic === '@t/' + tenant + '/demos:counter:tick' && event === 'set' && data?.value === 0) {
+					resets.push(data.generation)
+				}
+			}
+		})
+	}))
+	return resets
+}
+
 async function openPeer({ scoped, publicVisitor }) {
 	const replay = observeReplay(scoped.context)
+	const resets = observeResets(scoped)
 	const [top, counter, feed] = await Promise.all([
 		openStream(await publicVisitor(), 'topk', 'topk:control:speed', ['topk/setSpeed', 'topk/setBias']),
 		openStream(scoped, 'counter-resume', 'counter:tick', ['counter-resume/reset']),
@@ -50,7 +68,7 @@ async function openPeer({ scoped, publicVisitor }) {
 	await expect(counter.page.getByTestId('counter')).toHaveAttribute('data-hydrated', 'true')
 	await expectHydrated(top.page)
 	await expect(feed.page.getByTestId('event-row').first()).toBeVisible()
-	return { top: top.page, counter: counter.page, feed: feed.page, replay, streams: { top, counter, feed } }
+	return { top: top.page, counter: counter.page, feed: feed.page, replay, resets, streams: { top, counter, feed } }
 }
 
 async function sequence(page) {
@@ -77,6 +95,10 @@ async function cycle(writer, reader, index) {
 	const zeros = reader.counter.locator('[data-testid="ledger-row"][data-value="0"]')
 	const previous = await zeros.count()
 	await confirmAndClick(writer.counter.getByTestId('reset-button'))
+	await expect.poll(() => reader.resets.length).toBe(index + 1)
+	await expect.poll(() => writer.resets.length).toBe(index + 1)
+	expect(reader.resets).toEqual(writer.resets)
+	expect(new Set(reader.resets).size).toBe(index + 1)
 	await expect(zeros).toHaveCount(previous + 1)
 	await expect.poll(() => count(writer.counter)).toBeLessThan(3)
 

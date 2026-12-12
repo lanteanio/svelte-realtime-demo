@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Counter resume marks a shared reset even if a browser receives the next tick before it can paint. Delayed ticks from before a reset no longer overwrite the new count.
 - The privacy demo shows a protected value only when that snapshot confirms its release. The round countdown and contributor count no longer affect that decision.
 - A tab that loses the final Forget me reply reports an unconfirmed result, even if the session has ended.
 - Rechecking a coupon across a reset now reports a new claim when it uses the next sale's pool.

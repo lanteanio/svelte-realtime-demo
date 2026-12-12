@@ -52,21 +52,31 @@
 		}, 1000)
 	}
 
+	// A reset and the next tick can share one animation frame. Keep the
+	// reset boundary in the ledger even when only the latest set is emitted.
+	let current = $state(/** @type {{value: number, generation: number} | null} */ (null))
+
+	function receive(next) {
+		if (!Number.isSafeInteger(next?.value) || !Number.isSafeInteger(next?.generation)) return
+		const { value, generation } = next
+		const prev = current
+		if (prev && (generation < prev.generation ||
+			(generation === prev.generation && value <= prev.value))) return
+		const ts = Date.now()
+		const reset = prev && generation !== prev.generation
+		const rows = []
+		if (reset && value > 0) {
+			rows.push({ id: ledgerSeq++, ts, value: 0, generation, gap: 0, reset: true })
+		}
+		const base = reset ? 0 : prev?.value ?? value
+		rows.unshift({ id: ledgerSeq++, ts, value, generation, gap: Math.max(0, value - base - 1), reset: reset && value === 0 })
+		ledger = [...rows, ...ledger].slice(0, 30)
+		current = next
+		hydrated = true
+	}
+
 	onMount(() => {
-		// Manual subscribe at mount, single subscription for the page's
-		// lifetime. Reading $count inside an $effect creates re-running
-		// transient subscriptions and does not reliably propagate updates
-		// into derived $state in the demo's tested versions.
-		let lastSeen = null
-		const off = count.subscribe((v) => {
-			if (v == null) return
-			hydrated = true
-			const ts = Date.now()
-			const prev = lastSeen
-			lastSeen = v
-			const gap = prev != null && v > prev + 1 ? v - prev - 1 : 0
-			ledger = [{ id: ledgerSeq++, ts, value: v, gap }, ...ledger].slice(0, 30)
-		})
+		const off = count.subscribe(receive)
 		return () => {
 			off()
 			if (dropTimer) clearInterval(dropTimer)
@@ -111,8 +121,10 @@
 
 	async function handleReset() {
 		if (!await confirmDestructive('Reset the counter for everyone and clear only your local ledger?')) return
-		await reset()
-		ledger = []
+		const start = await reset()
+		// A first tick can beat the reset reply back to this tab.
+		receive(start)
+		ledger = ledger.filter(row => row.generation >= start.generation)
 	}
 </script>
 
@@ -139,7 +151,7 @@
 				data-testid="counter"
 				data-hydrated={hydrated}
 			>
-				{$count ?? '...'}
+				{current?.value ?? '...'}
 			</div>
 			<div class="text-xs text-muted mt-2">
 				WebSocket: <span class="badge badge-xs font-mono {statusBadge($status)}" data-testid="ws-status">{$status}</span>
@@ -173,7 +185,7 @@
 		<div class="card-body py-4">
 			<h2 class="section-title card-title">Event ledger (newest first)</h2>
 			<p class="text-xs text-muted">
-				Each row shows the counter value the browser received. After a gap, the badge names the intervening
+				The ledger records received values and marks a shared reset even when it arrives with the next tick. After a gap, the badge names the intervening
 				ticks between the prior value and the received value. Timestamps show when each row arrived.
 			</p>
 			<ul class="text-xs space-y-1 font-mono mt-2 max-h-72 overflow-y-auto" data-testid="ledger">
@@ -185,7 +197,7 @@
 								{#if entry.gap === 1}Skipped tick {entry.value - 1}{:else}Skipped ticks {entry.value - entry.gap} to {entry.value - 1}{/if}
 							</span>
 						{/if}
-						<span class="font-bold">tick = {entry.value}</span>
+						<span class="font-bold">{entry.reset ? 'Reset' : 'tick'} = {entry.value}</span>
 					</li>
 				{/each}
 				{#if ledger.length === 0}

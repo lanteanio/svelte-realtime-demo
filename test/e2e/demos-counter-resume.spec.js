@@ -14,7 +14,7 @@ import { confirmAndClick, expectTouchTarget, openTouchPage, waitForWS } from './
 // run-1 diagnostic proved the coalescing. See the resume test.)
 // Cross-replica behaviour lives in the .cluster.spec.js sibling.
 //
-// The counter is a single GLOBAL Redis key shared by every tab, so assertions
+// The counter is a global Redis count shared by every tab, so assertions
 // are delta-based (advances / drops relative to a captured value), never on an
 // absolute count. Tests run serially (workers=1) so the shared key is stable
 // within a test.
@@ -89,9 +89,8 @@ test.describe('/demos/counter-resume', () => {
 			.toBeLessThan(before - 3)
 		const low = await counterValue(page)
 
-		// The client wiped the ledger on reset, then fresh ticks refill it. Poll
-		// until at least one post-reset row has landed (the ledger is momentarily
-		// empty between the wipe and the next tick) so .every() below is not
+		// The client removes pre-reset rows and keeps fresh ticks. Poll
+		// until at least one post-reset row has landed so .every() below is not
 		// vacuously true, then assert no pre-reset (large) row survived.
 		await expect.poll(async () => (await ledgerValues(page)).length, { timeout: 8_000 }).toBeGreaterThan(0)
 		const vals = await ledgerValues(page)
@@ -251,6 +250,47 @@ test.describe('/demos/counter-resume', () => {
 			await expectTouchTarget(page.getByTestId('reset-button'))
 		} finally {
 			await context.close()
+		}
+	})
+
+	test('a reset merged into the next tick is recorded once, even if its own frame arrives late', async ({ browser, page }) => {
+		const writer = await browser.newPage()
+		let delayed
+		let subsequent = false
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			server.onMessage(frame => {
+				if (typeof frame === 'string' && frame.includes('demos:counter:tick')) {
+					const event = JSON.parse(frame)
+					if (event.topic === 'demos:counter:tick' && event.event === 'set') {
+						if (event.data?.value === 0) {
+							delayed = () => socket.send(frame)
+							return
+						}
+						if (delayed) subsequent = true
+					}
+				}
+				socket.send(frame)
+			})
+		})
+		try {
+			await Promise.all([open(writer), open(page)])
+			await expect.poll(() => counterValue(page)).toBeGreaterThan(4)
+			const previous = await counterValue(page)
+			const zeros = page.locator('[data-testid="ledger-row"][data-value="0"]')
+			const before = await zeros.count()
+			await confirmAndClick(writer.getByTestId('reset-button'))
+			await expect.poll(() => subsequent).toBe(true)
+			await expect.poll(() => counterValue(page)).toBeLessThan(previous)
+			await expect(zeros).toHaveCount(before + 1)
+			const current = await counterValue(page)
+			expect(current).toBeGreaterThan(0)
+			delayed()
+			await expect.poll(() => counterValue(page)).toBeGreaterThan(current)
+			await expect(zeros).toHaveCount(before + 1)
+			expect(await ledgerValues(page)).toContain(previous)
+		} finally {
+			await writer.close()
 		}
 	})
 

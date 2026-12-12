@@ -31,6 +31,19 @@ import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
 
 const COUNTER_KEY = 'demos:counter-resume:counter'
+// Use the existing count key's Redis slot. Each frame carries the reset
+// number it belongs to, even when a browser folds several sets into one.
+const RESET_KEY = '{demos:counter-resume:counter}:resets'
+const TICK = "return {redis.call('INCR', KEYS[1]), redis.call('GET', KEYS[2]) or '0'}"
+const RESET = `
+	local n = redis.call('INCR', KEYS[2])
+	redis.call('SET', KEYS[1], 0)
+	return {0, n}
+`
+
+function snapshot([value, generation]) {
+	return { value: Number(value), generation: Number(generation) }
+}
 
 /**
  * 1Hz cluster-singleton tick. INCR is atomic across replicas, so even
@@ -39,18 +52,17 @@ const COUNTER_KEY = 'demos:counter-resume:counter'
  * tenant publishes deliver the same tick to each tenant connection.
  */
 export const tick = live.cron('* * * * * *', TOPICS.demoCounterTick, async (ctx) => {
-	const next = await redis.redis.incr(COUNTER_KEY)
+	const next = snapshot(await redis.redis.eval(TICK, 2, COUNTER_KEY, RESET_KEY))
 	for (const tenantId of DEMO_TENANTS) ctx.tenant(tenantId).publish(TOPICS.demoCounterTick, 'set', next)
 	return next
 })
 
 export const count = live.stream(TOPICS.demoCounterTick, async () => {
-	const v = await redis.redis.get(COUNTER_KEY)
-	return v === null ? 0 : Number(v)
+	return snapshot(await redis.redis.mget(COUNTER_KEY, RESET_KEY))
 }, { merge: 'set', replay: true })
 
 export const reset = live(async (ctx) => {
-	await redis.redis.set(COUNTER_KEY, 0)
-	publishToEveryScope(ctx, TOPICS.demoCounterTick, 'set', 0)
-	return { count: 0 }
+	const start = snapshot(await redis.redis.eval(RESET, 2, COUNTER_KEY, RESET_KEY))
+	publishToEveryScope(ctx, TOPICS.demoCounterTick, 'set', start)
+	return start
 })
