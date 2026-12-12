@@ -133,11 +133,36 @@ test.describe('cluster: /demos/collab-editor cross-replica', () => {
 				await expect(editor.getByTestId('document-refusal')).toContainText('Editing too quickly')
 				await expectDocument(editor, accepted)
 			}
+			await expect(peer.getByTestId('collab-offset-panel')).toContainText('1 other person')
+			// A briefly announced success is misleading even if the document
+			// reload later removes it. Cover both the sender and its peer.
+			for (const page of [editor, peer]) {
+				await page.evaluate(() => {
+					window.clearNotices = []
+					new MutationObserver(() => {
+						const notice = document.querySelector('[data-testid="reset-notice"]')
+						if (notice) window.clearNotices.push(notice.textContent)
+					}).observe(document.body, { childList: true, subtree: true })
+				})
+			}
+			const beforeClear = refusals
+			await confirmAndClick(editor.getByTestId('collab-clear'))
+			await expect.poll(() => refusals).toBe(beforeClear + 1)
+			await expectDocument(editor, accepted)
 			// Observe beyond the document's 2s persistence debounce.
 			await editor.waitForTimeout(2500)
 			await expectDocument(peer, accepted)
+			for (const page of [editor, peer]) expect(await page.evaluate(() => window.clearNotices)).toEqual([])
 			expect(await snapshot()).toEqual(stored)
 			expect(updates).toBe(relayed)
+
+			// The same visitor's next accepted Clear must reach the peer
+			// with its own attribution, even after the document remounts.
+			await expect(editor.getByTestId('document-refusal')).toBeHidden({ timeout: 15_000 })
+			const alias = (await editor.getByTestId('visitor-name').textContent()).trim()
+			await confirmAndClick(editor.getByTestId('collab-clear'))
+			await expectDocument(peer, '')
+			await expect(peer.getByTestId('reset-notice')).toHaveText('Document cleared by ' + alias + '.')
 		} finally {
 			for (const ws of sockets) ws.terminate()
 			await Promise.allSettled([editor.close(), peer.close(), observer.quit(), client.redis.quit()])

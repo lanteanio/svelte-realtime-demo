@@ -279,19 +279,49 @@
 	const offsetRows = $derived(selectionRows(offsetView, 'offset', offsetPeers))
 	const crdtRows = $derived(selectionRows(crdtView, 'crdt', crdtPeers))
 
-	// Clear is a local CRDT edit, so pair it with an ephemeral room event.
-	// Its sender key is stamped by the server, just like a selection.
-	const lastReaction = $derived(offsetView.reactions.at(-1))
-	const clearingVisitor = $derived(lastReaction?.key === me?.id ? me : offsetPeers.get(lastReaction?.key)?.data)
-	const clearNotice = $derived(lastReaction?.token === 'clear' && clearingVisitor ? { name: clearingVisitor.name } : null)
+	// A room reaction can arrive before the document, or even when the
+	// document rejected the edit. Only a peer observing the matching text
+	// deletion can credit it. Keep the visitor's identity out of the snapshot.
+	const actions = $derived(doc.map('actions'))
+	let localClear
+	let previousClear
+	let hadText = false
+	let awaitingClear = $state(null)
+	let clearNotice = $state.raw(null)
+	$effect(() => {
+		const marker = actions.get('clear')
+		const changed = marker !== previousClear
+		const wasPopulated = hadText
+		previousClear = marker
+		hadText = doc.synced && body.value.length > 0
+		clearNotice = null
+		if (!doc.synced || !wasPopulated || hadText || !changed || typeof marker !== 'string' || marker === localClear) return
+		awaitingClear = marker
+		const timer = setTimeout(() => { awaitingClear = null }, 15_000)
+		return () => { clearTimeout(timer); awaitingClear = null }
+	})
+	$effect(() => {
+		const reactions = offsetView.reactions
+		if (!awaitingClear) return
+		const reaction = reactions.find(event => event.token === awaitingClear)
+		if (!reaction) return
+		const actor = reaction.key === me?.id ? me : offsetPeers.get(reaction.key)?.data
+		if (!actor) return
+		clearNotice = { name: actor.name }
+		awaitingClear = null
+	})
 
 	async function clearDocument() {
 		if (!await confirmDestructive('Clear the shared collaborative document?')) return
 		previousRefusal = doc.lastRefusal
 		try {
 			if (body.length > 0) {
-				body.delete(0, body.length)
-				offsetView.react('clear')
+				localClear = crypto.randomUUID()
+				doc.transact(() => {
+					body.delete(0, body.length)
+					actions.set('clear', localClear)
+				})
+				offsetView.react(localClear)
 			}
 			localSelections = { offset: null, crdt: null }
 			editError = ''
