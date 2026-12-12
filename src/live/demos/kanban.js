@@ -43,12 +43,14 @@
 
 import { live } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
+import { DEMO_DOCUMENT_LIMITS } from '$lib/server/document-limits'
 import { TOPICS } from '$lib/server/topics'
 
 const SNAPSHOT_KEY = 'demos:kanban:doc:snapshot'
 const SNAPSHOT_TTL_SECONDS = 24 * 60 * 60
 
 export const kanban = live.doc({
+	...DEMO_DOCUMENT_LIMITS,
 	topic: TOPICS.demoKanbanBoard,
 	guard: () => true,
 	persist: {

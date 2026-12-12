@@ -23,6 +23,7 @@ import {
 	bus,
 	limiter,
 	sourceLimiter,
+	documentLimiter,
 	presence,
 	galleryPresence,
 	cursor,
@@ -45,6 +46,8 @@ import { lookupSession, attachPeerSource, createAnonymousSocket, tryParseLegacyJ
 import { attachSession, sessionOf } from '$lib/server/session-revocation'
 import { createSessionRenewal } from '$lib/server/session-renewal'
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
+import { documentBudgetKey, documentPage } from '$lib/server/document-limits'
+import { DOCUMENT_FEEDBACK } from '$lib/document-feedback'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
 import { isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
@@ -366,7 +369,13 @@ export async function init({ platform }) {
 			galleryPresence,
 			cursor,
 			rateLimit: limiter,
-			rpcRateLimit: { purgeUser: (tenant, user) => limiter.purgeUser(tenant, identifiedRpcBudgetKey(user)) },
+			rpcRateLimit: {
+				async purgeUser(tenant, user) {
+					const key = identifiedRpcBudgetKey(user)
+					const calls = await limiter.purgeUser(tenant, key)
+					return calls + await documentLimiter.purgeUser(null, documentBudgetKey(key))
+				}
+			},
 			replay,
 			idempotency: idempotencyStore(),
 			jobReceipts: taskReceiptForget,
@@ -673,10 +682,34 @@ export const message = createMessage({
 	// stack on top of that inner wrap and double-relay every publish
 	// (the 0.5.6 audit / notifications counted 2x in /demos/effect on a
 	// two-replica deploy).
-	async beforeExecute(ws, rpcPath) {
+	async beforeExecute(ws, rpcPath, args) {
 		// A socket whose identity was revoked stays open only to answer the
 		// call that revoked it.
 		if (sessionRevocation.refuses(ws, rpcPath)) throw new LiveError('UNAUTHENTICATED', 'Session ended')
+		const document = documentPage(rpcPath)
+		const mount = args?.[1]
+		if (document && rpcPath.endsWith('/sync') && Number.isInteger(mount)) {
+			// Bind notices in receive order, before either limiter awaits Redis.
+			ws.send(JSON.stringify({ topic: DOCUMENT_FEEDBACK, event: 'mount', data: { document, mount } }))
+		}
+		if (document && rpcPath.endsWith('/update') && Array.isArray(args?.[0]) && args[0].length) {
+			// A volatile write has no ordinary RPC reply. Send the refusing
+			// socket a direct reset notice before stopping the handler. No
+			// document state is applied, persisted or relayed on this path.
+			let decision
+			try {
+				decision = await documentLimiter.consume(ws, args[0].length)
+			} catch {
+				decision = { allowed: false, resetMs: REDIS_BREAKER_RESET_MS, unavailable: true }
+			}
+			if (!decision.allowed) {
+				const retryAfter = decision.resetMs
+				const message = decision.unavailable ? 'Editing is temporarily unavailable.' : 'Editing too quickly.'
+				ws.send(JSON.stringify({ topic: DOCUMENT_FEEDBACK, event: 'refused', data: { document, mount: Number.isInteger(mount) ? mount : null, message, retryAfter } }))
+				throw new LiveError(decision.unavailable ? 'SERVICE_UNAVAILABLE' : 'RATE_LIMITED', message, { retryAfter })
+			}
+			return
+		}
 		if (isPerFrameRpc(rpcPath)) return
 		try {
 			const { allowed, resetMs } = await limiter.consume(ws)

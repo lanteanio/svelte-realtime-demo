@@ -25,6 +25,7 @@
 	delete) wrap in doc.transact() = one atomic wire update.
 -->
 <script>
+	import { documentSession } from '$lib/document-session.svelte'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { tick, untrack } from 'svelte'
 	import { SvelteSet } from 'svelte/reactivity'
@@ -35,24 +36,19 @@
 	const visitor = useVisitorIdentity()
 	const me = $derived(visitor.current)
 
-	// One replica per page however many components mount it; the
-	// $effect teardown releases this component's reference. The named
-	// containers below are facets of the handle (they share its mount
-	// and its update stream), so destroying the handle is the whole
-	// cleanup.
-	const board = kanban.doc()
-	const cards = board.map('cards')
-	const orders = {
+	const session = documentSession('kanban', () => kanban.doc())
+	const board = $derived(session.current)
+	const cards = $derived(board.map('cards'))
+	const orders = $derived({
 		todo: board.array('order-todo'),
 		doing: board.array('order-doing'),
 		done: board.array('order-done')
-	}
+	})
 	$effect(() => () => {
 		// Pending undo timers outlive the component otherwise, and their
 		// callback writes to state this page no longer owns.
 		for (const timer of undoTimers.values()) clearTimeout(timer)
 		undoTimers.clear()
-		board.destroy()
 	})
 
 	// Card records come from every peer's replica, and the server merges
@@ -85,12 +81,15 @@
 
 	let drafts = $state({ todo: '', doing: '', done: '' })
 	let lastError = $state('')
+	let previousRefusal = $state.raw(null)
+	const editFeedback = $derived(lastError || (board.lastRefusal !== previousRefusal && board.lastRefusal?.message))
 
 	// Document mutators throw synchronously on a read-only mount (the
 	// local view must never fork with edits the server would reject).
 	// The guard grants everyone write, so this path only fires if that
 	// changes; render it inline instead of letting it escape.
 	function tryEdit(fn) {
+		previousRefusal = board.lastRefusal
 		lastError = ''
 		try { fn() } catch (err) { lastError = err?.message ?? String(err) }
 	}
@@ -204,7 +203,7 @@
 		editingTitle = isCardRecord(record) ? record.title : ''
 	}
 	function commitRename(id) {
-		if (editingCardId !== id) return
+		if (editingCardId !== id || (!board.synced && session.refusal)) return
 		const title = editingTitle.trim().slice(0, 120)
 		editingCardId = null
 		if (title && title !== cards.get(id)?.title) renameCard(id, title)
@@ -336,6 +335,10 @@
 		{/if}
 	</header>
 
+	{#if session.refusal}
+		<p role="alert" class="alert alert-warning" data-testid="document-refusal">{session.refusal}</p>
+	{/if}
+
 	<div class="flex items-center gap-2 text-xs">
 		{#if board.synced}
 			<span class="badge badge-success badge-sm" data-testid="kb-synced-badge">synced</span>
@@ -348,8 +351,8 @@
 		{#if board.readOnly}
 			<span class="badge badge-neutral badge-sm" data-testid="kb-readonly-badge">read-only</span>
 		{/if}
-		{#if lastError}
-			<span class="text-error" data-testid="kb-error">{lastError}</span>
+		{#if editFeedback}
+			<span role="status" class="text-error" data-testid="kb-error">{editFeedback}</span>
 		{/if}
 	</div>
 

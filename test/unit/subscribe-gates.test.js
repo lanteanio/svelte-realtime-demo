@@ -126,6 +126,45 @@ test('document snapshots spend the action budget while edits and cleanup do not'
 	assert.deepEqual(networkCharged, [ws])
 })
 
+test('both document editors spend bytes before execution and refuse unavailable storage', async () => {
+	const notices = []
+	const costs = []
+	const ws = { getUserData: () => ({ id: 'editor' }), send: data => notices.push(JSON.parse(data)) }
+	const ordinary = { consume: () => assert.fail('updates do not spend the ordinary action budget') }
+	const check = boardBeforeExecute(ordinary, localRevocation(), ordinary, {
+		async consume(socket, bytes) {
+			assert.equal(socket, ws)
+			costs.push(bytes)
+			if (costs.length === 3) throw new Error('Redis unavailable')
+			return { allowed: costs.length === 1, resetMs: 4000 }
+		}
+	})
+	const edit = 'demos/collab-editor/editorDoc/__doc/update'
+	await check(ws, edit, [[1, 2, 3], 7])
+	assert.deepEqual(notices, [])
+	await assert.rejects(check(ws, 'demos/kanban/kanban/__doc/update', [[1, 2], 8]), { code: 'RATE_LIMITED' })
+	await assert.rejects(check(ws, edit, [[1], 7]), { code: 'SERVICE_UNAVAILABLE' })
+	assert.deepEqual(costs, [3, 2, 1])
+	assert.deepEqual(notices.map(n => [n.topic, n.event, n.data.document, n.data.retryAfter]), [
+		['demos:document-write', 'refused', 'kanban', 4000],
+		['demos:document-write', 'refused', 'collab-editor', REDIS_BREAKER_RESET_MS]
+	])
+})
+
+test('a refusal identifies the submitting mount even after another sync', async () => {
+	const notices = []
+	const ws = { getUserData: () => ({ id: 'editor' }), send: data => notices.push(JSON.parse(data)) }
+	const ordinary = { consume: async () => ({ allowed: true, resetMs: 0 }) }
+	const check = boardBeforeExecute(ordinary, localRevocation(), ordinary, {
+		async consume() { return { allowed: false, resetMs: 500 } }
+	})
+	const path = 'demos/kanban/kanban/__doc/'
+	await check(ws, path + 'sync', [null, 8])
+	await check(ws, path + 'sync', [null, 9])
+	await assert.rejects(check(ws, path + 'update', [[1], 8]), { code: 'RATE_LIMITED' })
+	assert.deepEqual(notices.map(n => [n.event, n.data.mount]), [['mount', 8], ['mount', 9], ['refused', 8]])
+})
+
 test('a spent visitor or network budget tells the caller when it refills', async () => {
 	const ready = { consume: async () => ({ allowed: true, resetMs: 0 }) }
 	const spent = (/** @type {number} */ resetMs) => ({ consume: async () => ({ allowed: false, resetMs }) })

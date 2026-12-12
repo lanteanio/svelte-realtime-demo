@@ -38,6 +38,7 @@ import { createGalleryPresence } from '$lib/server/gallery-presence'
 import { redisConnectionOptions } from '$lib/server/redis-options'
 import { observeRedisCommandRejections } from '$lib/server/redis-command-safety'
 import { realtimeBreaker } from '$lib/server/redis-breakers'
+import { DOCUMENT_BYTE_BUDGET, documentBudgetKey } from '$lib/server/document-limits'
 import { RPC_SOURCE_BUDGET, rpcBudgetKey, rpcSourceBudgetKey } from '$lib/server/rpc-budget-key'
 
 /** Shared Redis connection. All utilities below share this client. */
@@ -82,6 +83,15 @@ export const limiter = createRateLimit(redis, {
 	interval: 10000,
 	breaker,
 	keyBy: rpcBudgetKey
+})
+
+// Share the byte budget across both documents, scopes and replicas.
+// The prefix keeps its Redis counters disjoint from ordinary RPCs.
+export const documentLimiter = createRateLimit(redis, {
+	...DOCUMENT_BYTE_BUDGET,
+	breaker,
+	keyBy: ws => documentBudgetKey(rpcBudgetKey(ws)),
+	tenant: () => null
 })
 
 export const sourceLimiter = createRateLimit(redis, {

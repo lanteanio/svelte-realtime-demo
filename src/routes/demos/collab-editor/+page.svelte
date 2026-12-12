@@ -28,6 +28,7 @@
 	of character-level merging.
 -->
 <script>
+	import { documentSession } from '$lib/document-session.svelte'
 	import ResetNotice from '$lib/components/ResetNotice.svelte'
 	import { editorDoc, offsetRoom, crdtRoom } from '$live/demos/collab-editor'
 	import { confirmDestructive } from '$lib/confirm-destructive'
@@ -38,8 +39,9 @@
 
 	// One shared replica: both panels read and write the same DocText.
 	// The handle is reference-counted, so one acquire + one destroy.
-	const doc = editorDoc.doc()
-	const body = doc.text('body')
+	const session = documentSession('collab-editor', () => editorDoc.doc())
+	const doc = $derived(session.current)
+	const body = $derived(doc.text('body'))
 
 	$effect(() => {
 		if (!me) return
@@ -50,15 +52,17 @@
 	const offsetView = offsetRoom.room()
 	// bindDoc wires the crdt selection layer to the document the
 	// selections index into; without it a crdt setSelection is dropped.
-	const crdtView = crdtRoom.room().bindDoc(doc)
+	const crdtView = crdtRoom.room()
+	$effect(() => { crdtView.bindDoc(doc) })
 
 	$effect(() => () => {
 		offsetView.destroy()
 		crdtView.destroy()
-		doc.destroy()
 	})
 
 	let editError = $state('')
+	let previousRefusal = $state.raw(null)
+	const editFeedback = $derived(editError || (doc.lastRefusal !== previousRefusal && doc.lastRefusal?.message))
 	let localSelections = $state.raw({ offset: null, crdt: null })
 
 	/**
@@ -88,6 +92,7 @@
 	 * @param {Event} e
 	 */
 	function applyEdit(e) {
+		previousRefusal = doc.lastRefusal
 		const el = /** @type {HTMLTextAreaElement} */ (e.currentTarget)
 		const next = el.value
 		const prev = body.value
@@ -282,6 +287,7 @@
 
 	async function clearDocument() {
 		if (!await confirmDestructive('Clear the shared collaborative document?')) return
+		previousRefusal = doc.lastRefusal
 		try {
 			if (body.length > 0) {
 				body.delete(0, body.length)
@@ -328,6 +334,10 @@
 		<ResetNotice notice={clearNotice} action="Document cleared" />
 	</header>
 
+	{#if session.refusal}
+		<p role="alert" class="alert alert-warning" data-testid="document-refusal">{session.refusal}</p>
+	{/if}
+
 	<ol class="text-sm text-muted list-decimal list-inside space-y-0.5" data-testid="collab-steps">
 		<li>Open this page in a second tab.</li>
 		<li>Here, select a word in <em>both</em> textareas - each panel publishes its own range.</li>
@@ -347,8 +357,8 @@
 		>
 			Clear document
 		</button>
-		{#if editError}
-			<span class="text-error" data-testid="collab-error">{editError}</span>
+		{#if editFeedback}
+			<span role="status" class="text-error" data-testid="collab-error">{editFeedback}</span>
 		{/if}
 	</div>
 

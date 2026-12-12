@@ -8,9 +8,8 @@
  * Per-frame transport is a different thing wearing the same shape. A cursor
  * move fires on every pointer event, a smooth command on every input frame,
  * and a doc update on every keystroke. Counting those spends the whole budget
- * in about a second of ordinary use, so the demo dies while an actual abuser
- * is unaffected - they are lossy, fire-and-forget frames by contract, which
- * is exactly why they are cheap enough not to need a per-call budget.
+ * in about a second of ordinary use. Document writes use a separate
+ * Redis byte allowance in beforeExecute, before this per-call exemption.
  *
  * The families are matched by the segment the framework generates for them
  * rather than by listing every path. Listing them individually is what left

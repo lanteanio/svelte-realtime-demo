@@ -23,6 +23,55 @@ import { expectTouchTarget, openTouchPage } from './helpers.js'
 test.describe.configure({ mode: 'serial' })
 
 test.describe('/demos/kanban', () => {
+	test('a refused update keeps drafts and undo, and a delayed refusal cannot discard the next mount', async ({ page }) => {
+		const mounts = []
+		let deliver
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			server.onMessage(frame => {
+				let message
+				try { message = JSON.parse(String(frame)) } catch { socket.send(frame); return }
+				if (message?.topic === 'demos:document-write' && message.event === 'mount') {
+					mounts.push(message.data.mount)
+					const data = { ...message.data, message: 'Editing too quickly.', retryAfter: 500 }
+					deliver = () => socket.send(JSON.stringify({ topic: message.topic, event: 'refused', data }))
+				}
+				socket.send(frame)
+			})
+		})
+		await openKanban(page)
+		await expect.poll(() => mounts.length).toBe(1)
+		const first = deliver
+		const active = await addCard(page, 'todo', 'active-' + Date.now())
+		const deleted = await addCard(page, 'doing', 'deleted-' + Date.now())
+		await deleteCard(page, deleted)
+		const drafts = ['todo', 'doing', 'done']
+		for (const col of drafts) await page.getByTestId('kb-add-input-' + col).fill('draft ' + col)
+		await cardTitle(page, active).click()
+		const input = page.getByTestId('kb-title-input-' + active)
+		await input.fill('unfinished title')
+		first()
+		await expect(page.getByTestId('document-refusal')).toBeVisible()
+		await expect.poll(() => mounts.length).toBe(2)
+		expect(mounts[1]).not.toBe(mounts[0])
+		await expect(page.getByTestId('kb-synced-badge')).toBeVisible()
+		for (const col of drafts) await expect(page.getByTestId('kb-add-input-' + col)).toHaveValue('draft ' + col)
+		await expect(input).toHaveValue('unfinished title')
+		await expect(undoToast(page, deleted)).toBeVisible()
+		await input.press('Escape')
+		await undoDeleteCard(page, deleted)
+		await expect(page.getByTestId('document-refusal')).toBeHidden()
+
+		// Redeliver the first mount's notice, then use the live document
+		// again so the assertion observes a complete synchronization.
+		first()
+		await renameCard(page, active, 'accepted rename')
+		await expect(page.getByTestId('document-refusal')).toBeHidden()
+		expect(mounts).toHaveLength(2)
+		await deleteCard(page, active)
+		await deleteCard(page, deleted)
+	})
+
 	test('renders all columns, forms, sync state, CRDT disclosure, and source link', async ({ page }) => {
 		await openKanban(page)
 		await expect(page.getByRole('heading', { name: 'Kanban: a shared CRDT document' })).toBeVisible()

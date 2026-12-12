@@ -65,9 +65,23 @@ other visitors from that network.
 
 ## RPCs
 
-The RPC limiter checks the visitor's 100-call budget before spending from the network address's shared 3,840 calls per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Stream subscribes count. Per-frame cursor moves, note drags, and document transport are exempt.
+The RPC limiter checks the visitor's 100-call budget before spending from the network address's shared 3,840 calls per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Stream subscriptions and document syncs count, including repeat syncs. Closing a mount stays available even at capacity. Per-frame cursor moves, note drags and document updates are exempt from the call count. Binary smooth commands pass through admission and require a registered smooth command handler.
 
 Cold loads in fresh Chromium contexts against a local production build sent 2 to 11 budgeted RPCs per page across 37 routes. Counting outgoing calls through one second after WebSocket connection gave 4 on the home page, 7 on the example board, 4 in general chat, 10 on News and 11 on Top K. The shared budget allows 12 calls for each of 80 sockets on each of four workers. A single visitor or the anonymous group still has the separate 100-call limit.
+
+## Collaborative documents
+
+Realtime accepts unsigned 32-bit mount IDs. A connection can hold up to 128
+mounts per document and 1,024 in total.
+
+Kanban and the collaborative editor accept updates of at most 8 KiB. Each
+document can retain up to 512 KiB, including pending updates. Redis meters
+64 KiB of writes per visitor per 10 seconds across both pages, all replicas
+and tenant scopes. Cookie-less visitors share the address budget.
+
+Refused writes do not reach the document, its Redis snapshot or peers.
+The editing tab reloads the affected document from shared state and
+displays the reason. Unrelated Kanban drafts and undo actions stay available.
 
 ## Board storage
 

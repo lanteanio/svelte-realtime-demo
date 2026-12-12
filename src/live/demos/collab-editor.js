@@ -39,12 +39,14 @@
 
 import { live } from 'svelte-realtime/server'
 import { redis } from '$lib/server/redis'
+import { DEMO_DOCUMENT_LIMITS } from '$lib/server/document-limits'
 import { TOPICS } from '$lib/server/topics'
 
 const SNAPSHOT_KEY = 'demos:collab-editor:doc:snapshot'
 const SNAPSHOT_TTL_SECONDS = 24 * 60 * 60
 
 export const editorDoc = live.doc({
+	...DEMO_DOCUMENT_LIMITS,
 	topic: TOPICS.demoCollabDoc,
 	// Explicitly public: everyone connected may read and write. Same
 	// effect as omitting the guard, minus the production warning.

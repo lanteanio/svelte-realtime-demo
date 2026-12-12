@@ -1,6 +1,12 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { confirmAndClick, waitForWS } from './helpers.js'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { createRateLimit } from 'svelte-adapter-uws-extensions/redis/ratelimit'
+import { DOCUMENT_BYTE_BUDGET, documentBudgetKey } from '../../src/lib/server/document-limits.js'
+import { rpcBudgetKey } from '../../src/lib/server/rpc-budget-key.js'
+import { connect, visitor } from './visitor-sockets.js'
+import { callRpc } from './ws-rpc.js'
 import { frameEvents } from './wire-frames.js'
 
 // Cross-replica proof for /demos/collab-editor. The two browser contexts are
@@ -68,6 +74,75 @@ function trackSelectionUpdates(page) {
 test.describe('cluster: /demos/collab-editor cross-replica', () => {
 	test.describe.configure({ mode: 'serial' })
 	test.skip(!process.env.INSTANCE_B, 'requires INSTANCE_B (two instances on shared Redis/Postgres)')
+
+	test('refused edits leave the stored snapshot and cross-replica update channel untouched', async ({ playwright, browser }) => {
+		test.skip(process.env.LOCAL_E2E !== '1' || !process.env.REDIS_URL, 'uses disposable local Redis')
+		test.setTimeout(60_000)
+		expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(process.env.REDIS_URL).hostname)
+		const client = createRedisClient({ url: process.env.REDIS_URL })
+		const observer = client.redis.duplicate()
+		const limiter = createRateLimit(client, {
+			...DOCUMENT_BYTE_BUDGET, tenant: () => null, keyBy: ws => documentBudgetKey(rpcBudgetKey(ws))
+		})
+		const editor = await browser.newPage()
+		const peer = await browser.newPage()
+		const sockets = []
+		const snapshot = () => client.redis.getBuffer('demos:collab-editor:doc:snapshot')
+		let updates = 0
+		let refusals = 0
+		editor.on('websocket', ws => ws.on('framereceived', ({ payload }) => {
+			for (const event of parseWsEnvelopes(payload)) {
+				if (event?.topic === 'demos:document-write' && event.event === 'refused') refusals++
+			}
+		}))
+		try {
+			const cookie = await visitor(playwright, INSTANCE_A)
+			await editor.context().addCookies([{ name: 'identity', value: cookie.split('=')[1], url: INSTANCE_A }])
+			const { ws } = await connect(INSTANCE_A, cookie, sockets)
+			const user = await callRpc(ws, 'demos/chaos/myChaosState', [])
+			const subject = { getUserData: () => user }
+			await Promise.all([openAt(editor, INSTANCE_A), openAt(peer, INSTANCE_B)])
+			// A pattern observer stays out of the cluster's subscriber census.
+			observer.on('pmessage', (_pattern, _channel, raw) => {
+				const envelope = JSON.parse(raw)
+				if (envelope.k === 'u' && envelope.t === 'demos:collab-editor:doc') updates++
+			})
+			await observer.psubscribe(client.key('crdt:events'))
+			const previous = await snapshot()
+			const input = editor.getByTestId('collab-offset-textarea')
+			const accepted = 'saved-' + Date.now()
+			await input.fill(accepted)
+			await expectDocument(peer, accepted)
+			await expect.poll(() => updates).toBeGreaterThan(0)
+			await expect.poll(snapshot).not.toEqual(previous)
+			const stored = await snapshot()
+			expect(stored?.length).toBeGreaterThan(0)
+			const relayed = updates
+
+			// A single oversized paste, then two individually valid edits from
+			// the same visitor with no remaining byte allowance.
+			await input.fill(String.fromCharCode(0x4e00).repeat(3000))
+			await expect(editor.getByTestId('collab-error')).toContainText('byte limit')
+			await expectDocument(editor, accepted)
+			const balance = await limiter.peek(subject)
+			expect((await limiter.consume(subject, balance.remaining + 1)).remaining).toBe(0)
+			for (const text of ['first refused', 'second refused']) {
+				const before = refusals
+				await input.fill(text)
+				await expect.poll(() => refusals).toBe(before + 1)
+				await expect(editor.getByTestId('document-refusal')).toContainText('Editing too quickly')
+				await expectDocument(editor, accepted)
+			}
+			// Observe beyond the document's 2s persistence debounce.
+			await editor.waitForTimeout(2500)
+			await expectDocument(peer, accepted)
+			expect(await snapshot()).toEqual(stored)
+			expect(updates).toBe(relayed)
+		} finally {
+			for (const ws of sockets) ws.terminate()
+			await Promise.allSettled([editor.close(), peer.close(), observer.quit(), client.redis.quit()])
+		}
+	})
 
 	test('a visitor opening an empty replica hydrates text written elsewhere inside the persist debounce window', async ({ browser }) => {
 		test.setTimeout(90_000)

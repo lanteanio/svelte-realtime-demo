@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { confirmAndClick, waitForWS, openTouchPage, expectTouchTarget } from './helpers.js'
+import { DEMO_DOCUMENT_LIMITS } from '../../src/lib/server/document-limits.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -36,6 +37,63 @@ async function selectRange(locator, start, end) {
 }
 
 test.describe('/demos/collab-editor', () => {
+	test('a paste beyond the edit limit restores the shared text and both visitors keep editing', async ({ page, browser }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable local gallery')
+		const peer = await browser.newPage({ baseURL: process.env.BASE_URL })
+		try {
+			await Promise.all([open(page), open(peer)])
+			await clear(page)
+			const input = page.getByTestId('collab-offset-textarea')
+			await input.fill('Accepted text')
+			await expectDocument(peer, 'Accepted text')
+			// A multilingual paste fits the editor's 4,000-character constraint
+			// but exceeds the document update allowance after UTF-8 encoding.
+			const sample = '明日も晴れ。'
+			await input.fill(sample.repeat(Math.ceil(DEMO_DOCUMENT_LIMITS.maxUpdateBytes / Buffer.byteLength(sample))))
+			await expect(page.getByTestId('collab-error')).toContainText('byte limit')
+			await expectDocument(page, 'Accepted text')
+			await expectDocument(peer, 'Accepted text')
+			await peer.getByTestId('collab-crdt-textarea').fill('Peer revision')
+			await expectDocument(page, 'Peer revision')
+			await input.fill('Final revision')
+			await expectDocument(peer, 'Final revision')
+			await expect(page.getByTestId('collab-error')).toHaveCount(0)
+		} finally { await peer.close() }
+	})
+
+	test('a visitor over the byte allowance returns to the saved document and can edit again', async ({ page, browser }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'uses the disposable local gallery')
+		test.setTimeout(60_000)
+		const peer = await browser.newPage({ baseURL: process.env.BASE_URL })
+		try {
+			await Promise.all([open(page), open(peer)])
+			await clear(page)
+			const input = page.getByTestId('collab-offset-textarea')
+			const notice = page.getByTestId('document-refusal')
+			// Each paste fits the 8 KiB update limit. Replace the whole text
+			// so the incremental encoding has to carry every character.
+			let saved = ''
+			for (let i = 0; i < 16; i++) {
+				const next = String.fromCharCode(0x4e00 + i).repeat(2400)
+				await input.fill(next)
+				await expect.poll(async () => await notice.isVisible() ||
+					await peer.getByTestId('collab-offset-textarea').inputValue() === next
+				).toBe(true)
+				if (await notice.isVisible()) break
+				saved = next
+			}
+			await expect(notice).toContainText('Editing too quickly')
+			expect(saved).not.toBe('')
+			await expectDocument(peer, saved)
+			await expectDocument(page, saved)
+			await peer.getByTestId('collab-crdt-textarea').fill('Still editable by the peer')
+			await expectDocument(page, 'Still editable by the peer')
+			await expect(notice).toBeHidden({ timeout: 15_000 })
+			await input.fill('Editing again')
+			await expectDocument(peer, 'Editing again')
+		} finally { await peer.close() }
+	})
+
 	test('the intro names the panels rather than placing them, so it still reads once they stack', async ({ page }) => {
 		await open(page)
 		const intro = page.getByTestId('intro')
