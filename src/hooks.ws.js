@@ -12,7 +12,8 @@ import { registerDiagnosticSocket, reportSocketDiagnostic } from '$lib/server/so
 import v8 from 'node:v8'
 import path from 'node:path'
 import os from 'node:os'
-import { createMessage, LiveError, setCronPlatform, live, pushHooks, unsubscribe as realtimeUnsubscribe, configureCron, _activateDerived, realtime, configureAlarm, configureForget, configureWebhooks } from 'svelte-realtime/server'
+import { createAggregateGenerationStore } from 'svelte-adapter-uws-extensions/redis/aggregate-generations'
+import { createMessage, LiveError, live, pushHooks, unsubscribe as realtimeUnsubscribe, configureCron, realtime, configureAlarm, configureForget, configureWebhooks } from 'svelte-realtime/server'
 import { wirePublishRateMetrics, connectionMetricsHook } from 'svelte-adapter-uws-extensions/prometheus'
 import { createForgetStore } from 'svelte-adapter-uws-extensions/forget-store'
 import { isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS } from '$lib/server/redis-breakers'
@@ -176,55 +177,6 @@ live.admission({
 })
 
 /**
- * Framework-level 0.6 configuration. realtime() is used as the one-call
- * config seam only - its module-level setters install the tenant resolver,
- * protocol-version signal, and admin handler - while the hand-rolled hooks
- * below stay in charge of the actual open/close/message lifecycle (they
- * carry the presence/cursor/registry/denial wiring realtime()'s generic
- * hook set does not know about). bus/leader are deliberately NOT passed
- * here: init() below wires configureCron({ leader, bus }) itself, and a
- * second leader-only call would drop the bus.
- *
- * - tenant: opt-in per-connection isolation. The resolver reads the
- *   session's optional `tenant` field (set only by /demos/tenants);
- *   everyone else resolves null = unscoped, zero-cost. While a tenant is
- *   active, EVERY topic the connection touches is server-side scoped to
- *   `@t/<id>/...` - the demo page says so out loud.
- * - subscribe / subscribeBatch: the app's topic gates (defined below,
- *   hoisted). realtime() returns the adapter hooks that run them, which
- *   are exported further down.
- * - admin: fail-closed observability plane at /__realtime/* (introspect,
- *   DLQ inspect + replay, lifeline metrics). Only admitted with a
- *   matching bearer ADMIN_TOKEN; unset token = nothing is ever admitted.
- * - protocolVersion: stale-bundle signal; pairs with configure({
- *   protocolVersion }) in the root layout.
- * - privacySecret: keys the differential-privacy noise stream for
- *   /demos/privacy's hybrid aggregate (required at init since realtime
- *   next.90; without it a subscriber could recompute and subtract the
- *   noise). Shared across replicas so they agree on the same draws. The
- *   dev fallback keeps zero-config local runs booting; real deployments
- *   must override DEMO_PRIVACY_SECRET or the noise is recomputable by
- *   anyone who reads this repo.
- */
-const realtimeConfig = realtime({
-	tenant: (user) => user?.tenant ?? null,
-	subscribe: subscribeGate,
-	subscribeBatch: subscribeBatchGate,
-	privacySecret: env.DEMO_PRIVACY_SECRET || 'demo-privacy-noise-secret',
-	admin: {
-		requires: (request) =>
-			Boolean(env.ADMIN_TOKEN) && request.headers.get('authorization') === `Bearer ${env.ADMIN_TOKEN}`
-	},
-	protocolVersion: PROTOCOL_VERSION
-})
-
-/**
- * Admin request handler (Web Request -> Response). The adapter auto-mounts
- * it on /__realtime/* ahead of the SSR catch-all when hooks.ws exports it.
- */
-export const admin = realtimeConfig.admin
-
-/**
  * Configure server-initiated push (`live.push({ userId }, ...)`).
  *
  * - identify: maps a WebSocket to its userId so realtime's local push
@@ -339,9 +291,10 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
  * What lives here:
  * - `bus.activate(platform)` - the Redis pub/sub subscriber needs the
  *   platform to fan inbound cluster messages out to local subscribers.
- * - `setCronPlatform(platform)` - realtime's cron tick captures a
- *   platform reference; without this, the 1Hz tick from the
- *   notifications scheduler fires no-op until first connect.
+ * - `realtimeConfig.init({ platform })` - arms the adapter's strict
+ *   wire-subscribe authorization (boot fails when the adapter cannot
+ *   confirm it), captures the platform for realtime's cron tick and
+ *   installs the derived watchers.
  * - `wirePublishRateMetrics(...)` - one-shot gauge registration
  *   against the worker-local `platform.pressure` snapshot.
  * - `configureCron({ leader })` - gates the cron tick on the
@@ -439,7 +392,6 @@ export async function init({ platform }) {
 	// adapter methods that are non-enumerable; the pressure topic has no
 	// derived watchers, so publishing through this direct bus seam is correct.
 	const pressurePlatform = bus.wrap(platform)
-	setCronPlatform(platform)
 
 	// Tune the dev-mode warnings to match the demo gallery's
 	// intentional shapes. `/demos/pressure` purposefully bursts at
@@ -452,16 +404,13 @@ export async function init({ platform }) {
 	// (`demos:pressure:tick`).
 	live.publishRateWarning({ threshold: 10000 })
 	live.silentTopicWarning({ suppress: ['boards', 'demos:pressure:tick', 'gallery:online', 'gallery:boards', 'gallery:recipients'] })
-	// _activateDerived wraps platform.publish + publishBatched so
-	// live.derived / live.aggregate / live.effect watchers fire on
-	// source-topic publishes. Per realtime's recommended
-	// wire-up site, this lives in init({ platform }) - and per
-	// the late-activation fix it now installs the wrap for
-	// static aggregates / effects / derived too, not just dynamic-
-	// derived. Cron-driven publishes that fire before the first WS
-	// connection (e.g. /demos/topk's firehose) reach the aggregate
-	// watcher correctly.
-	_activateDerived(platform)
+	// Arms strict wire-subscribe authorization before any socket opens,
+	// captures this platform for cron ticks, and wraps platform.publish +
+	// publishBatched so live.derived / live.aggregate / live.effect watchers
+	// fire on source-topic publishes from boot on. Cron-driven publishes that
+	// fire before the first WS connection (e.g. /demos/topk's firehose) reach
+	// the aggregate watcher.
+	realtimeConfig.init({ platform })
 	observeBoardNoteInvalidation(platform)
 	setTenantScopeTracker(tenantScopeTracker)
 	await awaitBestEffort('tenant scope tracker start', () => tenantScopeTracker.start())
@@ -491,6 +440,9 @@ export async function init({ platform }) {
  * existing connections are kicked. Best-effort: throws are logged
  * and swallowed by the adapter, so cleanup is safe to attempt.
  *
+ * - `realtimeConfig.shutdown(ctx)` - refuses new RPC and cron work with
+ *   UNAVAILABLE and waits up to 5s for the work in flight, before the
+ *   stores that work may still use are closed.
  * - `leader.stop()` - best-effort releases the Redis lease via
  *   compare-and-delete so a sibling worker can take over within
  *   `renewMs` (10s) instead of waiting for the full `leaseMs` (30s).
@@ -498,7 +450,8 @@ export async function init({ platform }) {
  *   heartbeat timer and Redis subscriber so the worker can exit
  *   cleanly.
  */
-export async function shutdown() {
+export async function shutdown(ctx) {
+	await awaitBestEffort('realtime drain', () => realtimeConfig.shutdown(ctx))
 	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
 	destroyTaskInfrastructure()
 	sessionRenewal.stop()
@@ -512,6 +465,7 @@ export async function shutdown() {
 		sessionRevocation.stop(),
 		leader.stop(),
 		galleryPresence.stop(),
+		aggregateGenerations.destroy(),
 		presence.destroy(),
 		registry.destroy(),
 		destroyRedisCoordinators(),
@@ -551,7 +505,7 @@ export function open(ws, ctx) {
 	// Register the connection in realtime's local push registry (so
 	// live.push routes via platform.request) and in the cluster registry
 	// (so cross-instance pushes find this user via Redis).
-	pushHooks.open(ws, ctx)
+	realtimeConfig.open(ws, ctx)
 	bestEffort('connection registry open hook', () => registry.hooks.open(ws, ctx), ws)
 }
 
@@ -639,14 +593,6 @@ function subscribeBatchGate(ws, topics, ctx) {
 	}
 	return denials
 }
-
-/**
- * The adapter's subscribe hooks. realtime() builds them around the gates
- * above: they refuse another tenant's topics, hand the gates the logical
- * topic, and are the path tenant-scoped stream subscribes must take.
- * Missing hooks stop startup rather than leave every subscribe admitted.
- */
-export const { subscribe, subscribeBatch } = requireSubscribeHooks(realtimeConfig)
 
 /**
  * Called when a client's topic reference count reaches zero.
@@ -832,3 +778,72 @@ const _presenceMsgCtx = { data: null, platform: null }
  * initial subscribe (visible flicker on a busy board).
  */
 export const resume = replay.resumeHook()
+
+/**
+ * Framework-level 0.6 configuration. realtime() is used as the one-call
+ * config seam only - its module-level setters install the tenant resolver,
+ * protocol-version signal, and admin handler - while the hand-rolled hooks
+ * above stay in charge of the actual open/close/message lifecycle (they
+ * carry the presence/cursor/registry/denial wiring realtime()'s generic
+ * hook set does not know about). bus/leader are deliberately NOT passed
+ * here: init() above wires configureCron({ leader, bus }) itself, and a
+ * second leader-only call would drop the bus.
+ *
+ * - tenant: opt-in per-connection isolation. The resolver reads the
+ *   session's optional `tenant` field (set only by /demos/tenants);
+ *   everyone else resolves null = unscoped, zero-cost. While a tenant is
+ *   active, EVERY topic the connection touches is server-side scoped to
+ *   `@t/<id>/...` - the demo page says so out loud.
+ * - message: the app's message hook. realtime() binds it as the RPC policy
+ *   of every socket its open hook admits.
+ * - aggregateGenerationStore: one reset generation shared by every
+ *   replica, so a `forget: 'reset'` aggregate (the privacy demo's windows)
+ *   re-keys its noise the same way everywhere. realtime refuses reset
+ *   aggregates on a cluster without it.
+ * - subscribe / subscribeBatch: the app's topic gates (defined above).
+ *   realtime() returns the adapter hooks that run them, which are exported
+ *   below.
+ * - admin: fail-closed observability plane at /__realtime/* (introspect,
+ *   DLQ inspect + replay, lifeline metrics). Only admitted with a
+ *   matching bearer ADMIN_TOKEN; unset token = nothing is ever admitted.
+ * - protocolVersion: stale-bundle signal; pairs with configure({
+ *   protocolVersion }) in the root layout.
+ * - privacySecret: keys the differential-privacy noise stream for
+ *   /demos/privacy's hybrid aggregate (required at init since realtime
+ *   next.90; without it a subscriber could recompute and subtract the
+ *   noise). Shared across replicas so they agree on the same draws. The
+ *   dev fallback keeps zero-config local runs booting; real deployments
+ *   must override DEMO_PRIVACY_SECRET or the noise is recomputable by
+ *   anyone who reads this repo.
+ */
+const aggregateGenerations = createAggregateGenerationStore(redis, { namespace: 'svelte-realtime-demo' })
+const realtimeConfig = realtime({
+	message,
+	aggregateGenerationStore: aggregateGenerations,
+	tenant: (user) => user?.tenant ?? null,
+	subscribe: subscribeGate,
+	subscribeBatch: subscribeBatchGate,
+	privacySecret: env.DEMO_PRIVACY_SECRET || 'demo-privacy-noise-secret',
+	admin: {
+		requires: (request) =>
+			Boolean(env.ADMIN_TOKEN) && request.headers.get('authorization') === `Bearer ${env.ADMIN_TOKEN}`
+	},
+	protocolVersion: PROTOCOL_VERSION
+})
+
+/**
+ * Admin request handler (Web Request -> Response). The adapter auto-mounts
+ * it on /__realtime/* ahead of the SSR catch-all when hooks.ws exports it.
+ */
+export const admin = realtimeConfig.admin
+
+/**
+ * The adapter's subscribe hooks. realtime() builds them around the gates
+ * above: they refuse another tenant's topics, hand the gates the logical
+ * topic, and are the path tenant-scoped stream subscribes must take.
+ * Missing hooks stop startup rather than leave every subscribe admitted.
+ * They are exported straight from realtime()'s result so the Vite plugin
+ * can see that they arm strict wire-subscribe authorization.
+ */
+requireSubscribeHooks(realtimeConfig)
+export const { subscribe, subscribeBatch } = realtimeConfig

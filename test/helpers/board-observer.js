@@ -87,5 +87,11 @@ export function boardHooks(presence, cursor, tenant, sessionRevocation = localRe
 		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {},
 		{ close: () => true }, sessionRenewal, sessionOf, { close() {} }, { close() {} }) // These fixtures exercise sockets that passed admission.
 	const hooks = requireSubscribeHooks(realtime({ tenant, subscribe: app.subscribeGate, subscribeBatch: app.subscribeBatchGate }))
-	return { subscribe: hooks.subscribe, subscribeBatch: hooks.subscribeBatch, unsubscribe: app.unsubscribe, close: app.close }
+	const platform = { authorizeWireSubscribe: () => 'strict' }
+	return {
+		subscribe: (ws, topic, ctx) => hooks.subscribe(ws, topic, { platform, ...ctx }),
+		subscribeBatch: (ws, topics, ctx) => hooks.subscribeBatch(ws, topics, { platform, ...ctx }),
+		unsubscribe: app.unsubscribe,
+		close: app.close
+	}
 }

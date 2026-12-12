@@ -163,6 +163,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The app runs on svelte-adapter-uws 0.6.0-next.99, svelte-adapter-uws-extensions 0.6.0-next.66 and svelte-realtime 0.6.0-next.93, with every other dependency at its current release. uWebSockets.js 20.69.0 comes bundled with the adapter instead of as a direct dependency, and the icons come from `@lucide/svelte`, which replaces the deprecated `lucide-svelte`.
+- Every replica arms strict wire-subscribe authorization at startup and does not boot when the adapter cannot confirm it. The privacy demo's reset windows take their generation from one Redis store shared by all replicas, so every replica re-keys its noise the same way. On shutdown, RPC and cron work already running gets up to five seconds to finish before the stores close.
 - Dragged sticky notes move with a compositor transform. Boards with more than 100 notes render cards near the viewport and keep the active editor and drag mounted.
 - Arena and shooter movement stop scheduling frames when controls are released. Arena population changes reach the HUD over a shared stream scoped to the current world. Multiplayer cursors follow the latest pointer position in each frame, and the typing indicator clears after two idle seconds.
 - The online badge receives a count. The home page shares one board-count stream and one clock across all board cards. Only the push demos load the recipient list.
