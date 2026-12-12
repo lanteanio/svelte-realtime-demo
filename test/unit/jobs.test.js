@@ -9,7 +9,7 @@ import { publicError } from '../../src/lib/server/job-error.js'
 async function load({
 	tasks = null, pgClient = null, jobs = { status: 'disabled', table: null }, taskFenceEnabled = false,
 	admission = () => /** @type {{status: string, requestId?: string}} */ ({ status: 'admitted', requestId: 'demo-job-receipt:unit' }),
-	deletedReceipts = 0, jobsRefresh = { hooks: {}, observed: () => true }
+	deletedReceipts = 0, jobsRefresh = { hooks: {}, observed: () => /** @type {boolean} */ (true) }
 } = {}) {
 	const calls = { published: [], queries: [], purgedReceipts: 0, purgedAdmissions: 0, admissionArgs: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
