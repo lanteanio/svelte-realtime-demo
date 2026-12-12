@@ -79,9 +79,13 @@ test.describe('/demos/kanban', () => {
 
 			await expect(page.getByTestId(`kb-move-left-${todoId}`)).toBeDisabled()
 			await expect(page.getByTestId(`kb-move-right-${doneId}`)).toBeDisabled()
+			await expect(page.getByTestId(`kb-move-left-${doingId}`)).toHaveAccessibleName('Move to previous column')
+			await expect(page.getByTestId(`kb-move-right-${doingId}`)).toHaveAccessibleName('Move to next column')
+			await expect(page.getByTestId(`kb-delete-${doingId}`)).toHaveAccessibleName('Delete card')
 			const renamed = `e2e-renamed-${stamp}`
 			await renameCard(page, doingId, renamed)
 			await expect(cardTitle(page, doingId)).toHaveText(renamed)
+			await expect(cardTitle(page, doingId)).toHaveAccessibleName(`Edit title: ${renamed}`)
 
 			await moveCard(page, todoId, 'right', 'doing')
 			await moveCard(page, todoId, 'right', 'done')

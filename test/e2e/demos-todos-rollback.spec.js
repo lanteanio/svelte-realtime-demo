@@ -228,35 +228,25 @@ test.describe('/demos/todos-rollback', () => {
 	})
 
 	test('a forced add rolls back and surfaces a FORCED error toast', async ({ page }) => {
+		await page.clock.install()
 		await open(page)
 		await page.getByTestId('force-fail-toggle').check()
 
 		const text = uniq('forced')
 		await page.getByTestId('todo-input').fill(text)
+		// Freeze only the browser. The server still rejects the real RPC.
+		await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)))
 		await page.getByTestId('add-button').click()
+		const toast = page.getByTestId('todo-toast')
+		await expect(toast).toHaveRole('alert')
+		await expect(toast).toContainText('FORCED')
+		await expect(page.getByTestId('todos').locator('li', { hasText: text })).toHaveCount(0)
 
-		// The FORCED reject must surface as an error toast - this proves the RPC
-		// fired and was rejected (guards against a vacuous "text never appeared").
-		await expect(page.locator('.alert-error', { hasText: 'FORCED' })).toBeVisible({ timeout: 10_000 })
-		// ...and the optimistic placeholder must be gone (rolled back).
-		await expect(page.getByTestId('todos').locator('li', { hasText: text })).toHaveCount(0, { timeout: 10_000 })
-
-		// And it must leave ON TIME. A toast that appears is half the contract;
-		// one that never expires occludes the list it was reporting on, which is
-		// the whole reason the stack is bounded. This is the single-toast path -
-		// one error, never repeated - and it is the one that strands, because the
-		// coalescing path removes correctly by accident.
-		//
-		// The deadline is the DECLARED lifetime, not a round number. Ten seconds
-		// against a declared 3.5 accepts a toast outliving its contract by a
-		// factor of three, which is a regression this test would have reported as
-		// a pass. The margin covers the round trip that created the toast and the
-		// poll that observes it leaving, both of which run before the clock here
-		// starts, so the budget is already generous against the real deadline.
-		await expect(
-			page.getByTestId('todo-toast'),
-			`a single error toast must expire within its declared ${TOAST_MS}ms, not merely eventually`
-		).toHaveCount(0, { timeout: TOAST_MS + 1000 })
+		expect(TOAST_MS).toBe(6000)
+		await page.clock.fastForward(TOAST_MS - 1)
+		await expect(toast).toBeVisible()
+		await page.clock.fastForward(1)
+		await expect(toast).toHaveCount(0)
 	})
 
 	test('five concurrent forced adds all roll back with no phantom traces', async ({ page }) => {

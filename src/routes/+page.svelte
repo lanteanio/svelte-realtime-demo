@@ -88,7 +88,7 @@
 	})
 </script>
 
-<div class="max-w-xl 2xl:max-w-5xl mx-auto p-8">
+<main class="max-w-xl 2xl:max-w-5xl mx-auto p-8">
 	<header class="mb-10 2xl:max-w-xl 2xl:mx-auto">
 		<h1 class="page-title mb-2">Realtime for SvelteKit, running live</h1>
 		<p class="text-sm text-base-content/70">
@@ -196,4 +196,4 @@
 			{/if}
 		</ul>
 	</section>
-</div>
+</main>

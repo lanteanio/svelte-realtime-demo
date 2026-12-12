@@ -280,11 +280,13 @@
 	<!-- Shared canvas: cursors + floating reactions -->
 	<section class="card bg-base-100 border border-base-300">
 		<div class="card-body py-3 space-y-2">
-			<h2 class="section-title card-title">Shared canvas</h2>
+			<h2 id="shared-canvas-heading" class="section-title card-title">Shared canvas</h2>
 			<div
 				class="relative h-72 rounded bg-base-200 border border-base-300 cursor-crosshair overflow-hidden touch-none select-none"
 				style="container-type: size"
 				use:measureCanvas
+				role="group"
+				aria-labelledby="shared-canvas-heading"
 				onpointermove={onPointerMove}
 				data-testid="mp-canvas"
 			>

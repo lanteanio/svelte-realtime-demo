@@ -275,6 +275,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The backup verifier compares restored and archived row counts in table-name order, including names such as `note` and `note_deletion`.
 - Fresh Linux checkouts can run `./scripts/deploy.sh` and the reset and certificate commands directly.
 
+
+- The home page groups the boards and demo gallery in one main landmark. The shared canvas in Multiplayer has an accessible name.
 - The home link announces Svelte Realtime Demo once, even on narrow screens that show only the family mark.
 - Production builds no longer report server helpers as unwrapped live exports. The helpers stay server-only.
 - `/demos/cluster-cron` assigns the tick number and stores the tick in one Redis script, so a dropped connection cannot leave a gap in the tick log's numbering.

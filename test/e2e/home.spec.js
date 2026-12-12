@@ -69,6 +69,10 @@ test.describe('home + gallery', () => {
 
 	test('the persistent example board identifies itself and explains note retention', async ({ page }) => {
 		await openHome(page)
+		const main = page.getByRole('main')
+		await expect(main).toHaveCount(1)
+		await expect(main.getByTestId('home-boards')).toBeVisible()
+		await expect(main.getByTestId('demos-list')).toBeVisible()
 		const example = page.locator('a[href="/board/stress-me-out"]')
 		await expect(example.getByTestId('shared-example-board')).toHaveText('Shared example')
 		await expect(page.getByTestId('home-boards')).toContainText('removes notes after 24 hours')

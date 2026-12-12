@@ -51,6 +51,7 @@ test('demo reveal actions and reactions honor reduced motion', async ({ page }) 
 
 	await page.goto('/demos/multiplayer')
 	await waitForWS(page)
+	await expect(page.getByRole('group', { name: 'Shared canvas' })).toBeVisible()
 	await page.getByTestId('mp-react-heart').click()
 	const reaction = page.getByTestId('mp-reaction').last()
 	await expect(reaction).toBeVisible()

@@ -20,14 +20,5 @@
  */
 export const FORCED_FAIL_DELAY_MS = 400
 
-/**
- * How long an error toast stays on screen.
- *
- * Shared for the same reason as the delay above, and with a sharper edge: the
- * toast sits OVER the list it is reporting on, so its lifetime is the length of
- * time the demo obscures its own subject. A regression that stretched it would
- * be invisible to a test that only asks whether the toast eventually leaves -
- * and 'eventually' was ten seconds against a declared three and a half, which
- * accepts a toast outliving its contract by a factor of three.
- */
+// Give readers six seconds before dismissing the error over the list.
 export const TOAST_MS = 6000
