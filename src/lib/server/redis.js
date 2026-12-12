@@ -23,7 +23,7 @@ import { createPubSubBus } from 'svelte-adapter-uws-extensions/redis/pubsub'
 import { createRateLimit } from 'svelte-adapter-uws-extensions/redis/ratelimit'
 import { createPresence } from 'svelte-adapter-uws-extensions/redis/presence'
 import { createCursor } from 'svelte-adapter-uws-extensions/redis/cursor'
-import { createReplay } from 'svelte-adapter-uws-extensions/redis/replay'
+import { createDemoReplay } from './demo-replay.js'
 import { createConnectionRegistry } from 'svelte-adapter-uws-extensions/redis/registry'
 import { createLeader } from 'svelte-adapter-uws-extensions/redis/leader'
 import { createCrdtCluster } from 'svelte-adapter-uws-extensions/redis/crdt'
@@ -199,32 +199,7 @@ export const cursor = createCursor(redis, {
 	breaker
 })
 
-/**
- * Replay buffer for gap-free reconnect.
- *
- * Captures every publish on whitelisted board topics into a Redis sorted
- * set so a client that drops the WebSocket for a few seconds can present
- * its lastSeenSeqs on reconnect and the server fills the gap silently
- * via __replay:{topic} frames. No initial-fetch flicker.
- *
- * Sized for the demo's per-board churn: 200 events covers a typical
- * editing session within a 1-hour TTL board. ttl=3600 matches the board
- * cleanup cron so replay buffers do not outlive their boards.
- *
- * localFanoutOnStorageFailure keeps local subscribers receiving live
- * events if replay storage fails. It cannot admit new connections
- * without Redis. The replay_storage_fallbacks_total{topic} counter
- * tracks how often this happens.
- *
- * Capture is opted into per stream via `live.stream({ replay: true })`;
- * this factory has no per-topic knowledge - it just provides the buffer.
- */
-export const replay = createReplay(redis, {
-	size: 200,
-	ttl: 3600,
-	localFanoutOnStorageFailure: true,
-	breaker
-})
+export const replay = createDemoReplay(redis, breaker)
 
 /**
  * Cluster-aware connection registry. Maps userId -> owning instance and

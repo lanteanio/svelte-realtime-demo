@@ -2183,6 +2183,9 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Added
 
+- A Redis integration test publishes through the application replay factory and checks the one-hour
+  expiry on both events and resume metadata.
+
 - Build checks exercise the npm entry point and Docker output exclusions while allowing changes
   to npm display preferences and comments in any language.
 
