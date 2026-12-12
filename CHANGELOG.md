@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The local production build instructions bind the server to loopback, set `NODE_ENV=production` and generate a temporary webhook secret.
 - The browser test instructions include the Chromium installation step and Docker requirement.
 - The setup guide lists the supported Node.js and native server platforms, PostgreSQL test version and Redis or Valkey requirements.
 - `dev.env.example` pairs local PostgreSQL and Redis containers with the development server. Redis is required for WebSocket admission even on a single worker.

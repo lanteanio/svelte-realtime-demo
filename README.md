@@ -361,12 +361,20 @@ there. For board-only experiments you can omit `DATABASE_URL` and skip migration
 Boards then live in memory until restart and database-backed features such as
 Jobs are unavailable.
 
-### Production build
+### Run a production build locally
+
+Stop Vite and keep the local services running. Start the server on loopback
+with production diagnostics settings and a fresh webhook secret for this run.
 
 ```bash
 npm run build
-npm start
+HOST=127.0.0.1 NODE_ENV=production \
+  DEMO_NEWS_WEBHOOK_SECRET=$(node -p "require('node:crypto').randomBytes(32).toString('hex')") npm start
 ```
+
+Visit [the health check](http://127.0.0.1:3000/healthz) and check that
+PostgreSQL, Redis and Jobs report `ok`. For a public deployment, configure
+persistent secrets and TLS as described below.
 
 ### Deploy with Docker Compose
 
