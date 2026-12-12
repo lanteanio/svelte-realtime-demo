@@ -142,8 +142,13 @@
 	const undoPaused = $derived(reloading || !!session.refusal)
 	const visibleUndos = $derived(pendingUndos.filter(entry => !entry.restoring && !cards.has(entry.id)))
 
-	function startUndoTimer(token) {
+	function stopUndoTimer(token) {
 		clearTimeout(undoTimers.get(token))
+		undoTimers.delete(token)
+	}
+
+	function startUndoTimer(token) {
+		stopUndoTimer(token)
 		if (!undoPaused) undoTimers.set(token, setTimeout(() => forgetUndo(token), UNDO_WINDOW_MS))
 	}
 
@@ -151,15 +156,15 @@
 	$effect(() => {
 		const paused = undoPaused
 		untrack(() => {
-			for (const { token } of pendingUndos) {
-				if (paused) clearTimeout(undoTimers.get(token))
+			for (const { token, restoring } of pendingUndos) {
+				if (paused || restoring) stopUndoTimer(token)
 				else startUndoTimer(token)
 			}
 		})
 	})
 
 	$effect(() => {
-		if (!board.synced) return
+		if (reloading && !board.synced) return
 		const refreshed = reloading
 		syncedBoard = board
 		syncedRefusal = board.lastRefusal
@@ -177,11 +182,7 @@
 	})
 
 	function forgetUndo(token) {
-		const timer = undoTimers.get(token)
-		if (timer !== undefined) {
-			clearTimeout(timer)
-			undoTimers.delete(token)
-		}
+		stopUndoTimer(token)
 		pendingUndos = pendingUndos.filter((entry) => entry.token !== token)
 	}
 
@@ -220,10 +221,11 @@
 				cards.set(entry.id, entry.record)
 				order.insert(Math.min(entry.index, order.length), entry.id)
 			})
-			// Hide the action immediately, but retain its snapshot for a
-			// refusal. The local map reflects writes before admission.
+			// The deadline is for clicking Undo. Even the first upload can
+			// happen much later when offline. Keep one hidden snapshot per
+			// restored card until the replica reloads or the card goes away.
 			entry.restoring = true
-			startUndoTimer(token)
+			stopUndoTimer(token)
 		})
 	}
 

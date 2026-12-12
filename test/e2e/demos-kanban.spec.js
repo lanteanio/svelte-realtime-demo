@@ -49,6 +49,23 @@ test.describe('/demos/kanban', () => {
 			const user = await callRpc(ws, 'demos/chaos/myChaosState', [])
 			const subject = { getUserData: () => user }
 			const key = documentBudgetKey(rpcBudgetKey(subject))
+			await page.clock.install()
+			let hold = false
+			let release
+			await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+				const server = socket.connectToServer()
+				server.onMessage(frame => {
+					if (hold && typeof frame === 'string') {
+						let message
+						try { message = JSON.parse(frame) } catch { socket.send(frame); return }
+						if (message?.topic === 'demos:document-write' && message.event === 'refused') {
+							release = () => socket.send(frame)
+							return
+						}
+					}
+					socket.send(frame)
+				})
+			})
 			await Promise.all([openKanban(page), openKanban(peer)])
 			ids.push(await addCard(page, 'doing', 'accepted-' + Date.now()))
 			ids.push(await addCard(page, 'todo', 'refused-' + Date.now()))
@@ -76,13 +93,23 @@ test.describe('/demos/kanban', () => {
 			await expect(undoToast(page, refused)).toHaveCount(0)
 			await expect(undoToast(page, accepted)).toBeEnabled()
 
-			await limiter.ban(key, 2_000)
-			await undoToast(page, accepted).click()
+			// A restore already submitted can take longer than the window
+			// to reach the server or receive a refusal.
+			await limiter.ban(key, 4_000)
+			hold = true
+			await undoDeleteCard(page, accepted)
+			await expect.poll(() => typeof release).toBe('function')
+			await page.clock.fastForward(8_500)
+			await expect(card(page, accepted)).toBeVisible()
+			await expect(card(peer, accepted)).toHaveCount(0)
+			hold = false
+			release()
 			await expect(warning).toContainText('Editing too quickly')
 			await expect(page.getByTestId('kb-synced-badge')).toBeVisible()
 			await expect(card(page, accepted)).toHaveCount(0)
 			await expect(card(peer, accepted)).toHaveCount(0)
 			await expect(warning).toBeHidden({ timeout: 15_000 })
+			await expect(undoToast(page, accepted)).toBeEnabled()
 			await undoDeleteCard(page, accepted)
 			await waitInColumn(peer, accepted, 'doing')
 			await expect(undoToast(page, accepted)).toHaveCount(0)
