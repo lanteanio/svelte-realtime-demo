@@ -1340,7 +1340,7 @@ test('the production build passes finite upgrade and live connection limits to t
 	assert.doesNotMatch(compose, /SRD_LOCAL_LOAD_TEST/)
 })
 
-test('the public Compose service pins an IPv4 listener', () => {
+test('the base docker-compose.yml pins an IPv4 listener before overrides or entrypoint changes', () => {
 	const compose = readRepoFile('docker-compose.yml')
 	const app = /^  app:\r?\n([\s\S]*?)(?=^  [\w-]+:|(?![\s\S]))/m.exec(compose)?.[1]
 	const listeners = app?.match(/^      HOST:.*$/gm) ?? []

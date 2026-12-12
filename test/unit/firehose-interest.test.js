@@ -259,7 +259,7 @@ test('a pending join retry is cancelled when the last observer leaves', async (t
 	assert.equal(h.calls.activate, 1, 'an idle non-leader must not keep retrying')
 })
 
-test('a later observer starts join retries at the base delay after leaving or completing a join', async (t) => {
+test('a later observer starts join retries at the base delay after the last observer leaves', async (t) => {
 	fakeTimers(t)
 	const h = harness({ failActivation: 3 })
 	const news = h.interest.firehose('demos:news')

@@ -473,6 +473,8 @@ loading, deployment leaves your configuration untouched. Save the printed
 `export APP_IMAGE=... APP_REPLICAS=...` values in your Compose environment
 and apply them in each new shell before using Compose or deploying again.
 
+During a rolling deploy, an upgraded cron leader reads watcher counts from upgraded workers. Leaderboard tabs on older workers may wait for a view update until those workers drain. A leader can also pause a firehose when a remote count expires while its Redis subscription reconnects. A worker that loses the cron lease stops producing events. After a remote worker rejoins, News and Top K can pause for one more broadcast tick (one second) before the leader sees the new count.
+
 ### Deployment recovery
 
 An automatic rollback leaves the checkout at the failed revision and keeps
@@ -1327,13 +1329,11 @@ The copy is removed after a run in which everything passed. A failed run (includ
 
 Each minute the deployment can issue up to 600 new identity cookies, including up to 120 per source, within 10,000 retained session slots. At most 3,000 sessions can remain unconfirmed across the deployment, with 120 unconfirmed and 1,000 retained per source. Session expiry advances with returning visits as described above. Existing cookies refresh their own sessions independently of new-issuance limits. Anonymous WebSocket reconnects use the same source across workers. IPv6 addresses share a /64. Redis stores keyed digests and creates the shared HMAC key on first use. Each new connection or cookie issuance reads the current key. Replacing it starts new anonymous buckets on subsequent connections.
 
-The public deployment binds to IPv4 and publishes no AAAA record. The current /64 grouping assumes that IPv4-only ingress. Revisit the source prefix policy before binding an IPv6 or dual-stack address or adding AAAA DNS. An IPv6 ingress may need a broader bucket such as /48 to group address rotation across routed subnets.
+The public deployment binds to IPv4 and publishes no AAAA record. The current /64 grouping assumes that IPv4-only ingress. Revisit the source prefix policy before binding an IPv6 or dual-stack address or adding AAAA DNS. This also applies when a dual-stack proxy forwards IPv6 client addresses through `ADDRESS_HEADER` with `TRUSTED_PROXIES` configured, even if `HOST` stays `0.0.0.0`. An IPv6 ingress may need a broader bucket such as /48 to group address rotation across routed subnets.
 
 The RPC limiter checks the visitor's 100-call budget before spending from the network address's shared 3,840 calls per 10 seconds. Cookie-backed and temporary visitors on the same address share the network budget across replicas and tenants. Stream subscribes count. Per-frame cursor moves, note drags, and document transport are exempt.
 
 Cold loads in fresh Chromium contexts against a local production build sent 2 to 11 budgeted RPCs per page across 37 routes. Counting outgoing calls through one second after WebSocket connection gave 4 on the home page, 7 on the example board, 4 in general chat, 10 on News and 11 on Top K. The shared budget allows 12 calls for each of 80 sockets on each of four workers. A single visitor or the anonymous group still has the separate 100-call limit.
-
-During a rolling deploy, an upgraded cron leader reads watcher counts from upgraded workers. Leaderboard tabs on older workers may wait for a view update until those workers drain. A leader can also pause a firehose when a remote count expires while its Redis subscription reconnects. A worker that loses the cron lease stops producing events.
 
 HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTED_PROXIES` when using `ADDRESS_HEADER` or `PROXY_PROTOCOL`. Without a trusted proxy allowlist, forwarded visitors share one source bucket and a worker can admit only 80 live sockets total. These visitors also compete for the same network budgets for RPCs, session issuance, boards, chat and newsroom publishes.
 

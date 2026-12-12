@@ -95,7 +95,6 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 			() => {
 				if (activation !== attempt) return
 				subscribed = true
-				retryDelay = RETRY_BASE_MS
 				clearRetry()
 				scheduleIdleCheck()
 			},
@@ -131,7 +130,6 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 		subscribed = false
 		lastPlatform = null
 		clearRetry()
-		retryDelay = RETRY_BASE_MS
 		aggregator.deactivate().catch(onError)
 	}
 
@@ -160,6 +158,7 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 						if (observersHere() === 0) {
 							lastBusy = now()
 							clearRetry()
+							// Only the last observer leaving permits a later join cycle.
 							retryDelay = RETRY_BASE_MS
 							if (!subscribed && !activation) lastPlatform = null
 						}
