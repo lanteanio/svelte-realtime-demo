@@ -1309,10 +1309,17 @@ and still expose the secret to anyone who can read the repository.
 
 ### Deployment and operations
 
+After verification `deploy.sh` records the revision tag and replica count
+in a regular project `.env`. With a symlink, custom environment files or
+disabled file loading, save and reuse the printed exports instead. Set
+`DEPLOY_BASE_URL` explicitly when the hostname comes from a custom file.
+
 | Variable | Default | Use |
 |---|---|---|
-| `APP_IMAGE` | `svelte-realtime-demo-app:local` | Compose image for app and migrator. A successful `deploy.sh` records the revision tag in `.env`. |
-| `APP_REPLICAS` | `4` | Positive app process count. Set `APP_REPLICAS=6 ./scripts/deploy.sh` to deploy six and retain the count in `.env`. |
+| `APP_IMAGE` | `svelte-realtime-demo-app:local` | Compose image for app and migrator. |
+| `APP_REPLICAS` | `4` | Positive app process count. Run `APP_REPLICAS=6 ./scripts/deploy.sh` to deploy six. |
+| `COMPOSE_ENV_FILES` | Unset | Comma-separated list of custom Compose environment files. Export in the deployment shell. |
+| `COMPOSE_DISABLE_ENV_FILE` | `0` | Export `1` to disable automatic loading of the default `.env` file. |
 | `DEPLOY_TIMEOUT_SECONDS` | `180` | Shell setting for replica health and rollback waits. |
 | `DEPLOY_BASE_URL` | `https://<DOMAIN>` | Shell setting for the external HTTP and WebSocket smoke checks. |
 | `DEPLOY_SMOKE_TIMEOUT_MS` | `10000` | Per-probe timeout when running the smoke script with host Node. |

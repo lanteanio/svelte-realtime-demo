@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The host sampler reads the running app's metrics settings and connects over loopback with TLS verification for the deployment hostname.
 - The repository guide maps the live handlers, cleanup tasks and test suites, and documents the default 8 ms cursor interval and deletion undo.
-- The environment reference distinguishes Compose inputs, deployment overrides and direct server settings.
+- The environment reference distinguishes Compose inputs, custom environment files, deployment overrides and direct server settings.
 - The Compose setup covers production passwords, webhook and lobby secrets, privacy noise, metrics access and the optional admin token.
 - The local production build instructions bind the server to loopback, set `NODE_ENV=production` and generate a temporary webhook secret.
 - The browser test instructions include the Chromium installation step and Docker requirement.
