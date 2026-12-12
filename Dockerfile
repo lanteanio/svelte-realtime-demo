@@ -9,6 +9,8 @@ FROM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d9
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+# The prepare hook skips Kit while the application sources are absent.
+COPY scripts/sync.mjs ./scripts/
 RUN npm ci
 
 COPY . .
@@ -47,6 +49,7 @@ WORKDIR /app
 # identically to the build stage. Slight cost: a second npm install during
 # rebuilds; offset by a meaningfully smaller image and zero devDeps shipped.
 COPY package.json package-lock.json ./
+COPY scripts/sync.mjs ./scripts/
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=build /app/build ./build

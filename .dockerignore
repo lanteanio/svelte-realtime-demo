@@ -3,7 +3,7 @@ build
 build-runs
 # Dot-entries at the root (VCS data, caches, editor and tool settings, local
 # env files) stay out of the context unless they are re-included here.
-.*
+.?*
 !.dockerignore
 !.gitattributes
 !.github

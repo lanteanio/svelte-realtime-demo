@@ -1,3 +1,4 @@
+import { BUILD_LOCK } from '../../scripts/build-lock.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -136,14 +137,6 @@ function walk(node, visit, ancestors = []) {
 	}
 }
 
-// The name a call is made by: `f` for f(...) and for x.f(...).
-function calleeName(call) {
-	const { callee } = call
-	if (callee.type === 'Identifier') return callee.name
-	if (callee.type === 'MemberExpression' && callee.property.type === 'Identifier') return callee.property.name
-	return undefined
-}
-
 // The string an expression spells without running anything: a string
 // literal, a template with no substitutions, a node:path join (isPathJoin)
 // whose arguments all spell one, joined as path.posix.join does, or the name
@@ -187,22 +180,6 @@ function logged(ancestors) {
 		: call?.type === 'TaggedTemplateExpression' && isConsole(call.tag)
 	return Boolean(toConsole) && ancestors.slice(at + 1).every((node) =>
 		LOG_PARTS.includes(node.type) || (node.type === 'BinaryExpression' && node.operator === '+'))
-}
-
-// The path scripts/build.mjs hands its first withBuildLock call, relative to
-// the directory it runs in; undefined when there is no such call or the path
-// is not a staticString. Read from the script, so a lock path that moves, or
-// is spelled another way staticString reads, is followed. Names are looked up
-// among top-level consts and imports only, so the recorder does not trust the
-// path alone: it counts the lock as held only while the file there holds the
-// build's own pid, which is what withBuildLock writes into it.
-function buildLock() {
-	const file = parseRepoFile('scripts/build.mjs')
-	const calls = []
-	walk(file.ast, (node) => {
-		if (node.type === 'CallExpression' && calleeName(node) === 'withBuildLock') calls.push(node)
-	})
-	return calls.length > 0 ? staticString(calls[0].arguments[0], file) : undefined
 }
 
 // Loaded with --import ahead of scripts/build.mjs, so the build's own import
@@ -326,7 +303,7 @@ function runBuildScript(env) {
 	try {
 		const recorder = join(dir, 'record-spawn.mjs')
 		const record = join(dir, 'spawns.jsonl')
-		writeFileSync(recorder, recorderSource(buildLock()))
+		writeFileSync(recorder, recorderSource(BUILD_LOCK))
 		const parentEnv = { ...process.env }
 		delete parentEnv.SRD_BUILD_VERSION
 		delete parentEnv.DEMO_NEWS_WEBHOOK_SECRET
@@ -947,7 +924,6 @@ test('scripts/build.mjs hands vite a pinned version, and the config reads exactl
 	// point, so the defaults it relies on are the ones under test. Of the lock,
 	// what is checked is that its file holds this build's pid while vite runs
 	// and when it exits; that a second build waits for it is not.
-	assert.ok(buildLock(), 'scripts/build.mjs must call withBuildLock with a path staticString reads: a string, a join imported from node:path, or a top-level const holding one')
 	const run = runBuildScript({ SRD_TEST_SENTINEL: 'passed-through' })
 	const child = onlySpawn(run)
 	assert.equal(child.via, 'spawn')

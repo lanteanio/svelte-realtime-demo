@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { withBuildLock } from './build-lock.mjs'
+import { existsSync } from 'node:fs'
 
 // `svelte-kit sync` loads kit.config.js through vite as a build, so every
 // run rewrites kit's generated server file under .svelte-kit/generated with a
@@ -8,10 +8,18 @@ import { withBuildLock } from './build-lock.mjs'
 // halves on different version hashes (scripts/build-output.mjs fails such a
 // build). Run under the lock scripts/build.mjs takes, a sync started during a
 // build waits for it, and a build started during a sync waits for the sync.
-const LOCK = 'node_modules/.cache/srd-build.lock'
+
+// Docker installs dependencies before copying src. A runtime-only install
+// also omits Kit. Normal installs must report configuration and sync errors.
+if (process.env.npm_lifecycle_event === 'prepare' &&
+	(!existsSync('src') || process.env.npm_config_omit?.split(/\s+/).includes('dev'))) {
+	process.exit(0)
+}
+
+const { BUILD_LOCK, withBuildLock } = await import('./build-lock.mjs')
 
 // Resolves the sync's exit code; a spawn failure or a signal resolves 1.
-process.exitCode = await withBuildLock(LOCK, () => new Promise((resolve) => {
+process.exitCode = await withBuildLock(BUILD_LOCK, () => new Promise((resolve) => {
 	const child = spawn(process.execPath, ['node_modules/@sveltejs/kit/svelte-kit.js', 'sync'], { stdio: 'inherit' })
 	child.once('error', (error) => {
 		console.error(error)

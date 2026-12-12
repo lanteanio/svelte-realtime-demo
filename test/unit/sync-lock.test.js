@@ -1,3 +1,4 @@
+import { BUILD_LOCK as LOCK } from '../../scripts/build-lock.mjs'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -8,7 +9,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const syncScript = fileURLToPath(new URL('../../scripts/sync.mjs', import.meta.url))
 const readRepoFile = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')
-const LOCK = join('node_modules', '.cache', 'srd-build.lock')
 
 // Loaded with --import ahead of scripts/sync.mjs, so its spawn resolves to a
 // recorder instead of starting kit. Each spawn is recorded with its command,
@@ -92,35 +92,30 @@ function fixture() {
 	}
 }
 
-test('npm run check and npm\'s prepare step run svelte-kit sync through scripts/sync.mjs', () => {
-	// What is checked: package.json's check script starts with
-	// `node scripts/sync.mjs && ` (a space after the &&), its prepare script is
-	// `node scripts/sync.mjs` with the existing `|| echo ''` fallback, and no
-	// script's text, in any letter case, contains `sveltejs`, or `svelte-kit`
-	// other than right after a dot (the .svelte-kit directory is not kit's
-	// command). Not looked at: kit reached through another spelling of its
-	// path (an 8.3 short name, a percent-encoded file URL, quotes or other
-	// characters a shell removes inside either word), a name built at run time
-	// (a variable, a cmd escape), a wrapper package that runs kit under another
-	// name, a vite build, vite dev or another vite-based tool that loads kit's
-	// plugin, such as a test runner (each writes kit's generated files
-	// itself), and what a script file other than scripts/sync.mjs that a
-	// package.json script runs starts.
+test('prepare and check both stop if the synchronized Kit step fails', () => {
 	const { scripts } = JSON.parse(readRepoFile('package.json'))
-	assert.match(scripts.check, /^node scripts\/sync\.mjs && /)
-	assert.equal(scripts.prepare, 'node scripts/sync.mjs || echo \'\'')
-	const namesKit = /sveltejs|(?<!\.)svelte-kit/i
-	assert.deepEqual(Object.entries(scripts).filter(([, command]) => namesKit.test(command)).map(([name]) => name), [],
-		'no package.json script may contain sveltejs, or svelte-kit other than right after a dot, in any letter case')
+	for (const name of ['prepare', 'check']) {
+		const run = fixture()
+		try {
+			mkdirSync(join(run.dir, 'scripts'))
+			writeFileSync(join(run.dir, 'scripts/sync.mjs'), "console.log('started sync'); process.exitCode = 3")
+			const result = spawnSync(scripts[name], { shell: true, cwd: run.dir, encoding: 'utf8', timeout: 20_000 })
+			assert.ifError(result.error)
+			assert.match(result.stdout, /started sync/, name)
+			assert.equal(result.status, 3, name + ' must propagate a sync failure')
+		} finally { run.remove() }
+	}
 })
 
-test('scripts/sync.mjs takes the lock file scripts/build.mjs takes', () => {
-	// The literal rule: both files spell the lock path in a top-level
-	// `const LOCK = '<path>'`, and the two strings are equal.
-	const lockOf = (path) => readRepoFile(path).match(/^const LOCK = '([^']+)'$/m)?.[1]
-	assert.ok(lockOf('scripts/build.mjs'), 'scripts/build.mjs must spell its lock path as const LOCK')
-	assert.equal(lockOf('scripts/sync.mjs'), lockOf('scripts/build.mjs'))
-	assert.equal(join(...lockOf('scripts/build.mjs').split('/')), LOCK, 'the lock path this test uses must be the one the scripts take')
+test('a runtime-only prepare skips Kit when dev dependencies are omitted', () => {
+	const run = fixture()
+	try {
+		mkdirSync(join(run.dir, 'src'))
+		const env = run.env({ npm_lifecycle_event: 'prepare', npm_config_omit: 'optional\ndev' })
+		const result = spawnSync(process.execPath, run.args, { cwd: run.dir, env, encoding: 'utf8', timeout: 20_000 })
+		assert.equal(result.status, 0, result.stderr)
+		assert.deepEqual(run.lines(), [])
+	} finally { run.remove() }
 })
 
 test('scripts/sync.mjs runs svelte-kit sync once, holding the lock, and exits with its code', { timeout: 30_000 }, () => {

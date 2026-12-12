@@ -26,6 +26,8 @@ import { dirname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pidAlive } from './orphan-sweep.mjs'
 
+export const BUILD_LOCK = 'node_modules/.cache/srd-build.lock'
+
 /**
  * How long an unreadable lock is respected before it is reclaimed.
  *
