@@ -70,7 +70,9 @@ test('trace charges follow the socket network for saved and temporary visitors',
 	try {
 		const cookie = await visitor(playwright, baseURL)
 		const digests = []
-		for (const [credential, localAddress] of [[cookie, '127.0.0.1'], ['', '127.0.0.1'], ['', '127.0.0.2']]) {
+		// The cookie was issued on .1. Connect from .2 to distinguish the
+		// socket peer's charge from the original session's network.
+		for (const [credential, localAddress] of [[cookie, '127.0.0.2'], ['', '127.0.0.1'], ['', '127.0.0.2']]) {
 			const socket = await connect(baseURL, credential, sockets, { localAddress })
 			const { id } = await callRpc(socket.ws, 'demos/forget/erasureSubject', [])
 			ids.push(id)
@@ -80,8 +82,8 @@ test('trace charges follow the socket network for saved and temporary visitors',
 		expect(ids[0]).toBe(await identityOf(redis, cookie))
 		expect(new Set(ids).size).toBe(3)
 		for (const digest of digests) expect(digest).toMatch(/^[a-f0-9]{64}$/)
-		expect(digests[1]).toBe(digests[0])
-		expect(digests[2]).not.toBe(digests[0])
+		expect(digests[1]).not.toBe(digests[0])
+		expect(digests[2]).toBe(digests[0])
 	} finally {
 		for (const ws of sockets) ws.terminate()
 		try { await Promise.all(ids.map(id => store.erase(id))) }

@@ -64,7 +64,7 @@
 		['Board notes', 'display name', 'until the board is deleted after an hour without activity. Notes on the stress-test board are eligible for cleanup after 24 hours.'],
 		['Board note and activity updates', 'display name', 'up to 200 entries per board and scope in each replay buffer for 1 hour after the last event. Open tabs keep the last 30 activity entries.'],
 		['Board storage network allowance', 'a stamp derived from a keyed digest of the network address (shared by an IPv6 /64)', 'until the board, note or undo receipt is removed'],
-		['Job submission allowances', 'the receipt scope, a keyed address digest and a digest derived from the session token and tenant when present', 'allowance expires after 30 seconds for unused permits or 10 minutes for confirmed submissions. The next submission or scheduled cleanup deletes the expired record. Cleanup runs every 30 minutes by default and can be disabled.'],
+		['Job submission allowances', 'the receipt scope, a keyed address digest and a digest derived from the session token and tenant when present', 'allowance expires after 30 seconds for unused permits or 10 minutes for confirmed submissions. The next committed admission check or scheduled cleanup deletes the expired record. Cleanup runs every 30 minutes by default and can be disabled.'],
 		['Board storage and RPC allowances for connections without a session cookie', 'a keyed digest of the network address (shared by an IPv6 /64)', 'board allowances are released with their stored records; the RPC counter follows its normal 10-second window'],
 		['Shared RPC network allowance', 'a keyed digest of the network address (shared by an IPv6 /64)', 'the current 10-second request window'],
 		['Shared chat network allowances', 'a keyed digest of the network address (shared by an IPv6 /64)', 'room slots stay until their lease ends and bytes stay until the messages are removed'],
@@ -78,7 +78,8 @@
 		['The multiplayer headline', 'name', 'until someone posts a new one'],
 		['Shared control editor labels', 'display name', 'Top-K and News keep the latest editor label for up to 10 minutes in Redis. A flag keeps its editor label with its current value until another edit or the scheduled demo reset. Open tabs can retain the displayed label until their next update.'],
 		['Mood totals on the other replicas', 'your score', 'until the round ends, within a minute'],
-		['Erasure markers', 'a hash of your id; your id', 'the revocation stream until 10,000 later revocations; the webhook dead-letter marker 10 minutes']
+		['Session revocations (connections with a session cookie only)', 'a hash of your id', 'the revocation stream keeps roughly the last 10,000 revocations'],
+		['Webhook dead-letter marker', 'your id', '10 minutes']
 	]
 
 	/** @param {any} err @param {string} step */
@@ -273,9 +274,10 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">3. Forget me</h2>
 			<p class="text-sm opacity-70" data-testid="fg-consequence">
-				Forget me revokes this identity's session and asks every replica to close its tabs.
-				It erases data in all three scopes (no tenant, Acme and Globex). After the server
-				confirms erasure, this tab asks the browser to clear its session cookie.
+				With a session cookie, Forget me revokes this identity's session and asks every replica to close its tabs.
+				Without a cookie, only this connection belongs to the identity shown above.
+				In both cases, erasure covers all three scopes (no tenant, Acme and Globex).
+				After the server confirms erasure, this tab asks the browser to clear any matching session cookie.
 			</p>
 			<ul class="text-xs opacity-70 list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
 				<li>your trace log from step 1</li>
