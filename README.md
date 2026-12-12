@@ -282,9 +282,13 @@ For OS-level tuning (sysctl, ulimits, conntrack), see the [svelte-adapter-uws pr
 
 ### Prerequisites
 
-- Node.js 22.19+ (the highest direct-dependency floor, enforced by
-  `package.json` and exercised in CI)
-- Docker (for Postgres and Redis, or bring your own)
+- Node.js 22.19 or newer on the 22.x line, 24.x or 26.x. The native
+  uWebSockets.js addon ships binaries for Windows x64, macOS x64 and arm64,
+  and Linux x64 and arm64 with glibc 2.38 or newer. Use Debian 13 or Ubuntu
+  24.04, for example. Alpine Linux (musl) cannot run the app.
+- Docker for the local services, or your own PostgreSQL (tested on 17)
+  and Redis 7.4+ or Valkey 9.0+. Presence requires per-field expiry.
+  The [E2E tests](#e2e-tests) always require Docker.
 
 ### Install
 
@@ -1195,10 +1199,10 @@ HTTP and WebSocket admission use the adapter's client address. Configure `TRUSTE
 
 | Variable | Default | Description |
 |---|---|---|
-| `DATABASE_URL` | _(none)_ | Postgres connection string. When unset, uses in-memory store. |
+| `DATABASE_URL` | _(none)_ | PostgreSQL connection string (tested on 17). When unset, boards use an in-memory store. |
 | `DATABASE_POOL_MAX` | `10` | Maximum shared PostgreSQL connections per app process (4 replicas = at most 40). |
 | `DATABASE_CONNECT_TIMEOUT_MS` | `2000` | Bounded PostgreSQL connection wait. |
-| `REDIS_URL` | `redis://localhost:6379` | Redis for pub/sub, presence, cursors, and rate limiting. |
+| `REDIS_URL` | `redis://localhost:6379` | Redis 7.4+ or Valkey 9.0+ for sessions, pub/sub, presence, cursors and rate limiting. The local template uses port 6380. |
 | `REDIS_SESSION_TIMEOUT_MS` | `1000` | Per-operation identity-session budget before ephemeral fallback. |
 | `READINESS_TIMEOUT_MS` | `2500` | Per-dependency readiness budget. |
 | `ADMIN_TOKEN` | _(none)_ | Bearer token for the `/__realtime/*` admin plane (introspect, DLQ inspect + replay, lifeline metrics). Unset = every admin request is denied. |
