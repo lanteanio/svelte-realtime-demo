@@ -55,3 +55,16 @@
 | Presence, identity and cursors | The board roster shows its occupants. Each peer draws the other's pointer in board coordinates. A visitor can receive a remote cursor before moving their own. | [Presence and cursors](test/e2e/presence-cursors.spec.js) / [membership](test/e2e/board-presence.redis.spec.js) / [idle receiving peer](test/e2e/board.cluster.spec.js) |
 | Connection state and banners | The shell distinguishes disconnected, reconnecting and degraded service, and exposes background suspension in its status control. Rejoining a board restores scoped subscriptions and peer-visible updates. | [Shell states](src/routes/+layout.svelte) / [connection](test/e2e/websocket.spec.js) / [participation](test/e2e/board-participation.spec.js) / [recovery](test/e2e/resilience.spec.js) / [server restart](test/e2e/board-restart.spec.js) |
 | Identity and appearance | The same browser retains its visitor identity. Theme changes apply to the shell. Responsive controls and labels remain available on small screens. | [Identity and theme](test/e2e/identity-theme.spec.js) / [mobile](test/e2e/mobile.spec.js) / [accessible names](test/e2e/accessible-names.spec.js) / [touch targets](test/e2e/touch-targets.spec.js) |
+
+### Board traffic during sustained movement
+
+The [cursor session](test/e2e/board-cursors.spec.js) runs in the main browser suite. Two visitors alternate note edits and 15-second turns moving the pointer, then move together for 30 seconds. Both browsers check the note and roster across the handovers. The test samples painted arrow positions, checks that old positions clear and requires the original connections to survive.
+
+The `BOARD_TRAFFIC` log counts application WebSocket payloads in both directions after the initial snapshots and cursor negotiation. Counts include control traffic, notes and presence. They exclude transport headers and compression. Movement must stay binary. The final simultaneous window requires over five binary frames per second in each direction and scales the totals by 60 divided by the number of pointer steps per browser. This gives a 60 Hz input budget even when a busy browser delivers fewer steps.
+
+| Per browser | Frames per second | Payload per second |
+|---|---:|---:|
+| Sent | Under 64 | Under 2 KiB |
+| Received | Under 128 | Under 6 KiB |
+
+The browser coalesces moves to one position per repaint. The server groups pending positions by topic and clips them to each viewport. The visible set can include the sender's own position, which the overlay filters out. This keeps one shared update format for recipients with overlapping views. Two movers can land in separate flushes, so the receive budget allows two frames per step plus control traffic.

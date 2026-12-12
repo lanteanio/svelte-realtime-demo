@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Ops dashboard identifies the replica reporting its counters and explains background publication.
 - The [deployment guide](docs/deployment.md) covers image recovery, replica counts and custom environment files.
 - The [host guide](docs/operations.md) covers timed firewall rollback, backup restoration and maintenance checks.
+- The [board traffic check](FEATURE-QUALITY.md#board-traffic-during-sustained-movement) exercises shared edits, presence and cursor delivery for three minutes.
 
 ### Changed
 
