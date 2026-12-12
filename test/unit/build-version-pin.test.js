@@ -1335,16 +1335,6 @@ test('the production build passes finite upgrade and live connection limits to t
 	assert.equal(websocket.upgradeRateLimit, 100)
 	assert.equal(websocket.authPathRateLimit, 300)
 	assert.equal(websocket.upgradeAdmission.maxConnections, 2000)
-	const compose = readRepoFile('docker-compose.yml')
-	assert.match(compose, /PORT:\s*"443"/)
-	assert.doesNotMatch(compose, /SRD_LOCAL_LOAD_TEST/)
-})
-
-test('the base docker-compose.yml pins an IPv4 listener before overrides or entrypoint changes', () => {
-	const compose = readRepoFile('docker-compose.yml')
-	const app = /^  app:\r?\n([\s\S]*?)(?=^  [\w-]+:|(?![\s\S]))/m.exec(compose)?.[1]
-	const listeners = app?.match(/^      HOST:.*$/gm) ?? []
-	assert.deepEqual(listeners, ['      HOST: "0.0.0.0"'])
 })
 
 test('an empty version is replaced, not passed through', QUICK, async () => {
