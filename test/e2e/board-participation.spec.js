@@ -3,10 +3,15 @@ import { boardCanvas, createFreshBoard, expectOnline } from './board-helpers.js'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
 import { frameEvents } from './wire-frames.js'
 
+const clientEntry = import.meta.resolve('svelte-adapter-uws/client')
+const { parseBinaryFrame } = await import(new URL('./runtime/wire.js', clientEntry).href)
+const { CURSOR_MOVE_INGRESS_KIND, decodeCursorMove } = await import(new URL('./plugins/cursor/codec.js', clientEntry).href)
+
 async function observeConnections(page) {
 	const connections = []
 	await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 		const server = socket.connectToServer()
+		const cursorTopics = new Map()
 		const record = { sequence: 0, requests: [], replies: [], pluginFrames: [], legacy: [], held: [], holdReply: false, rejectNext: false, rejections: 0, release: () => {}, close: () => {
 			socket.close({ code: 1012, reason: 'test reconnect' })
 			server.close()
@@ -30,8 +35,21 @@ async function observeConnections(page) {
 		function isReply(value) { return value.ok === true && record.requests.some((request) => request.id === value.id) }
 		function read(payload, direction) {
 			const sequence = ++record.sequence
+			// A replacement connection can bind the existing topic before
+			// the first pointer move. Count the move, never the binding.
+			if (direction === 'out' && Buffer.isBuffer(payload)) {
+				const frame = parseBinaryFrame(payload)
+				if (!frame || !cursorTopics.has(frame.topicId)) return
+				const data = decodeCursorMove(frame.payload, frame.schemaVersion)
+				if (data) record.pluginFrames.push({ type: 'cursor', topic: cursorTopics.get(frame.topicId), data, sequence })
+				return
+			}
 			for (const value of decode(payload)) {
 				if (direction === 'out') {
+					if (value.type === 'ingress-bind') {
+						if (value.kind === CURSOR_MOVE_INGRESS_KIND) cursorTopics.set(value.id, value.target.topic)
+						else cursorTopics.delete(value.id)
+					}
 					if (value.rpc === 'boards/cursors/participateBoard') record.requests.push({ ...value, sequence, at: Date.now() })
 					if (['boards/cursors/joinBoard', 'boards/cursors/leaveBoard'].includes(value.rpc)) record.legacy.push(value.rpc)
 					if (['cursor', 'cursor-snapshot', 'cursor-viewport', 'presence-snapshot'].includes(value.type)) record.pluginFrames.push({ ...value, sequence })
