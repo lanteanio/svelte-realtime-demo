@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { createAggregateGenerationStore } from 'svelte-adapter-uws-extensions/redis/aggregate-generations'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
+import { TOPICS } from '../../src/lib/server/topics.js'
 import {
 	auditTraces,
 	displayedIdentity,
@@ -28,6 +30,40 @@ async function sameIdentityOnTwoReplicas(browser) {
 }
 
 test.describe('cluster: /demos/forget', () => {
+	test('erasures on alternating replicas each advance both privacy windows by one shared generation', async ({ browser }) => {
+		test.skip(process.env.LOCAL_E2E !== '1', 'reads the local harness Redis')
+		const url = process.env.REDIS_URL
+		if (!url || new URL(url).hostname !== '127.0.0.1') throw new Error('expected the local harness Redis')
+		const client = createRedisClient({ url, autoShutdown: false })
+		const store = createAggregateGenerationStore(client, { namespace: 'svelte-realtime-demo' })
+		async function generation() {
+			const [raw, protectedMark] = await Promise.all([
+				store.readGeneration(TOPICS.demoPrivacyAggRaw),
+				store.readGeneration(TOPICS.demoPrivacyAggPrivate)
+			])
+			expect(protectedMark).toEqual(raw)
+			return BigInt(raw.sequence)
+		}
+		try {
+			let previous = await generation()
+			for (const side of ['a', 'b', 'a']) {
+				const pair = await sameIdentityOnTwoReplicas(browser)
+				try {
+					await forget(pair[side], 0)
+					await expectSessionEnded(pair[side === 'a' ? 'b' : 'a'], 'This identity was erased in another tab')
+					const current = await generation()
+					expect(current).toBe(previous + 1n)
+					previous = current
+				} finally {
+					await pair.context.close()
+				}
+			}
+		} finally {
+			store.destroy()
+			await client.quit()
+		}
+	})
+
 	test('app traces converge across replicas; erasure on B ends the session on A as well', async ({ browser }) => {
 		const pair = await sameIdentityOnTwoReplicas(browser)
 		try {

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cluster tests verify that erasures on alternating replicas advance the shared generation for both privacy windows exactly once.
 - The optional [hour-long board check](docs/testing.md#observing-a-board-for-an-hour) measures browser performance across backgrounding and reconnects.
 - The [demo gallery](docs/gallery.md) links to examples of shared editing, orders, jobs, presence, replay and privacy.
 - The Jobs demo recovers a submission receipt after a lost response and keeps it for ten minutes.
