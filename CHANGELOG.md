@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser tests verify that client-side navigation reuses the socket and that the server releases sockets from replaced documents.
 - The README starts with a two-tab example and local setup. Separate guides cover deployment, recovery, configuration, limits, and testing.
 - The phone color picker gives each swatch its own column so adjacent buttons cannot cover one another.
 - Linux browser tests fill the descriptor table of a production worker and verify that pressure readings recover on the same instance.

@@ -296,91 +296,63 @@ test.describe('WebSocket Connection', () => {
 		await expect(page.locator('.text-success').first()).toBeVisible();
 	});
 
-	test('only ONE WebSocket connection per session (no leaks)', async ({ page }) => {
-		const wsConnections = [];
-
-		page.on('websocket', (ws) => {
-			if (!isAppWebSocket(ws)) return;
-			const entry = { url: ws.url(), openedAt: Date.now(), closed: false };
-			wsConnections.push(entry);
-			ws.on('close', () => {
-				entry.closed = true;
-			});
-		});
-
-		// Navigate to home
-		await page.goto('/');
-		await page.waitForTimeout(2000);
-		const afterHome = wsConnections.length;
-		console.log(`\n=== WS CONNECTION AUDIT ===`);
-		console.log(`After home page load: ${afterHome} connection(s)`);
-		expect(afterHome).toBe(1);
-
-		// Navigate to a board
-		const boardUrl = await createBoard(page, `WS Audit ${Date.now()}`);
+	async function openBoardFromHome(page, name) {
+		await waitForWS(page);
+		await page.getByPlaceholder('New board name...').fill(name);
+		await page.getByRole('button', { name: 'Create' }).click();
+		await page.waitForURL(/\/board\//, { timeout: 15_000 });
 		await waitForBoardReady(page);
-		await page.waitForTimeout(2000);
-		const afterBoard = wsConnections.filter((c) => !c.closed).length;
-		console.log(`After board navigation: ${wsConnections.length} total, ${afterBoard} open`);
+	}
 
-		// A replaced document's close handshake can complete after the new one opens.
-		await expect.poll(() => wsConnections.filter((c) => !c.closed).length, { timeout: 15000 }).toBeLessThanOrEqual(1);
-
-		// Navigate back to home
+	test('client-side navigation between boards reuses one live socket', async ({ page }) => {
+		const sockets = [];
+		page.on('websocket', ws => { if (isAppWebSocket(ws)) sockets.push(ws); });
 		await page.goto('/');
-		await page.waitForTimeout(2000);
-		const afterReturn = wsConnections.filter((c) => !c.closed).length;
-		console.log(`After return to home: ${wsConnections.length} total, ${afterReturn} open`);
-		await expect.poll(() => wsConnections.filter((c) => !c.closed).length, { timeout: 15000 }).toBeLessThanOrEqual(1);
-
-		// Refresh the page
-		await page.reload();
-		await page.waitForTimeout(2000);
-		const afterRefresh = wsConnections.filter((c) => !c.closed).length;
-		console.log(`After page refresh: ${wsConnections.length} total, ${afterRefresh} open`);
-		await expect.poll(() => wsConnections.filter((c) => !c.closed).length, { timeout: 15000 }).toBeLessThanOrEqual(1);
-
-		console.log(`\nAll WS connections:`);
-		wsConnections.forEach((c, i) => {
-			console.log(`  ${i + 1}. ${c.closed ? 'CLOSED' : 'OPEN '} - opened at +${c.openedAt - wsConnections[0].openedAt}ms`);
-		});
+		await waitForWS(page);
+		expect(sockets).toHaveLength(1);
+		for (let i = 0; i < 3; i++) {
+			await openBoardFromHome(page, 'SPA ' + i + ' ' + Date.now());
+			await page.getByRole('link', { name: 'Svelte Realtime Demo', exact: true }).click();
+			await expect(page.getByPlaceholder('New board name...')).toBeVisible();
+			await waitForWS(page);
+			expect(sockets).toHaveLength(1);
+			expect(sockets[0].isClosed()).toBe(false);
+		}
 	});
 
-	test('navigating between multiple boards does not leak connections', async ({ page }) => {
-		const wsConnections = [];
-
-		page.on('websocket', (ws) => {
-			if (!isAppWebSocket(ws)) return;
-			const entry = { url: ws.url(), closed: false };
-			wsConnections.push(entry);
-			ws.on('close', () => {
-				entry.closed = true;
+	test('replacing a document and reloading do not leak connections', async ({ page, request, baseURL }) => {
+		// Chromium can detach the old document without forwarding its close
+		// event to Playwright. Count real closes on the single local worker.
+		test.skip(process.env.LOCAL_E2E !== '1', 'requires an exclusive worker and its close histogram');
+		expect(new URL(baseURL).hostname).toBe('127.0.0.1');
+		async function closes() {
+			const res = await request.get('/metrics', {
+				headers: { 'x-scrape-token': process.env.METRICS_SCRAPE_TOKEN },
+				maxRedirects: 0
 			});
-		});
-
-		await page.goto('/');
-		await page.waitForTimeout(1500);
-
-		// Create and visit 3 different boards
-		for (let i = 0; i < 3; i++) {
-			await page.goto('/');
-			await waitForWS(page);
-			await page.getByPlaceholder('New board name...').fill(`Leak Test ${i} ${Date.now()}`);
-			await page.getByRole('button', { name: 'Create' }).click();
-			await page.waitForURL(/\/board\//, { timeout: 15000 });
-			await waitForBoardReady(page);
-			await page.waitForTimeout(1500);
+			expect(res.ok()).toBe(true);
+			const count = (await res.text()).match(/^ws_connection_duration_seconds_count (\d+)$/m);
+			return Number(count?.[1] ?? 0);
 		}
 
-		const openCount = wsConnections.filter((c) => !c.closed).length;
-		console.log(`\nAfter visiting 3 boards: ${wsConnections.length} total WS, ${openCount} still open`);
-
-		// Wait for replaced documents to finish their close handshakes.
-		await expect.poll(() => wsConnections.filter((c) => !c.closed).length, { timeout: 15000 }).toBeLessThanOrEqual(1);
-
-		// Total connections should be reasonable (1 original + maybe reconnects on nav)
-		// but definitely not 3x or more
-		console.log(`Total WS connections created: ${wsConnections.length}`);
+		const before = await closes();
+		let opened = 0;
+		page.on('websocket', ws => { if (isAppWebSocket(ws)) opened++; });
+		await page.goto('/');
+		await waitForWS(page);
+		expect(opened).toBe(1);
+		for (let i = 0; i < 3; i++) {
+			await page.goto('/');
+			await openBoardFromHome(page, 'Navigation ' + i + ' ' + Date.now());
+			expect(opened).toBe(i + 2);
+			await expect.poll(closes).toBe(before + opened - 1);
+		}
+		await page.reload();
+		await waitForBoardReady(page);
+		expect(opened).toBe(5);
+		await expect.poll(closes).toBe(before + opened - 1);
+		await page.close();
+		await expect.poll(closes).toBe(before + opened);
 	});
 
 	test('a bundle that arrives and never runs is told apart from one that never arrived', async ({ page }) => {
