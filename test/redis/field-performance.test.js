@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { redisTime } from '../helpers/redis-clock.js'
 import { readFieldPerformanceDay, recordFieldPerformanceSample, fieldPerformanceAdmission } from '../../src/lib/server/field-performance.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
@@ -96,20 +97,20 @@ test('minute and UTC-day refusals report their actual reset and retain existing 
 	const input = sample(2500, 200, 0.1)
 	await replicaA.set(dayKey, '19998')
 	await replicaA.set(minuteKey, '119')
-	const before = Date.now()
+	const before = await redisTime(replicaA)
 	assert.deepEqual(await fieldPerformanceAdmission(replicaB, input, now), { admitted: true })
-	const second = (await replicaA.time())[0]
+	const after = await redisTime(replicaA)
 	assert.equal(Number(await replicaA.call('EXPIRETIME', segmentKey)), start / 1000 + 32 * 86400)
 	assert.equal(Number(await replicaA.call('EXPIRETIME', dayKey)), start / 1000 + 2 * 86400)
-	const minuteExpiry = Number(await replicaA.call('EXPIRETIME', minuteKey))
-	assert.ok(minuteExpiry >= Math.floor(before / 1000) + 120 && minuteExpiry <= Number(second) + 121)
+	const minuteExpiry = await replicaA.pexpiretime(minuteKey)
+	assert.ok(minuteExpiry >= Math.min(before, after) + 120000 && minuteExpiry <= Math.max(before, after) + 120000)
 	const minute = await fieldPerformanceAdmission(replicaA, input, now)
 	assert.deepEqual(minute, { admitted: false, budget: 'minute', retryAfter: 45 })
 	await replicaA.set(dayKey, '20000', 'KEEPTTL')
 	assert.deepEqual(await fieldPerformanceAdmission(replicaB, input, now),
 		{ admitted: false, budget: 'day', retryAfter: 14 * 3600 - 15 })
 	assert.equal(await replicaA.hget(segmentKey, 'navigationCount'), '1')
-	assert.equal(Number(await replicaA.call('EXPIRETIME', minuteKey)), minuteExpiry)
+	assert.equal(await replicaA.pexpiretime(minuteKey), minuteExpiry)
 	assert.equal(await replicaA.get(minuteKey), '120')
 })
 
