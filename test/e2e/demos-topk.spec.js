@@ -281,7 +281,7 @@ test.describe('/demos/topk', () => {
 
 			const lowGrowth = await growthAt(5)
 			const highGrowth = await growthAt(25)
-			// Lifetime never resets. Seven ticks at 5 and at 25 events each leave
+			// This worker stays up throughout the test. Seven ticks at 5 and at 25 events each leave
 			// only cron phase between the two samples, so a 5x input clears this
 			// included 3x boundary with whole ticks to spare.
 			expect(lowGrowth).toBeGreaterThanOrEqual(25)

@@ -132,7 +132,7 @@
 	const TRENDING_PANELS = [
 		{ key: 'last30s',    title: 'Trending now',  subtitle: 'sliding 30s, 3s hops', testid: 'lb-news-last30s' },
 		{ key: 'thisMinute', title: 'This minute',   subtitle: 'tumbling per-minute',  testid: 'lb-news-thisMinute' },
-		{ key: 'lifetime',   title: 'All-time',      subtitle: 'never resets',         testid: 'lb-news-lifetime' }
+		{ key: 'lifetime',   title: 'Lifetime',      subtitle: 'since this worker started',         testid: 'lb-news-lifetime' }
 	]
 </script>
 

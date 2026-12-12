@@ -103,7 +103,7 @@
 			One firehose, four leaderboards. Sliding (10s and 1min), tumbling (per-minute), and lifetime,
 			all declared in a single <code>live.aggregate(&#123; windows &#125;)</code> block. Crank
 			the speed slider; watch sliding twitch while the minute window resets sharply on the boundary
-			and lifetime drifts up.
+			and lifetime counts reflect the reporting worker.
 		</p>
 	</header>
 
@@ -162,7 +162,7 @@
 			{ key: 'last10s',    title: 'Last 10 seconds',  subtitle: 'sliding window, 1s hops',  data: last10s,    testid: 'lb-last10s' },
 			{ key: 'last1min',   title: 'Last minute',      subtitle: 'sliding window, 5s hops',  data: last1min,   testid: 'lb-last1min' },
 			{ key: 'thisMinute', title: 'This minute',      subtitle: 'tumbling, resets each min', data: thisMinute, testid: 'lb-thisMinute' },
-			{ key: 'lifetime',   title: 'Lifetime',         subtitle: 'never resets',             data: lifetime,   testid: 'lb-lifetime' }
+			{ key: 'lifetime',   title: 'Lifetime',         subtitle: 'since this worker started',             data: lifetime,   testid: 'lb-lifetime' }
 		] as panel (panel.key)}
 			<!-- data-events: every item's count, not only the five shown. -->
 			<div
@@ -214,7 +214,7 @@
 			Sliding windows partition state into hop buckets (10 buckets of 1s for last10s, 12 of 5s for last1min).
 			Each <code>reduce</code> writes into the current bucket; on each slide tick the oldest drops and a new
 			one starts. The <code>combineCounts</code> built-in merges per-bucket states into the full window state
-			at compute time. Tumbling resets at the wall-clock boundary; lifetime never resets.
+			at compute time. Tumbling resets at the wall-clock boundary. Lifetime counts start over when a worker restarts.
 		</p>
 		<p>
 			With speed=0 the firehose stops publishing; sliding decays over its window length while lifetime stays.
