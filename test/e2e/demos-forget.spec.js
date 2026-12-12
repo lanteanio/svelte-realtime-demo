@@ -29,12 +29,14 @@ test.describe('/demos/forget', () => {
 		await expect(page.getByText('erases you', { exact: false })).toBeVisible()
 		await expect(page.getByTestId('fg-consequence')).toContainText("revokes this identity's session")
 		await expect(page.getByTestId('fg-consequence')).toContainText('all three scopes (no tenant, Acme and Globex)')
+		await expect(page.getByTestId('fg-consequence')).toContainText('Other replicas can retain in-memory data.')
+		await expect(page.getByTestId('fg-consequence')).toContainText('There is no background retry.')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('your trace log from step 1')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('your submitted jobs and durable submission receipts from /demos/jobs')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('what the framework stores about you')
 		await expect(page.getByTestId('fg-erased-list')).toContainText('for connections with a session cookie, your board storage ownership stamps, your link to retained chat storage reservations, and your RPC rate-limit counter')
 		const prompt = await dismissConfirmation(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
-		expect(prompt).toBe("End this connection, revoke any matching session and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")
+		expect(prompt).toBe("End this connection, revoke any matching session and erase this identity's traces, listed account records, and framework state in every scope on this replica? Other replicas can retain in-memory data. This cannot be undone. See What stays, and for how long for retained data.")
 		await expect(page.getByTestId('fg-session-ended')).toHaveCount(0)
 		await expect(page.getByTestId('fg-forget')).toBeEnabled()
 		await page.getByTestId('fg-kept').locator('summary').click()
@@ -93,7 +95,7 @@ test.describe('/demos/forget', () => {
 		expect(result.counts.appDemoLog).toBe(3)
 		expect(result.rowsAffected).toBeGreaterThanOrEqual(3)
 		await expect(page.getByTestId('fg-traces-result')).toHaveCount(0)
-		await expectSessionEnded(page, 'Your session ended. Erasure finished for this identity.')
+		await expectSessionEnded(page, 'Your session ended. This replica confirmed its own changes and the shared storage updates.')
 		await expect(page.getByTestId('fg-session-ended')).toHaveAttribute('data-cookie-expired', 'true')
 		expect((await context.cookies()).filter((cookie) => cookie.name === 'identity')).toEqual([])
 
@@ -118,7 +120,7 @@ test.describe('/demos/forget', () => {
 			await auditTraces(page, 3)
 
 			await forget(page, 3)
-			await expectSessionEnded(other, 'This identity was erased in another tab')
+			await expectSessionEnded(other, 'Your session ended in another tab. Check that tab for the erasure result.')
 		} finally {
 			await other.close()
 		}

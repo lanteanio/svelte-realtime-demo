@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Forget me now tells visitors which records the serving replica can confirm and when a retry needs the same connection. Other tabs report session closure without claiming erasure succeeded.
 - Coupon badges and pool counts reflect resets even if the pool subscription was interrupted.
 - Rearranging up to 384 notes saves pending drags and sends one position update per scope. Reload older tabs when prompted for protocol version 2.
 - The initial gallery count and bidder list include new arrivals even when a previous visitor is still leaving.

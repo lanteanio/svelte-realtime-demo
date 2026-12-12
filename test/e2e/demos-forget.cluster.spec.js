@@ -50,7 +50,7 @@ test.describe('cluster: /demos/forget', () => {
 				const pair = await sameIdentityOnTwoReplicas(browser)
 				try {
 					await forget(pair[side], 0)
-					await expectSessionEnded(pair[side === 'a' ? 'b' : 'a'], 'This identity was erased in another tab')
+					await expectSessionEnded(pair[side === 'a' ? 'b' : 'a'], 'Your session ended in another tab. Check that tab for the erasure result.')
 					const current = await generation()
 					expect(current).toBe(previous + 1n)
 					previous = current
@@ -79,7 +79,7 @@ test.describe('cluster: /demos/forget', () => {
 			expect(result.counts.appDemoLog).toBe(6)
 			expect(result.counts.push + result.counts.presence + result.counts.durable).toBeGreaterThan(0)
 			// A's socket lives on the other replica; the revocation reaches it there.
-			await expectSessionEnded(pair.a, 'This identity was erased in another tab')
+			await expectSessionEnded(pair.a, 'Your session ended in another tab. Check that tab for the erasure result.')
 
 			await pair.a.getByTestId('fg-reload').click()
 			await waitForWS(pair.a)
@@ -109,7 +109,7 @@ test.describe('cluster: /demos/forget', () => {
 			expect((await draftKeys()).length).toBeGreaterThan(0)
 
 			await forget(pair.b, 6)
-			await expectSessionEnded(pair.a, 'This identity was erased in another tab')
+			await expectSessionEnded(pair.a, 'Your session ended in another tab. Check that tab for the erasure result.')
 			expect(await draftKeys()).toEqual([])
 		} finally {
 			await pair.context.close()

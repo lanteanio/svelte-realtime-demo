@@ -123,7 +123,7 @@
 
 	async function handleForget() {
 		if (busyForget || !me || identityChanged) return
-		if (!await confirmDestructive("End this connection, revoke any matching session and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.", { personal: true, label: 'Forget me' })) return
+		if (!await confirmDestructive("End this connection, revoke any matching session and erase this identity's traces, listed account records, and framework state in every scope on this replica? Other replicas can retain in-memory data. This cannot be undone. See What stays, and for how long for retained data.", { personal: true, label: 'Forget me' })) return
 		if (identityChanged) return
 		busyForget = true
 		lastError = ''
@@ -279,7 +279,10 @@
 				With a session cookie, Forget me revokes this identity's session and asks every replica to close its tabs.
 				Without a cookie, only this connection belongs to the identity shown above.
 				In both cases, erasure covers all three scopes (no tenant, Acme and Globex).
-				After the server confirms erasure, this tab asks the browser to clear any matching session cookie.
+				This request covers the listed records in shared storage and in memory on this replica.
+				Other replicas can retain in-memory data. If a step fails, keep this connection open to retry.
+				Closing it can leave work unfinished. There is no background retry.
+				After a successful response, this tab asks the browser to clear any matching session cookie.
 			</p>
 			<ul class="text-xs text-muted list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
 				<li>your trace log from step 1</li>
@@ -320,7 +323,7 @@
 			{#if forgetResult}
 				<div class="space-y-2" data-testid="fg-forget-result" data-at={forgetResult.at}>
 					<p class="text-sm font-mono">
-						ok: <strong data-testid="fg-forget-ok">{String(forgetResult.ok)}</strong>
+						Confirmed by this replica <strong data-testid="fg-forget-ok">{String(forgetResult.ok)}</strong>
 						{#if forgetResult.at}at <span data-testid="fg-forget-at">{new Date(forgetResult.at).toLocaleTimeString()}</span>{/if},
 						rows affected: <strong data-testid="fg-forget-rows">{forgetResult.rowsAffected}</strong>
 					</p>
@@ -357,7 +360,7 @@
 					<p>
 						Not finished. Still to erase:
 						<span data-testid="fg-incomplete-left">{[...incomplete.left.app, ...incomplete.left.scopes.map((scope) => `framework state for ${scopeLabel(scope.tenantId)}`)].join(', ')}</span>.
-						{#if !identityChanged}Press Forget me again to finish.{/if}
+						{#if !identityChanged}Press Forget me again on this connection to retry.{/if}
 					</p>
 					<p data-testid="fg-incomplete-erased">
 						Already erased:
@@ -368,7 +371,7 @@
 			{#if sessionEnded}
 				<div class="alert alert-info text-sm" role="status" data-testid="fg-session-ended" data-cookie-expired={cookieExpired === null ? '' : String(cookieExpired)}>
 					<span>
-						{erasedHere ? 'Your session ended. Erasure finished for this identity.' : 'This identity was erased in another tab, so its session ended here too.'}
+						{erasedHere ? 'Your session ended. This replica confirmed its own changes and the shared storage updates.' : 'Your session ended in another tab. Check that tab for the erasure result.'}
 					{#if cookieExpired === false}<span data-testid="fg-cookie-unconfirmed">The browser did not confirm clearing the session cookie.</span>{/if}
 						Reload to continue as a new visitor.
 					</span>
