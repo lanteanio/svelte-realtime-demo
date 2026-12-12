@@ -238,6 +238,9 @@ test.describe('cluster: /demos/from-seq', () => {
 
 		const context = await browser.newContext({ baseURL: target.origin })
 		const page = await context.newPage()
+		// The public copy has the same sequence. Leave the tenant topic
+		// without a subscriber throughout the pause, including on the leader.
+		const witness = await browser.newPage({ baseURL: target.origin })
 		// Ticks on the tenant's own wire topic: without them the visitor would be
 		// watching the unscoped ticker and the resume below would prove nothing.
 		let ticks = 0
@@ -251,6 +254,7 @@ test.describe('cluster: /demos/from-seq', () => {
 			}
 		}))
 		try {
+			await openAt(witness, target.origin)
 			await page.goto(`${target.origin}/demos/tenants`)
 			await waitForWsConfirmed(page)
 			await switchTenant(page, 'acme')
@@ -260,14 +264,20 @@ test.describe('cluster: /demos/from-seq', () => {
 			await page.getByTestId('toggle-subscribe').click()
 			await expect(page.getByTestId('status')).toContainText('paused')
 			const frozen = await rows(page)
-			await page.waitForTimeout(3_200)
+			// A timer alone cannot prove there was a gap. A backwards wall
+			// clock step can delay cron even as the browser's timer advances.
+			await expect.poll(async () => (await rows(witness))[0]?.seq, { timeout: 8_000 })
+				.toBeGreaterThanOrEqual(frozen[0].seq + 3)
 			expect(await rows(page)).toEqual(frozen)
 			await page.getByTestId('toggle-subscribe').click()
 			await expect(page.getByTestId('replay-banner')).toBeVisible({ timeout: 4_000 })
 			await expect.poll(() => readCount(page, 'tier-replay'), { timeout: 4_000 }).toBeGreaterThanOrEqual(2)
+			for (const seq of [frozen[0].seq + 1, frozen[0].seq + 2]) {
+				await expect(page.getByTestId('event-tier-evt-' + seq)).toHaveText('replay')
+			}
 			assertIntegrity(await rows(page))
 		} finally {
-			await context.close()
+			await Promise.allSettled([context.close(), witness.close()])
 		}
 		const after = await readReplica(browser, target.origin)
 		expect(after.leader, 'the cron lease stayed off the visitor replica').toBe(leader)

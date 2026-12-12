@@ -289,8 +289,12 @@ export async function expectFirehoseAsleep(bus, { drainMs = 12_000, windowMs = 8
 	expect(bus.read() - from, `${message}: events published during ${windowMs}ms with no observer`).toBe(0)
 }
 
-// Resolve shortly after the next wall-clock minute boundary.
+// The windows follow wall time. A timer can finish before the boundary
+// if the host clock steps back while the page is closed.
 export async function waitPastNextMinute(marginMs = 2_000) {
 	const now = Date.now()
-	await new Promise((resolve) => setTimeout(resolve, 60_000 - (now % 60_000) + marginMs))
+	const target = now + 60_000 - (now % 60_000) + marginMs
+	for (let remaining = target - now; remaining > 0; remaining = target - Date.now()) {
+		await new Promise(resolve => setTimeout(resolve, remaining))
+	}
 }

@@ -49,8 +49,10 @@ test('four replicas explicitly remove and reacquire the same visitors as interes
 			await visitor.page.getByTestId('arena-spectate-toggle').check()
 			visitor.spot = await location(visitor.page, 'visitor')
 		}
-		for (let i = 0; i < visitors.length; i++) {
-			const observer = visitors[i]
+		// All visitors are stationary in spectate mode. Each camera changes
+		// only its own interest area. Move them together so every replica
+		// exercises culling while its peers are changing their views too.
+		await Promise.all(visitors.map(async (observer, i) => {
 			const target = visitors[(i + 1) % visitors.length]
 			await panTo(observer.page, target.spot)
 			await expect.poll(() => observer.wire.updates.get(target.wire.ownKey) ?? 0, { message: 'peer must enter ongoing interest delivery before leaving it' }).toBeGreaterThan(0)
@@ -89,7 +91,7 @@ test('four replicas explicitly remove and reacquire the same visitors as interes
 			}, { message: 'traversed NPCs must not accumulate toward the full 150-entity catalog', timeout: 5_000 }).toBeLessThan(80)
 			expect(observer.wire.decodeErrors, 'every mapped smooth binary frame must decode').toBe(0)
 			console.log(`arena interest exit/re-entry verified: ${observer.origin}, 3 laps; join snapshot ${observer.wire.snapshotSize}, settled received ${settledCount}`)
-		}
+		}))
 		for (const { wire } of visitors) expect(wire.decodeErrors, 'all observer decoders remain synchronized').toBe(0)
 	} finally {
 		await Promise.allSettled(contexts.map((context) => context.close()))

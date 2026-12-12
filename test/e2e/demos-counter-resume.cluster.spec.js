@@ -44,10 +44,14 @@ test.describe('cluster: /demos/counter-resume cross-replica', () => {
 
 			const WINDOW_MS = 8_000
 			const start = await counterValue(page)
+			const wallStart = Date.now()
+			const started = performance.now()
 			await page.waitForTimeout(WINDOW_MS)
 			const end = await counterValue(page)
 			const delta = end - start
-			console.log(`[counter-resume singleton diag] delta=${delta} over ${WINDOW_MS}ms (start=${start} end=${end}) -- 1x cron ~= 8, 2x ~= 16`)
+			const elapsed = Math.round(performance.now() - started)
+			const wall = Date.now() - wallStart
+			console.log(`[counter-resume singleton diag] delta=${delta} over ${elapsed}ms (wall=${wall}ms start=${start} end=${end}) -- 1x cron ~= 8, 2x ~= 16`)
 
 			// One leader across the cluster ticking at 1Hz advances ~8 in 8s. If
 			// leader election were broken and BOTH replicas ran the cron the global
