@@ -253,9 +253,9 @@ test.describe('/demos/counter-resume', () => {
 		}
 	})
 
-	test('a reset merged into the next tick is recorded once, even if its own frame arrives late', async ({ browser, page }) => {
+	for (const resets of [1, 2]) test('the ledger records each reset once when the next tick arrives first (resets: ' + resets + ')', async ({ browser, page }) => {
 		const writer = await browser.newPage()
-		let delayed
+		const delayed = []
 		let subsequent = false
 		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
 			const server = socket.connectToServer()
@@ -264,10 +264,11 @@ test.describe('/demos/counter-resume', () => {
 					const event = JSON.parse(frame)
 					if (event.topic === 'demos:counter:tick' && event.event === 'set') {
 						if (event.data?.value === 0) {
-							delayed = () => socket.send(frame)
+							delayed.push(() => socket.send(frame))
 							return
 						}
-						if (delayed) subsequent = true
+						if (delayed.length > 0 && delayed.length < resets) return
+						if (delayed.length === resets) subsequent = true
 					}
 				}
 				socket.send(frame)
@@ -279,19 +280,70 @@ test.describe('/demos/counter-resume', () => {
 			const previous = await counterValue(page)
 			const zeros = page.locator('[data-testid="ledger-row"][data-value="0"]')
 			const before = await zeros.count()
-			await confirmAndClick(writer.getByTestId('reset-button'))
+			for (let n = 1; n <= resets; n++) {
+				await confirmAndClick(writer.getByTestId('reset-button'))
+				await expect.poll(() => delayed.length).toBe(n)
+			}
 			await expect.poll(() => subsequent).toBe(true)
 			await expect.poll(() => counterValue(page)).toBeLessThan(previous)
-			await expect(zeros).toHaveCount(before + 1)
+			await expect(zeros).toHaveCount(before + resets)
 			const current = await counterValue(page)
 			expect(current).toBeGreaterThan(0)
-			delayed()
+			for (const deliver of delayed) deliver()
 			await expect.poll(() => counterValue(page)).toBeGreaterThan(current)
-			await expect(zeros).toHaveCount(before + 1)
+			await expect(zeros).toHaveCount(before + resets)
 			expect(await ledgerValues(page)).toContain(previous)
 		} finally {
 			await writer.close()
 		}
+	})
+
+	test('a late reset reply preserves newer ticks and a lost confirmation preserves local history', async ({ page }) => {
+		let pending, release
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(raw => {
+				let frame
+				try { frame = JSON.parse(String(raw)) } catch { /* forward other frames */ }
+				if (frame?.rpc === 'demos/counter-resume/reset') pending = frame.id
+				server.send(raw)
+			})
+			server.onMessage(raw => {
+				let frame
+				try { frame = JSON.parse(String(raw)) } catch { /* forward other frames */ }
+				if (pending && frame?.topic === '__rpc' && frame.event === pending) {
+					release = success => socket.send(success ? raw : JSON.stringify({
+						...frame, data: { ok: false, code: 'UNAVAILABLE', error: 'Confirmation unavailable' }
+					}))
+					return
+				}
+				socket.send(raw)
+			})
+		})
+		await open(page)
+		await expect.poll(() => counterValue(page)).toBeGreaterThan(4)
+		const button = page.getByTestId('reset-button')
+		const before = await counterValue(page)
+		await confirmAndClick(button)
+		await expect.poll(() => Boolean(release)).toBe(true)
+		await expect(button).toBeDisabled()
+		await expect.poll(() => ledgerValues(page)).toContain(0)
+		await expect.poll(() => counterValue(page)).toBeGreaterThan(0)
+		const first = await counterValue(page)
+		release(true)
+		await expect(button).toBeEnabled()
+		const retained = await ledgerValues(page)
+		expect(retained).toContain(first)
+		expect(retained).not.toContain(before)
+		release = null
+		await expect.poll(() => counterValue(page)).toBeGreaterThan(3)
+		const prior = await counterValue(page)
+		await confirmAndClick(button)
+		await expect.poll(() => Boolean(release)).toBe(true)
+		release(false)
+		await expect(page.getByRole('alert')).toContainText('could not confirm')
+		await expect(button).toBeEnabled()
+		expect(await ledgerValues(page)).toContain(prior)
 	})
 
 	test('reset changes the shared counter but clears only the local ledger', async ({ browser }) => {

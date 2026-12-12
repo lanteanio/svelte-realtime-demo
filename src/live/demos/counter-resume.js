@@ -41,8 +41,14 @@ const RESET = `
 	return {0, n}
 `
 
-function snapshot([value, generation]) {
-	return { value: Number(value), generation: Number(generation) }
+/** @param {unknown} reply */
+function snapshot(reply) {
+	if (!Array.isArray(reply) || reply.length !== 2) throw new Error('Missing counter snapshot')
+	const [value, generation] = reply.map(Number)
+	if (!Number.isSafeInteger(value) || value < 0 || !Number.isSafeInteger(generation) || generation < 0) {
+		throw new Error('Invalid counter snapshot')
+	}
+	return { value, generation }
 }
 
 /**

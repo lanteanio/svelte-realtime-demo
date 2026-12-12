@@ -63,13 +63,19 @@
 		if (prev && (generation < prev.generation ||
 			(generation === prev.generation && value <= prev.value))) return
 		const ts = Date.now()
-		const reset = prev && generation !== prev.generation
+		const changed = prev && generation !== prev.generation
+		const base = changed ? 0 : prev?.value ?? value
 		const rows = []
-		if (reset && value > 0) {
-			rows.push({ id: ledgerSeq++, ts, value: 0, generation, gap: 0, reset: true })
+		if (value > 0 || !changed) {
+			rows.push({ id: ledgerSeq++, ts, value, generation, gap: Math.max(0, value - base - 1), reset: generation > 0 && value === 0 })
 		}
-		const base = reset ? 0 : prev?.value ?? value
-		rows.unshift({ id: ledgerSeq++, ts, value, generation, gap: Math.max(0, value - base - 1), reset: reset && value === 0 })
+		// When several resets arrive together, the durable sequence still
+		// proves each boundary. Only materialize rows the ledger will keep.
+		if (changed) {
+			for (let n = generation; n > prev.generation && rows.length < 30; n--) {
+				rows.push({ id: ledgerSeq++, ts, value: 0, generation: n, gap: 0, reset: true })
+			}
+		}
 		ledger = [...rows, ...ledger].slice(0, 30)
 		current = next
 		hydrated = true
@@ -119,12 +125,23 @@
 		fractionalSecondDigits: 3
 	})
 
+	let resetting = $state(false)
+	let resetError = $state('')
+
 	async function handleReset() {
-		if (!await confirmDestructive('Reset the counter for everyone and clear only your local ledger?')) return
-		const start = await reset()
-		// A first tick can beat the reset reply back to this tab.
-		receive(start)
-		ledger = ledger.filter(row => row.generation >= start.generation)
+		if (resetting || !await confirmDestructive('Reset the counter for everyone and clear only your local ledger?')) return
+		resetting = true
+		resetError = ''
+		try {
+			const start = await reset()
+			// A first tick can beat the reset reply back to this tab.
+			receive(start)
+			ledger = ledger.filter(row => row.generation >= start.generation)
+		} catch {
+			resetError = 'We could not confirm the reset. The counter may have changed. Your local history is still here.'
+		} finally {
+			resetting = false
+		}
 	}
 </script>
 
@@ -174,8 +191,9 @@
 			>
 				{dropRemaining > 0 ? `offline - back in ${dropRemaining}s` : `Drop the connection (${DROP_SECONDS}s)`}
 			</button>
-			<button class="btn btn-outline btn-error btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleReset} data-testid="reset-button">Reset counter + ledger</button>
+			<button class="btn btn-outline btn-error btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleReset} disabled={resetting} data-testid="reset-button">Reset counter + ledger</button>
 		</div>
+		{#if resetError}<p class="text-sm text-error" role="alert">{resetError}</p>{/if}
 		<p class="text-xs text-muted text-center" data-testid="reset-shared-note">
 			Reset changes the counter for every connected visitor. It clears only your local ledger.
 		</p>

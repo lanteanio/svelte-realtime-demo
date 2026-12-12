@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Counter resume marks a shared reset even if a browser receives the next tick before it can paint. Delayed ticks from before a reset no longer overwrite the new count.
+- Counter resume marks a shared reset even if a browser receives the next tick before it can paint. Delayed ticks from before a reset no longer overwrite the new count. An unconfirmed reset keeps the local history and shows a warning. Replace all workers together and reload open tabs when updating or rolling back.
 - The privacy demo shows a protected value only when that snapshot confirms its release. The round countdown and contributor count no longer affect that decision.
 - A tab that loses the final Forget me reply reports an unconfirmed result, even if the session has ended.
 - Rechecking a coupon across a reset now reports a new claim when it uses the next sale's pool.
@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typing after a shared clear keeps the attribution visible for its full reading time. Kanban keeps a submitted undo available if the server refuses it late.
 - Forget me now tells visitors which records the serving replica can confirm and when a retry needs the same connection. Other tabs report session closure without claiming erasure succeeded.
 - Coupon badges and pool counts reflect resets even if the pool subscription was interrupted.
-- Rearranging up to 384 notes saves pending drags and sends one position update per scope. Reload older tabs when prompted for protocol version 2.
+- Rearranging up to 384 notes saves pending drags and sends one position update per scope. Reload older tabs when prompted for protocol version 3.
 - The initial gallery count and bidder list include new arrivals even when a previous visitor is still leaving.
 - Auctions check the online list when a seller lists a lot. Sellers see when the list changed or invitations went unanswered. Temporarily unavailable lists retry on the same connection.
 - The shared editor credits a clear when a peer receives the matching text deletion. A refused clear leaves the text and notices unchanged.

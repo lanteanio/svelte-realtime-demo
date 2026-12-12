@@ -2180,7 +2180,7 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ## Testing and tooling
 
-- Counter tests hold a reset until the following tick and compare each reset on both tenant connections with the visible ledger.
+- Counter tests hold one or two resets until the following tick and compare both tenant connections with the visible ledger. Delayed and failed replies exercise local history retention.
 
 - The privacy browser test reconnects and checks that a snapshot without a release marker stays hidden, even after a confirmed release and a separate positive round hint.
 
