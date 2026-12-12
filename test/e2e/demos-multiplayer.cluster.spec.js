@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import {
 	animationTime,
+	expectSeparateExpiry,
 	cursorFor,
 	expectCursorPosition,
 	expectNoMultiplayerErrors,
@@ -85,8 +86,7 @@ test.describe('cluster: /demos/multiplayer', () => {
 			expect(await animationTime(heartOnB)).toBeGreaterThanOrEqual(before)
 			const fireOnB = (await b.getByTestId('mp-reaction').elementHandles()).at(-1)
 
-			await expect.poll(() => isConnected(heartOnB), { timeout: 4_000 }).toBe(false)
-			expect(await isConnected(fireOnB), 'the later cross-replica reaction must not expire with the first').toBe(true)
+			await expectSeparateExpiry(heartOnB, fireOnB)
 			await Promise.all([waitForReactionCount(a, 0), waitForReactionCount(b, 0)])
 			await expectNoMultiplayerErrors(a, b)
 		} finally {

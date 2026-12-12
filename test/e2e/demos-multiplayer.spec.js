@@ -3,6 +3,7 @@ import { alphaOfComputed, contrastOfComputed, expectTouchTarget, openTouchPage }
 import {
 	REACTION_TOKENS,
 	animationTime,
+	expectSeparateExpiry,
 	cursorFor,
 	expectCursorPosition,
 	expectNoMultiplayerErrors,
@@ -203,8 +204,7 @@ test.describe('/demos/multiplayer', () => {
 		const star = await tapReaction(page, 'star', 4)
 		for (const handle of [fire, clap, star]) expect(await isConnected(handle)).toBe(true)
 
-		await expect.poll(() => isConnected(heart), { timeout: 4_000 }).toBe(false)
-		expect(await isConnected(fire), 'the later reaction must remain while the earlier one is pruned').toBe(true)
+		await expectSeparateExpiry(heart, fire)
 		await waitForReactionCount(page, 0)
 		await expectNoMultiplayerErrors(page)
 	})

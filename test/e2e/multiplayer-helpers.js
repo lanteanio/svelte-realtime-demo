@@ -167,6 +167,27 @@ export async function animationTime(handle) {
 	return handle.evaluate((node) => Number(node.getAnimations()[0]?.currentTime ?? 0))
 }
 
+// A single polling interval can span both removals. Check the original
+// nodes together in the browser as soon as the first one leaves.
+export async function expectSeparateExpiry(first, later) {
+	const alive = await first.evaluate((node, next) => new Promise((resolve, reject) => {
+		const observer = new MutationObserver(check)
+		const timeout = setTimeout(() => {
+			observer.disconnect()
+			reject(new Error('the first reaction did not expire'))
+		}, 4_000)
+		function check() {
+			if (node.isConnected) return
+			observer.disconnect()
+			clearTimeout(timeout)
+			resolve(next.isConnected)
+		}
+		observer.observe(document.body, { childList: true, subtree: true })
+		check()
+	}), later)
+	expect(alive, 'the later reaction must remain when the first is pruned').toBe(true)
+}
+
 export async function isConnected(handle) {
 	// Distinguish "the node left the DOM" (the thing under test) from "the
 	// evaluate failed" (disposed handle, destroyed execution context). Callers
