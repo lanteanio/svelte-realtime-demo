@@ -6,6 +6,7 @@ import { loadMigrations } from '../../scripts/migration-files.mjs'
 import { BOARD_LIMITS, BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 import { loadBoardDatabase } from '../helpers/board-database.js'
 import { postgresNoteUndo } from '../../src/lib/server/note-undo.js'
+import { anonymousSourceUuid, sourceDigest } from '../../src/lib/server/rpc-budget-key.js'
 
 const connectionString = process.env.POSTGRES_TEST_DATABASE_URL
 assert.ok(connectionString, 'POSTGRES_TEST_DATABASE_URL must be a disposable database')
@@ -15,6 +16,7 @@ const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema
 const undo = postgresNoteUndo(pool)
 let historic
 let historicalStats
+let historicalShare
 let migratedLimits
 let app
 const count = async scope => {
@@ -40,7 +42,21 @@ before(async () => {
 	await pool.query("INSERT INTO note(board_id,creator_name,content,is_archived) VALUES ($1,'Test','A',false),($1,'Test','B',true)", [historic])
 	await pool.query(migration.sql)
 	historicalStats = await count('board:' + historic)
-	for (const item of migrations.filter(m => m.name > migration.name)) await pool.query(item.sql)
+	for (const item of migrations.filter(m => m.name > migration.name)) {
+		if (!item.name.startsWith('013_')) {
+			await pool.query(item.sql)
+			continue
+		}
+		const network = randomUUID()
+		const { rows: [example] } = await pool.query("INSERT INTO board(title,slug) VALUES ('Example','stress-me-out') RETURNING board_id")
+		const { rows: [first] } = await pool.query(
+			"INSERT INTO note(board_id,creator_name,capacity_source,is_archived) SELECT $1,'Test',$2,i=2 FROM generate_series(1,97) i RETURNING note_id",
+			[example.board_id, network]
+		)
+		await undo.remove(example.board_id, first.note_id, randomUUID())
+		await pool.query(item.sql)
+		historicalShare = await count('example:' + example.board_id + ':' + network)
+	}
 	const { rows: limits } = await pool.query('SELECT kind, boards, notes, bytes FROM board_capacity_limit')
 	migratedLimits = Object.fromEntries(limits.map(({ kind, boards, notes, bytes }) => [kind, { boards, notes, bytes: Number(bytes) }]))
 	const url = new URL(connectionString)
@@ -64,6 +80,8 @@ test('migration charges active and archived legacy rows, then cascades release e
 	assert.equal(historicalStats.boards,1)
 	assert.equal(historicalStats.notes,2)
 	assert.ok(historicalStats.bytes > 1280)
+	assert.equal(historicalShare.notes, 97)
+	assert.equal((await pool.query("SELECT scope FROM board_capacity_usage WHERE scope LIKE 'example:%'")).rowCount, 0)
 	assert.deepEqual(await count('fleet'), { boards: 0, notes: 0, bytes: 0 })
 	assert.deepEqual(await count('visitor:legacy'), { boards: 0, notes: 0, bytes: 0 })
 })
@@ -133,6 +151,40 @@ test('one network shares board and note allowances across visitors and preserves
 	assert.equal((await count('visitor:' + owner)).notes, 0)
 	await pool.query('DELETE FROM board WHERE board_id=$1', [parent.board_id])
 	assert.deepEqual(await count('source:' + network), { boards: 0, notes: 0, bytes: 0 })
+})
+
+test('the example board leaves room for a second network at the shipped note and byte limits', async () => {
+	const network = async address => anonymousSourceUuid(
+		await sourceDigest({ get: async () => 'ab'.repeat(32) }, 'key', address, {}), 'board-capacity-source'
+	)
+	const first = await network('192.0.2.1')
+	const second = await network('192.0.2.2')
+	const { board_id: boardId } = await app.createBoard({ title: 'Example', slug: 'stress-me-out' })
+	const create = (sourceId, content = 'note', id = boardId) => app.createNote({
+		boardId: id, ownerId: randomUUID(), sourceId, content, creatorName: 'Test', x: 1, y: 1, color: '#fef08a'
+	})
+	await pool.query(
+		"INSERT INTO note(board_id,creator_name,capacity_source) SELECT $1,'Test',$2 FROM generate_series(1,$3::int)",
+		[boardId, first, BOARD_LIMITS.example.notes - 1]
+	)
+	const writes = await Promise.allSettled([create(first), create(first)])
+	assert.equal(writes.filter(write => write.status === 'fulfilled').length, 1)
+	assert.equal(writes.find(write => write.status === 'rejected').reason.detail, 'example')
+	const last = writes.find(write => write.status === 'fulfilled').value
+	const actor = randomUUID()
+	const receipt = await undo.remove(boardId, last.note_id, actor)
+	await assert.rejects(create(first), { code: 'P0B01', detail: 'example' })
+	await create(second)
+	await create(first, 'ordinary', await board())
+	await undo.restore(boardId, receipt.token, actor)
+	assert.equal((await count('example:' + boardId + ':' + first)).notes, BOARD_LIMITS.example.notes)
+
+	await pool.query('DELETE FROM note WHERE board_id=$1', [boardId])
+	const large = '\u{1f331}'.repeat(2000)
+	for (let i = 0; i < 15; i++) await create(first, large)
+	await assert.rejects(create(first, large), { code: 'P0B01', detail: 'example' })
+	await create(second, large)
+	assert.equal((await count('board:' + boardId)).notes, 16)
 })
 
 test('migrated network shares leave fleet capacity for more than ten networks', async () => {

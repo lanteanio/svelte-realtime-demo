@@ -3,7 +3,8 @@ export const BOARD_LIMITS = Object.freeze({
 	fleet: { boards: 256, notes: 8192, bytes: 8388608 },
 	board: { boards: 1, notes: 384, bytes: 524288 },
 	visitor: { boards: 8, notes: 512, bytes: 786432 },
-	source: { boards: 16, notes: 512, bytes: 524288 }
+	source: { boards: 16, notes: 512, bytes: 524288 },
+	example: { boards: 0, notes: 96, bytes: 131072 }
 })
 export const DETACHED_BOARD_OWNER = '00000000-0000-0000-0000-000000000000'
 export const BOARD_WINDOW_EVENTS = Symbol('board note visibility changes')
@@ -20,13 +21,19 @@ function retainedBytes(kind, row) {
 
 export function createMemoryBoardCapacity(limits = BOARD_LIMITS) {
 	const usage = new Map()
+	const examples = new Set()
 	function change(kind, before, after) {
 		const deltas = new Map()
 		function add(row, direction) {
 			if (!row) return
 			const scopes = ['fleet', 'board:' + row.board_id]
 			if (row.capacity_owner !== DETACHED_BOARD_OWNER) scopes.push('visitor:' + (row.capacity_owner ?? 'legacy'))
-			if (row.capacity_source) scopes.push('source:' + row.capacity_source)
+			if (row.capacity_source) {
+				scopes.push('source:' + row.capacity_source)
+				// During cascade, the board disappears before its notes and receipts.
+				const share = 'example:' + row.board_id + ':' + row.capacity_source
+				if (kind === 'note' && (examples.has(row.board_id) || usage.has(share))) scopes.push(share)
+			}
 			const bytes = retainedBytes(kind, row)
 			for (const scope of scopes) {
 				const delta = deltas.get(scope) ?? empty()
@@ -54,11 +61,15 @@ export function createMemoryBoardCapacity(limits = BOARD_LIMITS) {
 			if (next.boards || next.notes) usage.set(scope, next)
 			else usage.delete(scope)
 		}
+		if (kind === 'board') {
+			if (before) examples.delete(before.board_id)
+			if (after?.slug === 'stress-me-out') examples.add(after.board_id)
+		}
 	}
 	return {
 		change,
 		samples() {
-			const maxima = { fleet: empty(), board: empty(), visitor: empty(), source: empty() }
+			const maxima = Object.fromEntries(Object.keys(limits).map(kind => [kind, empty()]))
 			for (const [scope, counts] of usage) {
 				if (scope === 'visitor:legacy') continue
 				const family = scope.split(':', 1)[0]

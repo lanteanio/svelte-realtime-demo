@@ -8,6 +8,7 @@ const messages = new Map([
 	['fleet', 'Board storage is full. Try again after old boards and notes expire.'],
 	['board', 'This board has reached its storage limit. Remove notes or shorten their text.'],
 	['visitor', 'You have reached your board storage limit. Remove notes or wait for old boards to expire.'],
+	['example', 'Your network address has reached its shared storage limit on the example board. Try another board or wait for old notes to expire.'],
 	['source', 'Your network address has reached its shared board storage limit. Wait for old boards or notes to be removed.']
 ])
 
@@ -33,7 +34,7 @@ const limit = shared.gauge('demo_board_capacity_limit', 'Capacity limit for boar
 export const boardMetrics = createCachedScrape(async () => {
 	for (const sample of await boardCapacitySamples()) {
 		for (const resource of ['boards', 'notes', 'bytes']) {
-			if (sample.limits[resource] == null) continue
+			if (!sample.limits[resource]) continue
 			const dimensions = { scope: sample.kind, resource }
 			retained.set(dimensions, sample[resource])
 			limit.set(dimensions, sample.limits[resource])

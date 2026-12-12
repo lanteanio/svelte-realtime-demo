@@ -58,6 +58,20 @@ test('fallback accounting enforces a network share across visitors and releases 
 	assert.equal(budget.samples().find(sample => sample.kind === 'source').notes, 1)
 })
 
+test('fallback example shares count undo receipts and release on board deletion', async () => {
+	const db = await loadBoardDatabase()
+	const { board_id: boardId } = await db.createBoard({ title: 'Example', slug: 'stress-me-out' })
+	const create = sourceId => db.createNote({ boardId, ownerId: randomUUID(), sourceId, content: 'hello', creatorName: 'Test' })
+	const network = randomUUID()
+	const saved = create(network)
+	for (let i = 1; i < BOARD_LIMITS.example.notes; i++) create(network)
+	db.deleteNoteWithUndo(boardId, saved.note_id, randomUUID())
+	assert.throws(() => create(network), { code: 'P0B01', detail: 'example' })
+	assert.ok(create(randomUUID()))
+	db.deleteBoard(boardId)
+	assert.equal((await db.boardCapacitySamples()).find(sample => sample.kind === 'example').notes, 0)
+})
+
 test('fallback accounting exempts visitor:legacy from the visitor cap while enforcing board and fleet caps', () => {
 	const limits = { ...BOARD_LIMITS, fleet:{boards:3,notes:4,bytes:100000},board:{boards:1,notes:2,bytes:100000},visitor:{boards:1,notes:1,bytes:100000} }
 	const budget = createMemoryBoardCapacity(limits)

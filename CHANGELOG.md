@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The deployment guide explains dual-stack proxies and how watcher counts recover when a replica rejoins. Redis tests cover expired remote counts.
 - The main browser suite uses the production session renewal interval. Only the renewal test starts a worker on a five-second interval.
 
+
+- Each network address can retain 96 notes and 128 KiB on the shared example board. Other addresses can still add notes after one reaches its limit. PostgreSQL deployments require `013_protected_board_share.sql`.
 - Browser tests check chat room admission and message retry while the server is still counting older rooms.
 - Both the default browser suite and the two-replica suite check that other addresses can still make calls when one network reaches its RPC limit.
 - The host sampler reads the running app's metrics settings and connects over loopback with TLS verification for the deployment hostname.

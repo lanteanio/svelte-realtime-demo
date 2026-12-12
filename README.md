@@ -141,12 +141,15 @@ Replicas using PostgreSQL share these retained-storage limits for board and note
 | Board | 1 | 384 | 512 KiB |
 | Visitor | 8 | 512 | 768 KiB |
 | Network address | 16 | 512 | 512 KiB |
+| Network address on the example board | - | 96 | 128 KiB |
 
 Both cookie-backed and cookie-less connections use the network share. Visitors
 without a session cookie also share the visitor allowance for their address.
 Board and note records keep a network stamp derived from a keyed address digest
 until the records are removed, including after Forget me detaches the visitor's
-own stamp.
+own stamp. On `stress-me-out`, each address can use at most a quarter of the
+board's note and byte limits. This extra share applies only to notes and undo
+receipts on the example board. Other boards still use the ordinary limits.
 
 Note storage includes archived notes and undoable deletions. The retained charge for a deleted note is released when its undo receipt is removed. The byte charge includes UTF-8 text and fixed row overhead. A write that would grow an exhausted budget returns `FULL`; a smaller edit can still release capacity. The protected `stress-me-out` board keeps its URL. The minute cleanup removes up to 32 of its notes older than 24 hours and publishes their removals. An oversized pre-upgrade board that goes stale releases up to 32 child rows per cleanup before the parent can expire. Each note snapshot or arrangement handles at most 384 visible notes. An arrangement publishes at most 384 note updates and one activity entry.
 

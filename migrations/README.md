@@ -109,6 +109,12 @@ carry the trusted tenant and visitor identity and are erased together.
 
 Adds the nullable `capacity_owner` columns, `board_capacity_limit` and `board_capacity_usage` tables, accounting triggers, and compaction helpers. Applying it takes `ACCESS EXCLUSIVE` on `board` and `note` (and `SHARE ROW EXCLUSIVE` on `note_deletion`) through the usage backfill and six index builds. Pre-migration rows and writes from earlier rolling-deploy or rollback images carry `capacity_owner IS NULL` and accumulate under `visitor:legacy`, which is exempt from the per-visitor cap (and excluded from the per-visitor max-utilization gauge) so rollback to earlier images remains usable while per-board (384 notes, 512 KiB) and fleet (256 boards, 8,192 notes, 8 MiB) caps still bound writes. Before deploying `008_board_note_capacity.sql`, check current `board`, `note`, and `note_deletion` row and byte totals against those fleet and per-board limits: existing over-budget collections keep their contents, and increases in an over-budget dimension are refused until rows age out or are compacted.
 
+The database enforces board and fleet limits after a rollback. A pre-008
+worker does not run the protected board compactor. Old notes on
+`stress-me-out` can therefore keep the board full until someone removes
+them or compaction resumes after an upgrade. Workers that do not recognize
+a storage limit can return a generic write error instead of `FULL`.
+
 ### 009_job_receipt_admission.sql
 
 Adds a ledger for job submission allowances.
@@ -149,3 +155,18 @@ runs. The statements find the table's schema in the
 catalog and pin the trigger functions to `pg_catalog`. Applying it takes
 `SHARE ROW EXCLUSIVE` on `demos_jobs_tasks`. Workers of the previous release accept
 the migrated tables and keep running jobs, and the triggers count their rows too.
+
+### 013_protected_board_share.sql
+
+Each network address on `stress-me-out` may retain up to 96 notes and 128 KiB.
+This additional share leaves room on the example board for other addresses.
+The migration holds `SHARE ROW EXCLUSIVE` on `board`, `note` and
+`note_deletion` while it updates the accounting function and counts stamped
+notes, including archived notes and undo receipts. Existing rows above the
+share keep their contents. Increases in a full dimension must wait for usage
+to fall. A delete followed by an undo preserves the charge.
+
+Apply before rotating workers. Pre-010 workers can insert unstamped rows
+outside the network share. Workers predating 013 can show a generic write
+error when the new share is full. Board slugs are fixed at creation. Directly
+changing the example slug in SQL would invalidate the per-address counters.
