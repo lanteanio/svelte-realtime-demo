@@ -522,8 +522,7 @@ host installs them as `/usr/local/sbin/demo-access-firewall` (root, mode 0700)
 and `/etc/systemd/system/demo-access-firewall.service` (root, mode 0644). The
 tracked `demo-access-firewall.service` orders application of both address
 families before network configuration, the SSH socket and Docker start.
-Installing or replacing either file on the host requires operator approval. Once
-installed, keep both copies identical to the copies in this repository.
+Keep both installed copies identical to the copies in this repository.
 
 `INPUT` enters `DEMO-INPUT`: allow loopback, established/related traffic,
 TCP 22/80/443, ICMP and ICMPv6, and IPv4 DHCP replies from UDP 67 to 68 on
@@ -544,15 +543,76 @@ SSH uses key authentication on TCP 22, including root key login, with
 `X11Forwarding no`, `AllowTcpForwarding no` and `MaxAuthTries 3`.
 Verify effective settings with `sshd -T`; do not infer them from a single file.
 
-Changes require an approved access window, a working independent SSH session,
-a tested timed rollback and a fresh login before confirmation. Validate both
-families before applying, keep rollback armed until external HTTPS/readiness
-and connection checks pass, and compare unrelated rules before/after. Never
-flush the global ruleset. Installation or replacement does not itself prove
-restart survival: verify the service and effective rules after the next approved
-host restart. From an external machine verify TCP 22 and 443, closed dependency
-ports, and TCP 80 while the certificate challenge listener is active. Verify
-IPv6 from an IPv6-capable external machine; IPv4 results do not cover IPv6.
+Use a root Bash shell on the Linux host and keep an independent SSH session
+and console access available. Check that the public interface is `eth0` and
+that you use TCP 22 for SSH. Start with either an existing enabled, working
+installation or neither file and no demo rules. Save the current state and
+test the recovery command first:
+
+```bash
+rollback=$(mktemp -d /root/demo-firewall.XXXXXXXX)
+(
+  set -eu
+  test -d "$rollback"
+  iptables-save > "$rollback/before.v4"
+  ip6tables-save > "$rollback/before.v6"
+  if [ -e /usr/local/sbin/demo-access-firewall ] || [ -e /etc/systemd/system/demo-access-firewall.service ]; then
+    systemctl is-enabled --quiet demo-access-firewall.service
+    cp -p /usr/local/sbin/demo-access-firewall "$rollback/old-script"
+    cp -p /etc/systemd/system/demo-access-firewall.service "$rollback/old-unit"
+  fi
+  cat > "$rollback/revert" <<'EOF'
+set -eu
+cd "$(dirname "$0")"
+if [ -f old-script ]; then
+  install -o root -g root -m 0700 old-script /usr/local/sbin/demo-access-firewall
+  install -o root -g root -m 0644 old-unit /etc/systemd/system/demo-access-firewall.service
+  systemctl daemon-reload
+  systemctl restart demo-access-firewall.service
+else
+  if [ -x /usr/local/sbin/demo-access-firewall ]; then /usr/local/sbin/demo-access-firewall remove; fi
+  if [ -f /etc/systemd/system/demo-access-firewall.service ]; then systemctl disable --now demo-access-firewall.service; fi
+fi
+EOF
+  sh "$rollback/revert"
+  echo "Recovery tested in $rollback"
+)
+```
+
+Check the old service and rules again if replacing an installation. Stop on
+any failure. From the same shell in the deployment checkout, arm a 15-minute
+timer before changing either file:
+
+```bash
+(
+  set -eu
+  test -s "$rollback/revert"
+  systemd-run --unit=demo-fw-rollback --on-active=15min /bin/sh "$rollback/revert"
+  systemctl is-active --quiet demo-fw-rollback.timer
+  install -o root -g root -m 0700 scripts/host/demo-access-firewall.sh /usr/local/sbin/demo-access-firewall
+  install -o root -g root -m 0644 scripts/host/demo-access-firewall.service /etc/systemd/system/demo-access-firewall.service
+  systemctl daemon-reload
+  systemctl enable demo-access-firewall.service
+  systemctl restart demo-access-firewall.service
+)
+```
+
+The service runs `/usr/local/sbin/demo-access-firewall apply`. The script
+validates both families before changing either one. For immediate recovery
+run `sh "$rollback/revert"`. On a first installation this removes the owned
+rules and disables the service, leaving the files for inspection. To remove
+a working policy deliberately, run `systemctl disable --now demo-access-firewall.service`
+and `/usr/local/sbin/demo-access-firewall remove`. Never flush the global ruleset.
+
+Before the timer expires, run the checks below and compare `iptables-save`
+and `ip6tables-save` with the saved files for unrelated changes. Confirm
+a fresh SSH login, external HTTPS and readiness, TCP 22 and 443, closed
+dependency ports and TCP 80 while the certificate challenge listener is
+active. When the domain serves IPv6, test that path separately. Only after
+those checks pass, cancel the pending timer with
+`systemctl stop demo-fw-rollback.timer`. Check that rollback did not already
+run and verify the installed files and service again. Repeat the checks
+after the next host restart.
 
 Read-only host verification. The `cmp` checks need a host checkout that includes
 `scripts/host/` and both files installed at the paths above; a deployment does

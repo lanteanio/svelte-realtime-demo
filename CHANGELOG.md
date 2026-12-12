@@ -286,6 +286,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The deployment guide explains how to recover from a failed rollout, including a manual rollback to a local revision image.
 - `scripts/host/verify-backup.sh --create` captures and checks the standard Compose deployment. `--restore-empty` restores it to fresh volumes before the application starts.
 - `bash scripts/compose-health.sh baseline` and `postflight` check maintenance readiness and recovery. Replicas without a healthcheck now produce an explicit refusal.
+- The host access guide includes the firewall installation commands, timed rollback and policy removal.
 
 
 
