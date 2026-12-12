@@ -2183,6 +2183,9 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Added
 
+- Build checks exercise the npm entry point and Docker output exclusions while allowing changes
+  to npm display preferences and comments in any language.
+
 - Repeating the hour-long board check clears its previous Playwright artifacts while keeping
   live runs and separately saved observations.
 

@@ -479,9 +479,6 @@ function stagesReadBy(instruction) {
 // optional -, then the delimiter, bare, quoted or escaped.
 const HEREDOC_WORD = /^\d*<<-?\s*[^<\s]/
 
-// The node options the build script may carry, each one word.
-const BUILD_NODE_OPTIONS = /^(?:--(?:max-old-space-size|max-semi-space-size|stack-size)=\d+|--enable-source-maps|--title=[\w.-]+|--(?:no|trace)-warnings|--(?:no|trace|throw|pending)-deprecation|--unhandled-rejections=[\w-]+|--disable-warning=[\w-]+)$/
-
 // Recognised parser-directive spellings, with case-insensitive keys and
 // optional whitespace. Refuse these comment lines anywhere, including where
 // Docker would ignore them: another frontend, escape character or lint mode
@@ -570,81 +567,61 @@ function commandsReachedBy(run, scripts) {
 	return reached
 }
 
-// The host tests render both Compose models to confirm Docker uses the
-// root ignore file for each build. Check its exclusion rules here:
-// - .dockerignore holds only printable ASCII, tabs and line breaks, a
-//   byte-order mark at the very start aside;
-// - a trimmed line is exactly `dir`, `/dir`, `./dir`, `dir/`, `/dir/` or
-//   `./dir/`;
-// - every `!` line spells its pattern, right after the `!`, with letters,
-//   digits, `.`, `_`, `-`, `/` and `*` only, and that pattern's first segment,
-//   once resolved by posix.normalize and stripped of leading and trailing
-//   slashes, is a name of letters, digits, `.`, `_` and `-`
-//   that is neither all dots nor `dir`.
-// Docker compiles a pattern to a regular expression in which characters such
-// as `[`, `^`, `?` or a backslash keep a meaning of their own, and Docker
-// and this reader trim characters outside ASCII differently. None of that is
-// modelled here, so a `!` line holding such a character, or any line holding
-// a character outside ASCII, fails even where Docker would still leave
-// `dir` out. A `*` in a later segment of a `!` pattern is not looked at:
-// the path it matches still starts with the first segment's name.
-function assertContextLeavesOut(dir) {
-	const read = readRepoFile('.dockerignore')
-	const text = read.charCodeAt(0) === 0xfeff ? read.slice(1) : read
-	const odd = /[^\t\r\n -~]/.exec(text)
-	assert.equal(odd, null,
-		`.dockerignore may hold only printable ASCII, tabs and line breaks: found U+${odd?.[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`)
-	const cleanPattern = (pattern) => posix.normalize(pattern.trim()).replace(/^\/+|\/+$/g, '')
-	const ignored = text.split('\n').map((line) => line.trim())
-		.filter((line) => line !== '' && !line.startsWith('#'))
-	const exclusions = [dir, `/${dir}`, `./${dir}`, `${dir}/`, `/${dir}/`, `./${dir}/`]
-	const leftOut = ignored.some((line) => exclusions.includes(line))
-	const unsafe = ignored.filter((line) => {
-		if (!line.startsWith('!')) return false
-		const pattern = line.slice(1)
-		const first = cleanPattern(pattern).split('/')[0]
-		return !/^[A-Za-z0-9._\-/*]+$/.test(pattern) || !/^[A-Za-z0-9._-]+$/.test(first) || /^\.+$/.test(first) || first === dir
-	})
-	assert.ok(leftOut && unsafe.length === 0,
-		`.dockerignore must include one of ${exclusions.join(', ')}, and every ! line must use only letters, digits, . _ - / and *, with a resolved first segment that is a plain name (no *, not all dots) other than ${dir}${unsafe.length ? `: ${unsafe.join(', ')}` : ''}`)
+// Check the roots Docker copies into the build stage. A later exception
+// can bring back the whole directory or any of its descendants.
+function assertContextLeavesOut(dir, text = readRepoFile('.dockerignore')) {
+	let excluded = false
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim()
+		if (!line || line.startsWith('#')) continue
+		const exception = line.startsWith('!')
+		const pattern = posix.normalize((exception ? line.slice(1) : line).trim()).replace(/^\/+|\/+$/g, '')
+		if (!exception) {
+			if (pattern === dir) excluded = true
+			continue
+		}
+		const first = pattern.split('/')[0]
+		if (first === '**' || posix.matchesGlob(dir, first)) excluded = false
+	}
+	assert.ok(excluded, `.dockerignore must exclude ${dir} and its contents`)
 }
 
+test('build exclusions tolerate unrelated edits and reject re-included output', () => {
+	const rules = '# Verzeichnisse für lokale Builds\n/build/\n!docs/*.md'
+	assertContextLeavesOut('build', rules)
+	for (const exception of ['build', 'fixtures/../build/index.js', 'b*ld/**', '**/index.js']) {
+		assert.throws(() => assertContextLeavesOut('build', rules + '\n!' + exception), /must exclude build/)
+	}
+})
+
+// Let npm interpret the actual project settings and package script. Substitute
+// a recorder for the build to check which entry point the shell reaches.
+function checkNpmBuild(scripts, config) {
+	const dir = mkdtempSync(join(tmpdir(), 'srd-npm-build-'))
+	try {
+		mkdirSync(join(dir, 'scripts'))
+		writeFileSync(join(dir, 'package.json'), JSON.stringify({ private: true, scripts }))
+		writeFileSync(join(dir, '.npmrc'), config)
+		writeFileSync(join(dir, 'scripts/build.mjs'),
+			"import { appendFileSync } from 'node:fs'\nappendFileSync('calls', 'build\\n')\n")
+		const result = process.platform === 'win32'
+			? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'npm.cmd run build'], { cwd: dir, encoding: 'utf8', timeout: 10000 })
+			: spawnSync('npm', ['run', 'build'], { cwd: dir, encoding: 'utf8', timeout: 10000 })
+		assert.equal(result.status, 0, String(result.error || result.stderr || result.stdout))
+		assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'build\n')
+	} finally {
+		rmSync(dir, { recursive: true, force: true })
+	}
+}
+
+test('npm output preferences leave the build entry point intact', QUICK, () => {
+	checkNpmBuild({ build: 'node ./scripts/build.mjs' }, 'color=false\n')
+})
+
 test('every build entry point runs scripts/build.mjs: npm run build and the e2e harness', QUICK, () => {
-	// Every subprocess test below drives scripts/build.mjs directly. That says
-	// something about a real build only while the entry points still go
-	// there; one changed to a bare `vite build` would build unpinned with
-	// every other test here green.
-	//
-	// npm hands the build script to a shell, so the script may hold only
-	// letters, digits, spaces and . / = : _ -, which leaves the shell nothing
-	// to expand, substitute, chain or comment out. Split on spaces it is then
-	// `node`, only options from BUILD_NODE_OPTIONS, and scripts/build.mjs or
-	// ./scripts/build.mjs, compared as written. The option list is short on
-	// purpose: memory sizing, a process title, source maps, and how warnings,
-	// deprecations and unhandled rejections are handled. Any other option fails
-	// here, a harmless one included.
-	//
-	// The repo's .npmrc, if there is one, may set only keys on a short list of
-	// settings that govern installs and output, never what a script runs.
-	// Lines are split on any run of CR and LF characters, as npm's ini reader
-	// splits them; a line whose first non-blank character is ; or # is a
-	// comment; a key is the text before the first `=`, trimmed, and must be
-	// lower-case letters, digits and - as written, so a quoted, escaped,
-	// bracketed or commented key, which ini reads differently, is refused
-	// whatever it would mean.
 	const pkg = JSON.parse(readRepoFile('package.json'))
-	const script = pkg.scripts.build ?? ''
-	assert.match(script, /^[\w ./=:-]+$/, `the build script may hold only letters, digits, spaces and . / = : _ -: ${script}`)
-	const words = script.trim().split(/\s+/)
-	assert.ok(words[0] === 'node' && ['scripts/build.mjs', './scripts/build.mjs'].includes(words.at(-1))
-		&& words.slice(1, -1).every((option) => BUILD_NODE_OPTIONS.test(option)),
-		`the build script must be node, then only options matching ${BUILD_NODE_OPTIONS}, then scripts/build.mjs or ./scripts/build.mjs: ${script}`)
 	const npmrc = existsSync(new URL('../../.npmrc', import.meta.url)) ? readRepoFile('.npmrc') : ''
-	const NPMRC_KEYS = ['engine-strict', 'fund', 'audit', 'loglevel', 'progress', 'update-notifier', 'save-exact', 'save-prefix', 'package-lock', 'legacy-peer-deps', 'strict-peer-deps']
-	const npmrcKeys = npmrc.split(/[\r\n]+/).map((line) => line.trim()).filter((line) => line !== '' && !/^[;#]/.test(line))
-		.map((line) => line.split('=')[0].trim())
-	assert.deepEqual(npmrcKeys.filter((key) => !/^[a-z0-9-]+$/.test(key) || !NPMRC_KEYS.includes(key)), [],
-		`.npmrc may set only ${NPMRC_KEYS.join(', ')}, each spelled plainly`)
+	checkNpmBuild(pkg.scripts, npmrc)
 	// npm runs these around `build` on its own, outside the pin.
 	for (const hook of ['prebuild', 'postbuild']) {
 		assert.equal(pkg.scripts[hook], undefined, `npm run build would also run ${hook}`)
