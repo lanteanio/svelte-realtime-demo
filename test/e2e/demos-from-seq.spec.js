@@ -73,7 +73,9 @@ async function armFastStream(page) {
 }
 
 async function setPaused(page, paused) {
-	await page.getByTestId('toggle-subscribe').click()
+	// Three activations must fit between consecutive ticks. Keyboard
+	// activation avoids waiting for pointer stability on each transition.
+	await page.getByTestId('toggle-subscribe').press('Enter')
 	await expect(page.getByTestId('toggle-subscribe')).toHaveText(paused ? 'Resume subscription' : 'Pause subscription')
 }
 

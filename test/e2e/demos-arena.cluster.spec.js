@@ -1,3 +1,4 @@
+import { WORLD_W, WORLD_H } from '../../src/live/demos/arena.shared.js'
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { watchArena, waitForSpawn } from './arena-wire.js'
@@ -42,11 +43,11 @@ async function camera(page) {
 }
 
 // Pan the spectate camera until it sits within half a pan step of `spot`.
-async function panCameraTo(page, spot) {
+async function panCameraTo(page, spot, tolerance = 80) {
 	for (let i = 0; i < 40; i++) {
 		const cam = await camera(page)
-		if (Math.abs(cam.x - spot.x) > 80) await page.getByTestId(cam.x < spot.x ? 'arena-pan-right' : 'arena-pan-left').click()
-		else if (Math.abs(cam.y - spot.y) > 80) await page.getByTestId(cam.y < spot.y ? 'arena-pan-down' : 'arena-pan-up').click()
+		if (Math.abs(cam.x - spot.x) > tolerance) await page.getByTestId(cam.x < spot.x ? 'arena-pan-right' : 'arena-pan-left').click()
+		else if (Math.abs(cam.y - spot.y) > tolerance) await page.getByTestId(cam.y < spot.y ? 'arena-pan-down' : 'arena-pan-up').click()
 		else return
 	}
 	throw new Error(`camera never reached ${spot.x}, ${spot.y}`)
@@ -172,10 +173,11 @@ test.describe('cluster: /demos/arena', () => {
 			await expect.poll(async () => (await hud(b)).total, { timeout: 15_000 }).toBeGreaterThanOrEqual(150)
 			const centred = await hud(b)
 			expect(centred.receiving).toBeGreaterThan(0)
-			for (let i = 0; i < 60; i++) {
-				await b.getByTestId('arena-pan-right').click()
-				await b.getByTestId('arena-pan-down').click()
-			}
+			// Stop at the actual world boundary. Further clicks are clamped
+			// and cannot exercise another part of the interest grid.
+			const corner = { x: WORLD_W, y: WORLD_H }
+			await panCameraTo(b, corner, 0)
+			expect(await camera(b)).toEqual(corner)
 			// Panning to a corner leaves most of the interest circle outside the
 			// world, so the relayed set must shrink against the centred baseline.
 			await expect.poll(async () => (await hud(b)).receiving, {
