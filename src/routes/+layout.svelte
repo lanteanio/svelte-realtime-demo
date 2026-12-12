@@ -246,7 +246,7 @@
 					<summary class="btn btn-ghost btn-sm btn-square list-none" aria-label="Default note color">
 						<span class="size-5 rounded-full border border-base-content/30" style:background={noteColor}></span>
 					</summary>
-					<ul class="dropdown-content z-50 grid grid-cols-3 gap-1 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+					<ul class="dropdown-content z-50 grid w-max grid-cols-[repeat(3,max-content)] gap-1 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
 						<li class="col-span-3 whitespace-nowrap px-1 text-xs text-muted">Default note color</li>
 						{#each NOTE_COLORS as color}
 							<li>

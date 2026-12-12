@@ -133,9 +133,15 @@ test('phone visitors can read their full name and change their default note colo
 		return [...range.getClientRects()].every(rect => rect.left >= 0 && rect.right <= window.innerWidth)
 	})).toBe(true)
 	await page.getByLabel('Default note color', { exact: true }).click()
-	const blue = page.getByRole('button', { name: 'Set default note color: blue' })
-	await blue.click()
-	await expect(blue).toHaveAttribute('aria-pressed', 'true')
+	const swatches = page.getByRole('button', { name: /^Set default note color: / })
+	await expect(swatches).toHaveCount(6)
+	for (const width of [375, 320]) {
+		await page.setViewportSize({ width, height: 812 })
+		for (const swatch of await swatches.all()) {
+			await swatch.click()
+			await expect(swatch).toHaveAttribute('aria-pressed', 'true')
+		}
+	}
 })
 
 test('a backgrounded chat tab labels possible delays and receives chat on return', async ({ browser, page }) => {
