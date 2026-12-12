@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Counter resume now explains that reset changes everyone's count and clears only the current visitor's ledger.
 - Rollback checks now wait for the app to listen within the same timeout used for the page and WebSocket upgrade.
 - A failed SvelteKit sync now stops installation. Docker dependency layers skip the app hook until source files are available.
 - Board visitors receive one roster heartbeat instead of repeats for notes, settings and activity.

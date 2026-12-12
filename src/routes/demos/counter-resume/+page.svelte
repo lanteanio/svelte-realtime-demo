@@ -110,7 +110,7 @@
 	})
 
 	async function handleReset() {
-		if (!await confirmDestructive('Reset the shared counter and ledger for every connected visitor?')) return
+		if (!await confirmDestructive('Reset the counter for everyone and clear only your local ledger?')) return
 		await reset()
 		ledger = []
 	}
@@ -165,7 +165,7 @@
 			<button class="btn btn-outline btn-error btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleReset} data-testid="reset-button">Reset counter + ledger</button>
 		</div>
 		<p class="text-xs text-muted text-center" data-testid="reset-shared-note">
-			One counter for everyone: Reset affects every connected visitor.
+			Reset changes the counter for every connected visitor. It clears only your local ledger.
 		</p>
 	</div>
 

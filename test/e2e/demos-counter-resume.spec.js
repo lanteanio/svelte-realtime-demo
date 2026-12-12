@@ -254,7 +254,7 @@ test.describe('/demos/counter-resume', () => {
 		}
 	})
 
-	test('a Reset in one tab resets the counter in another tab', async ({ browser }) => {
+	test('reset changes the shared counter but clears only the local ledger', async ({ browser }) => {
 		test.setTimeout(40_000)
 		const ctxA = await browser.newContext()
 		const ctxB = await browser.newContext()
@@ -264,15 +264,13 @@ test.describe('/demos/counter-resume', () => {
 			await open(a)
 			await open(b)
 			await expect.poll(() => counterValue(a), { timeout: 15_000 }).toBeGreaterThan(6)
-			const beforeB = await counterValue(b)
-
-			await confirmAndClick(a.getByTestId('reset-button'))
-
-			// Tab B never touched Reset; its counter falls only because the server
-			// broadcast the 'set' 0 to every subscriber.
-			await expect
-				.poll(() => counterValue(b), { timeout: 8_000 })
-				.toBeLessThan(beforeB - 3)
+			await expect.poll(async () => (await ledgerValues(b))[0]).toBeGreaterThan(6)
+			const [beforeB] = await ledgerValues(b)
+			const message = await confirmAndClick(a.getByTestId('reset-button'))
+			expect(message).toContain('Reset the counter for everyone and clear only your local ledger?')
+			await expect.poll(() => counterValue(b)).toBeLessThan(beforeB - 3)
+			expect(await ledgerValues(b)).toContain(beforeB)
+			await expect.poll(async () => (await ledgerValues(a)).every(n => n < 4)).toBe(true)
 		} finally {
 			await ctxA.close()
 			await ctxB.close()
