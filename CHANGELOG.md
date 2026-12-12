@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A tab that loses the final Forget me reply reports an unconfirmed result, even if the session has ended.
 - Rechecking a coupon across a reset now reports a new claim when it uses the next sale's pool.
 - Board snapshots refresh when another replica sends an older layout late. Layouts preserve creation order even when the clock moves backwards.
 - An auction preview with 50 bidders stays stable across presence renewals. A departure still makes room for another visitor.

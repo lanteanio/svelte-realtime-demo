@@ -371,7 +371,13 @@
 			{#if sessionEnded}
 				<div class="alert alert-info text-sm" role="status" data-testid="fg-session-ended" data-cookie-expired={cookieExpired === null ? '' : String(cookieExpired)}>
 					<span>
-						{erasedHere ? 'Your session ended. This replica confirmed its own changes and the shared storage updates.' : 'Your session ended in another tab. Check that tab for the erasure result.'}
+						{#if erasedHere}
+							Your session ended. This replica confirmed its own changes and the shared storage updates.
+						{:else if erasureAttempted}
+							Your session ended before this tab could confirm the erasure result.
+						{:else}
+							Your session ended in another tab. Check that tab for the erasure result.
+						{/if}
 					{#if cookieExpired === false}<span data-testid="fg-cookie-unconfirmed">The browser did not confirm clearing the session cookie.</span>{/if}
 						Reload to continue as a new visitor.
 					</span>

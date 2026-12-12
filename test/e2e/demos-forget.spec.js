@@ -140,6 +140,34 @@ test.describe('/demos/forget', () => {
 	})
 })
 
+test('losing the final reply leaves the initiating tab unable to confirm erasure', async ({ page }) => {
+	let forgetId
+	let lost = false
+	await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+		const server = socket.connectToServer()
+		socket.onMessage(raw => {
+			let frame
+			try { frame = JSON.parse(String(raw)) } catch { /* forward other frames */ }
+			if (frame?.rpc === 'demos/forget/forgetMe') forgetId = frame.id
+			server.send(raw)
+		})
+		server.onMessage(raw => {
+			let frame
+			try { frame = JSON.parse(String(raw)) } catch { /* forward other frames */ }
+			if (forgetId && frame?.topic === '__rpc' && frame.event === forgetId) {
+				lost = true
+				return
+			}
+			socket.send(raw)
+		})
+	})
+	await openForget(page)
+	await confirmAndClick(page.getByTestId('fg-forget'), undefined, personalErasureConfirmation)
+	await expect.poll(() => lost).toBe(true)
+	await expectSessionEnded(page, 'Your session ended before this tab could confirm the erasure result.')
+	await expect(page.getByTestId('fg-forget-result')).toHaveCount(0)
+})
+
 test('a completed erasure reports an unconfirmed browser cookie cleanup', async ({ page }) => {
 	await openForget(page)
 	await page.route('**/demos/forget/session', route => route.fulfill({ status: 503, body: 'temporarily unavailable' }))
