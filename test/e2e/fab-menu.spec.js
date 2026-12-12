@@ -257,8 +257,8 @@ test.describe('FAB arrangements on a large board', () => {
 		});
 	}
 
-	// Together these notes are larger than one replay entry may be, so a
-	// visitor sees the arrangement only if each moved note travels on its own.
+	// The note bodies alone exceed the replay limit. Both visitors must
+	// receive the positions without needing another loader snapshot.
 	test('an arrangement of a content-heavy board reaches every visitor', async ({ page, browser }) => {
 		test.setTimeout(90_000);
 		const NOTES = 150;

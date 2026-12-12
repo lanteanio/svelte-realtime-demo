@@ -466,10 +466,13 @@ export function publishToEveryScope(ctx, topic, event, data, options) {
  * The ordinary ctx.publish call returns before replay storage finishes.
  * @param {any} ctx
  * @param {string} topic
- * @param {'created' | 'updated' | 'deleted' | 'refreshed'} event
+ * @param {'created' | 'updated' | 'deleted' | 'refreshed' | 'arranged'} event
  * @param {any} note
  */
 export async function publishNoteRow(ctx, topic, event, note) {
+	// The ordered stream retains event data. Keep updates distinguishable
+	// from inserts so an edit cannot surface a note outside the visible window.
+	if (event === 'updated') note = { ...note, updated: true }
 	const platform = ctx.platform
 	if (!platform?.replay) {
 		const failures = publishFinalToEveryScope(ctx, topic, event, note)

@@ -5,4 +5,4 @@
  * with an older number gets a one-shot protocol-stale notice and the
  * layout shows its "new version available - reload" banner.
  */
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2

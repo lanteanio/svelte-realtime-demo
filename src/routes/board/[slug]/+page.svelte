@@ -29,6 +29,7 @@
 	import CursorOverlay from '$lib/components/CursorOverlay.svelte'
 	import ActivityTicker from '$lib/components/ActivityTicker.svelte'
 	import BoardHeader from '$lib/components/BoardHeader.svelte'
+	import { boardNotes } from '$lib/client/board-notes'
 	import { isBoardUndoShortcut, startUndoCountdown } from '$lib/client/board-undo'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { confirmDestructive } from '$lib/confirm-destructive'
@@ -44,7 +45,7 @@
 	// A resumed notes stream gets a fresh loader snapshot: transient movement
 	// deliberately has no replay sequence for gap-fill.
 	let notesResume = $state(0)
-	const notesStore = $derived(notes(boardId, notesResume))
+	const notesStore = $derived(boardNotes(notes(boardId, notesResume)))
 	const noteMovesStore = $derived(noteMoves(boardId))
 	const settingsStore = $derived(settings(boardId))
 	const activityStore = $derived(activity(boardId))

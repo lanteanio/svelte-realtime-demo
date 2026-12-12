@@ -15,8 +15,8 @@
  *
  * The arrangement actions (tidy, rearrange, shuffle, groupByAuthor)
  * update all notes in a single batch SQL query instead of one-by-one,
- * turning N+1 queries into 2 queries (1 read + 1 batch write), and emit one
- * `updated` row per note whose position or stacking changed.
+ * turning N+1 queries into 2 queries (1 read + 1 batch write), and emit
+ * one compact position patch on the same ordered stream as individual edits.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
@@ -219,17 +219,14 @@ function _ensureFlushTimer() {
 	if (_flushTimer.unref) _flushTimer.unref()
 }
 
-async function _flushNoteCache(boardEntries = null, client = null, afterCommit = null) {
+async function _flushNoteCache(boardEntries = null) {
 	const now = Date.now()
 	const dirtyEntries = []
 	const inFlight = []
 
 	if (boardEntries) {
 		for (const [id, entry] of boardEntries) {
-			// Both backends pass afterCommit while holding the board lock.
-			// A timer flush may already be queued behind this arrangement.
-			// Write directly here instead of waiting for that queued work.
-			if (!afterCommit && entry.flushPromise) {
+			if (entry.flushPromise) {
 				inFlight.push(Promise.resolve(entry.flushPromise).catch(() => {}))
 			} else if (entry.dirty) {
 				dirtyEntries.push([entry.boardId, id, entry])
@@ -275,11 +272,8 @@ async function _flushNoteCache(boardEntries = null, client = null, afterCommit =
 				})
 				return fresh
 			}
-			// Arrangement callers already hold the lock. Timer and loader flushes
-			// acquire it here so recovery publishes in database mutation order.
-			const flushPromise = afterCommit ? write(client, afterCommit) : withBoardNoteLock(boardId, write)
-			const ownsFlushSlot = !afterCommit
-			if (ownsFlushSlot) entry.flushPromise = flushPromise
+			const flushPromise = withBoardNoteLock(boardId, write)
+			entry.flushPromise = flushPromise
 			try {
 				const fresh = await flushPromise
 				// An invalidating mutation may have removed/replaced this entry while
@@ -309,7 +303,7 @@ async function _flushNoteCache(boardEntries = null, client = null, afterCommit =
 				// A delete can temporarily detach and then restore this entry when
 				// its DELETE fails. Clear this exact settled generation even while
 				// detached so a restored dirty entry remains eligible for retry.
-				if (ownsFlushSlot && entry.flushPromise === flushPromise) entry.flushPromise = null
+				if (entry.flushPromise === flushPromise) entry.flushPromise = null
 			}
 		})
 	])
@@ -324,55 +318,6 @@ function _mergeNoteCache(boardId, note) {
 	if (!entry) return note
 	mergeNoteMutation(entry, note)
 	return entry.note
-}
-
-async function arrangementNotes(boardId, client, afterCommit) {
-	const notes = await listNotes(boardId, client)
-	const boardEntries = _noteCache.get(boardId)
-	const versions = new Map()
-	if (!boardEntries || boardEntries.size === 0) return { allNotes: notes, versions }
-	const entries = new Map()
-	for (const note of notes) {
-		const entry = boardEntries.get(note.note_id)
-		if (entry) {
-			entries.set(note.note_id, entry)
-			versions.set(note.note_id, entry.version)
-		}
-	}
-	if (!entries.size) return { allNotes: notes, versions }
-	// Restrict this public operation to the visible notes on its own board.
-	await _flushNoteCache(entries, client, afterCommit)
-	return { allNotes: await listNotes(boardId, client), versions }
-}
-
-function _reconcileBatchCache(boardId, updated, versions) {
-	const boardEntries = _noteCache.get(boardId)
-	if (!boardEntries || boardEntries.size === 0) return updated
-	const effective = []
-	for (const note of updated) {
-		const entry = boardEntries.get(note.note_id)
-		effective.push(entry
-			? reconcileBatchPosition(entry, versions.get(note.note_id), note)
-			: note)
-	}
-	if (_noteCache.size > 0) _ensureFlushTimer()
-	return effective
-}
-
-/**
- * Preserve the snapshot's hydration order (`created_at, note_id`) for the
- * arrangement's events and reply, because batch UPDATE ... RETURNING order is
- * not guaranteed by Postgres.
- */
-function orderLikeSnapshot(allNotes, updated) {
-	const byId = new Map()
-	for (const note of updated) byId.set(note.note_id, note)
-	const ordered = []
-	for (const note of allNotes) {
-		const fresh = byId.get(note.note_id)
-		if (fresh) ordered.push(fresh)
-	}
-	return ordered
 }
 
 /**
@@ -599,57 +544,58 @@ export const purgeNoteDeletions = live.cron('* * * * *', 'board-note-undo-cleanu
 // All of these read all notes, compute new positions, then write
 // everything back in a single SQL query using batchUpdateNotes().
 
-/**
- * Publish an arrangement as one `updated` row per note it moved or restacked,
- * then one activity entry, to every scope.
- *
- * A row is bounded by the note size, so the replay buffer accepts every event
- * however full the board is, where one snapshot of a content-heavy board
- * exceeds the buffer's per-entry limit and reaches nobody. An `updated` row
- * also leaves alone a note created while the arrangement ran, which a
- * list-replacing snapshot taken before that insert would remove from every
- * client. A note the arrangement left in place keeps the row clients hold.
- *
- * Returns positions only: every caller already receives the rows on its own
- * notes stream, so the reply does not repeat the board's content.
- */
-async function publishArrangement(ctx, boardId, allNotes, persisted, versions, activityLabel) {
-	const updated = _reconcileBatchCache(boardId, persisted, versions)
-	const ordered = orderLikeSnapshot(allNotes, updated)
-	boardNoteSnapshots.invalidate(boardId)
-	const topic = TOPICS.notes(boardId)
-	const before = new Map(allNotes.map(note => [note.note_id, note]))
-	// Each row is sent in three scopes. Leave room for envelope overhead in
-	// the adapter's 256 KiB frame budget and drain replay before the next group.
-	let bytes = 0
-	let pending = []
-	for (const note of ordered) {
-		const held = before.get(note.note_id)
-		if (held && held.x === note.x && held.y === note.y && held.z_index === note.z_index) continue
-		const size = Buffer.byteLength(JSON.stringify(note)) + 512
-		if (bytes + size > 64 * 1024) {
-			await Promise.all(pending)
-			pending = []
-			bytes = 0
-		}
-		bytes += size
-		pending.push(publishNoteRow(ctx, topic, 'updated', note))
-	}
-	await Promise.all(pending)
-	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, activityLabel))
-	touch(ctx, boardId)
-	return ordered.map(({ note_id, x, y, z_index }) => ({ note_id, x, y, z_index }))
+// Include pending drags in the layout's SQL write. Flushing separately
+// would write and replay up to one extra full row per visible note.
+function arrangementNotes(boardId, notes, versions) {
+	const entries = _noteCache.get(boardId)
+	if (!entries) return notes
+	return notes.map(note => {
+		const entry = entries.get(note.note_id)
+		if (!entry) return note
+		versions.set(note.note_id, { entry, version: entry.version, dirty: entry.dirty })
+		return entry.dirty ? { ...note, x: entry.note.x, y: entry.note.y } : note
+	})
 }
 
 async function arrange(ctx, boardId, activityLabel, layout) {
 	validateBoardId(boardId)
-	let reply = []
+	const reply = []
 	await withBoardNoteLock(boardId, async (client, afterCommit) => {
-		const { allNotes, versions } = await arrangementNotes(boardId, client, afterCommit)
-		if (!allNotes.length) return
-		const persisted = await dbBatchUpdateNotes(layout(allNotes), client)
+		const notes = await listNotes(boardId, client)
+		if (!notes.length) return
+		const versions = new Map()
+		const input = arrangementNotes(boardId, notes, versions)
+		const persisted = await dbBatchUpdateNotes(layout(input), client)
 		afterCommit(async () => {
-			reply = await publishArrangement(ctx, boardId, allNotes, persisted, versions, activityLabel)
+			boardNoteSnapshots.invalidate(boardId)
+			// UPDATE RETURNING can reorder the rows. Follow the loader order
+			// for both the patch and the caller's full list of positions.
+			const byId = new Map(persisted.map(note => [note.note_id, note]))
+			const positions = []
+			for (const before of notes) {
+				const id = before.note_id
+				let note = byId.get(id)
+				if (!note) continue
+				const entry = _getCachedNote(boardId, id)
+				const start = versions.get(id)
+				if (entry) {
+					const version = start?.entry === entry ? start.version : undefined
+					note = reconcileBatchPosition(entry, version, note)
+					if (!entry.dirty) entry.ctx = null
+				}
+				const { x, y, z_index } = note
+				reply.push({ note_id: id, x, y, z_index })
+				// Settle a pending drag even if the layout put the note back
+				// where it was before the drag began.
+				if (start?.dirty || before.x !== x || before.y !== y || before.z_index !== z_index) {
+					positions.push([id, x, y, z_index])
+				}
+			}
+			// At most 384 UUIDs and three bounded integers per note, under
+			// 24 KiB regardless of the size or encoding of the note text.
+			if (positions.length) await publishNoteRow(ctx, TOPICS.notes(boardId), 'arranged', { positions })
+			publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, activityLabel))
+			touch(ctx, boardId)
 		})
 	})
 	return reply
@@ -709,8 +655,9 @@ export const noteMoves = live.stream(
  * Reactive stream of notes for a given board.
  *
  * The topic is dynamic: each board has its own topic (board:{id}:notes).
- * merge: 'crud' means created/updated/deleted/refreshed events are
- * automatically applied to the client's local array, keyed by note_id.
+ * Keep row changes and arrangements in delivery order, including when a
+ * resume sends both in one reply. The board folds each delivery back into
+ * the visible rows. Leave room for a full board and a burst of live events.
  *
  * Buffered drag entries are indexed per board so joins never scan unrelated
  * boards. Concurrent joins coalesce through single-flight and a short-TTL
@@ -729,5 +676,5 @@ export const notes = live.stream(
 		}
 		return boardNoteSnapshots.load(boardId, () => listNotes(boardId))
 	},
-	{ merge: 'crud', key: 'note_id', replay: true }
+	{ merge: 'latest', max: 2048, replay: true }
 )

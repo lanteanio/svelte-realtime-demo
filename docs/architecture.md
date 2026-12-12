@@ -97,7 +97,7 @@ Key optimizations:
 - **rAF cursor throttle** - outbound cursor moves coalesced to one per animation frame
 - **Per-topic broadcast budget** - each replica sends up to 1,024 movers per board every 8 ms by default (up to 125 ticks per second)
 - **RAF event batching** - incoming WebSocket events coalesced into one Svelte store update per frame
-- **Bounded publication** - arrangements group changed notes by payload size and deliver the committed rows to each replay scope.
+- **Bounded publication** - arrangements send changed note IDs, coordinates and stacking order in one patch per replay scope. The board applies patches and edits in stream order.
 - **Batch SQL** - arrangement actions update all notes in a single `unnest()` query instead of N+1
 - **Direct DOM drag** - note dragging bypasses Svelte reactivity during the drag for smooth touch performance
 - **Delayed handoff** - local drag position held for 300ms after release to avoid snap-back jitter

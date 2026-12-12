@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { parseAst } from 'vite'
+import { loadNotesModule } from '../helpers/notes-module.js'
 import { loadBoardDatabase } from '../helpers/board-database.js'
 import { BOARD_LIMITS, BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
+import { foldBoardNotes } from '../../src/lib/client/board-notes.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '../../src/lib/server/note-buffer.js'
 import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
@@ -79,16 +79,7 @@ async function handlers(overrides = {}) {
 	}
 	for (const name of ['validateBoardId', 'validateNoteId', 'validateNoteContent', 'validateCoord', 'validateNoteColor', 'validateNoteFields', 'validateZIndex']) deps[name] = (value) => value
 	Object.assign(deps, overrides)
-	let source = readFileSync(new URL('../../src/live/boards/notes.js', import.meta.url), 'utf8')
-	for (const item of (/** @type {any} */ (parseAst(source))).body.filter((node) => node.type === 'ImportDeclaration').reverse()) {
-		source = source.slice(0, item.start) + source.slice(item.end)
-	}
-	const key = `noteTest_${crypto.randomUUID()}`
-	globalThis[key] = deps
-	let module
-	try {
-		module = await import('data:text/javascript;base64,' + Buffer.from(`const {${Object.keys(deps).join(',')}} = globalThis[${JSON.stringify(key)}]\n${source}`).toString('base64'))
-	} finally { delete globalThis[key] }
+	const module = await loadNotesModule(deps)
 	return {
 		module, calls, receipt, current: () => row, flush: () => flush(),
 		failRemove: () => { removalFails = true },
@@ -156,7 +147,7 @@ test('happy-path edit, focus, finishNoteMove, and delete skip pre-SELECT while c
 	assert.equal(h.calls.reads, readsBeforeDelete, 'happy-path delete issues zero SELECTs')
 })
 
-test('arrangement does not deadlock on a pending timer flush waiting for the board lock and writes fresh coords on its own client', async () => {
+test('a queued timer flush cannot deadlock or overwrite the position committed by the arrangement', async () => {
 	let lockHeld = false
 	const lockWaiters = []
 	let timerFlushStarted = false
@@ -390,13 +381,18 @@ test('an edit after a remote arrangement publishes the latest stored position', 
 	assert.deepEqual([row.x, row.y], [95, 80])
 })
 
-test('an arrangement preserves a move arriving during its initial position flush', async () => {
-	const h = await handlers({ dbBatchUpdateNotes: async updates => updates })
+test('an arrangement preserves a move arriving during the position write', async () => {
+	const h = await handlers({
+		dbBatchUpdateNotes: async updates => {
+			await h.module.moveNote(h.ctx, 'board', 'note', 500, 360)
+			return updates
+		}
+	})
 	await h.module.moveNote(h.ctx, 'board', 'note', 410, 320)
-	h.onUpdate(() => h.module.moveNote(h.ctx, 'board', 'note', 500, 360))
 	const [reply] = await h.module.tidyNotes(h.ctx, 'board')
 	assert.deepEqual([reply.x, reply.y], [500, 360])
-	h.onUpdate(null)
+	const patch = h.calls.published.find(([, event]) => event === 'arranged')[2]
+	assert.deepEqual(patch.positions, [['note', 500, 360, 0]])
 	h.calls.deliveries.length = 0
 	await h.flush()
 	assert.deepEqual(h.calls.writes.at(-1).fields, { x: 500, y: 360 })
@@ -420,30 +416,28 @@ test('deletion waits for an in-flight position write before snapshotting', async
 	assert.equal(h.calls.snapshots[0].row.x, 410)
 })
 
-test('each arrangement emits an updated row per moved note in every scope in hydration order and flushes only its board', async () => {
+test('each arrangement folds pending moves on its board into one ordered patch in every scope', async () => {
 	const boards = ['a', 'a', 'b']
 	const rows = boards.map((board_id, index) => ({ board_id, note_id: 'n' + index, content: 'Note ' + index, x: index, y: index, color: 'blue', creator_name: 'visitor', z_index: 0 }))
 	const byId = new Map(rows.map(row => [row.note_id, row]))
 	const writes = []
 	const batches = []
-	let beforeBatch = []
 	const h = await handlers({
 		dbGetNote: async id => ({ ...byId.get(id) }),
 		listNotes: async id => rows.filter(row => row.board_id === id).map(row => ({ ...row })),
 		dbUpdateNote: async (id, fields) => { writes.push(id); return { ...Object.assign(byId.get(id), fields) } },
 		dbBatchUpdateNotes: async updates => {
-			beforeBatch = rows.filter(row => row.board_id === 'a').map(row => ({ ...row }))
 			batches.push(updates.map(update => update.note_id))
 			// Deliberately return rows in reversed order to verify snapshot order preservation.
 			return updates.map(update => ({ ...Object.assign(byId.get(update.note_id), update) })).reverse()
 		},
-		cascadeColumns: groups => [...groups].flat().map(note => ({ note_id: note.note_id, x: 0, y: 0, z_index: note.z_index })),
-		reconcileBatchPosition: (_entry, _version, fresh) => fresh
+		cascadeColumns: groups => [...groups].flat().map(note => ({ note_id: note.note_id, x: 0, y: 0, z_index: note.z_index }))
 	})
 	assert.deepEqual((await h.module.notes(h.ctx, 'a')).map(note => note.note_id), ['n0', 'n1'])
 	for (const arrange of [h.module.tidyNotes, h.module.rearrangeNotes, h.module.shuffleNotes, h.module.groupByAuthor]) {
 		await h.module.moveNote(h.ctx, 'b', 'n2', 30, 40)
 		await h.module.moveNote(h.ctx, 'a', 'n0', 20, 10)
+		const previous = rows.slice(0, 2).map(row => ({ ...row }))
 		const beforePubs = h.calls.deliveries.length
 		const result = await arrange(h.ctx, 'a')
 		assert.deepEqual(result.map(note => note.note_id), ['n0', 'n1'], 'arrangement preserves hydration order')
@@ -452,25 +446,19 @@ test('each arrangement emits an updated row per moved note in every scope in hyd
 		const noteEvents = emitted.filter(call => call.topic === 'notes:a')
 		const activityEvents = emitted.filter(call => call.topic === 'activity:a')
 		assert.equal(noteEvents.some(call => call.event === 'refreshed'), false, 'an arrangement never replaces the client list')
-		// The locked flush first settles the buffered drag of n0 in every scope.
-		assert.deepEqual(noteEvents.slice(0, 3).map(call => [call.event, call.data.note_id, call.data.x, call.data.y]),
-			[['updated', 'n0', 20, 10], ['updated', 'n0', 20, 10], ['updated', 'n0', 20, 10]])
-		const held = new Map(beforeBatch.map(row => [row.note_id, row]))
-		const moved = result.filter(position => {
-			const row = held.get(position.note_id)
-			return row.x !== position.x || row.y !== position.y || row.z_index !== position.z_index
-		}).map(position => position.note_id)
-		for (const scope of [null, 'acme', 'globex']) {
-			const updates = noteEvents.slice(3).filter(call => call.scope === scope)
-			assert.deepEqual(updates.map(call => call.event), moved.map(() => 'updated'))
-			assert.deepEqual(updates.map(call => call.data.note_id), moved, 'one updated row per moved note, in hydration order')
-			for (const call of updates) {
-				assert.deepEqual(call.data, byId.get(call.data.note_id), 'each event carries the whole stored row')
-			}
+		assert.equal(noteEvents.length, 3)
+		assert.deepEqual(noteEvents.map(call => call.scope), [null, 'acme', 'globex'])
+		const changed = rows.slice(0, 2).filter((row, i) =>
+			i === 0 || row.x !== previous[i].x || row.y !== previous[i].y || row.z_index !== previous[i].z_index)
+		for (const { event, data } of noteEvents) {
+			assert.equal(event, 'arranged')
+			assert.deepEqual(data.positions, changed.map(n => [n.note_id, n.x, n.y, n.z_index]))
+			const merged = foldBoardNotes([...previous, data])
+			assert.deepEqual(merged, rows.slice(0, 2))
+			assert.notEqual(merged[0], previous[0], 'the pending move receives a fresh row for settlement')
 		}
-		assert.equal(noteEvents.length, 3 + moved.length * 3)
-		assert.equal(activityEvents.length, 3, 'one activity event per active scope')
-		assert.deepEqual(writes.splice(0), ['n0'])
+		assert.equal(activityEvents.length, 3)
+		assert.deepEqual(writes, [], 'the board write already includes the drag')
 		for (const position of result) {
 			assert.deepEqual(Object.keys(position).sort(), ['note_id', 'x', 'y', 'z_index'], 'the reply carries positions, not note content')
 		}
@@ -488,30 +476,63 @@ test('each arrangement emits an updated row per moved note in every scope in hyd
 	assert.ok(writes.includes('n2'), 'the independent timer still persists the other board drag')
 })
 
-test('arranging a content-heavy board publishes no note event above the replay entry limit', async () => {
-	const REPLAY_ENTRY_LIMIT = 262_144
-	const maximum = BOARD_LIMITS.board.notes
-	const rows = Array.from({ length: maximum }, () => ({
+test('a full board shuffle costs one replay entry per scope including every pending drag', async () => {
+	const rows = Array.from({ length: BOARD_LIMITS.board.notes }, () => ({
 		note_id: crypto.randomUUID(), board_id: 'board', content: 'x'.repeat(750),
 		x: 200, y: 200, color: '#fef08a', creator_name: 'Visitor', z_index: 0
 	}))
 	const byId = new Map(rows.map(row => [row.note_id, row]))
-	assert.ok(Buffer.byteLength(JSON.stringify(rows)) > REPLAY_ENTRY_LIMIT, 'the board as one payload exceeds the replay entry limit')
+	let stored = []
+	assert.ok(Buffer.byteLength(JSON.stringify(rows)) > 262_144, 'a whole-board snapshot would exceed the replay limit')
 	const h = await handlers({
+		dbGetNote: async id => ({ ...byId.get(id) }),
 		listNotes: async () => rows.map(row => ({ ...row })),
-		dbBatchUpdateNotes: async updates => updates.map(update => ({ ...Object.assign(byId.get(update.note_id), update) })),
-		cascadeColumns: groups => [...groups].flat().map((note, index) => ({ note_id: note.note_id, x: 10 + index, y: 10, z_index: 0 }))
+		dbBatchUpdateNotes: async updates => {
+			stored = updates.map(update => ({ ...byId.get(update.note_id), ...update }))
+			return [...stored].reverse()
+		}
 	})
-	const result = await h.module.rearrangeNotes(h.ctx, 'board')
-	assert.equal(result.length, maximum)
-	const noteEvents = h.calls.deliveries.filter(call => call.topic === 'notes:board')
-	assert.equal(noteEvents.length, maximum * 3, 'every moved note reaches every scope once')
-	assert.equal(noteEvents.reduce((bytes, call) => bytes + Buffer.byteLength(JSON.stringify(call.data)), 0),
-		3 * rows.reduce((bytes, note) => bytes + Buffer.byteLength(JSON.stringify(note)), 0))
-	for (const call of noteEvents) {
-		assert.equal(call.event, 'updated')
-		assert.ok(Buffer.byteLength(JSON.stringify(call.data)) < REPLAY_ENTRY_LIMIT / 64)
+	const replay = []
+	const ctx = {
+		...h.ctx,
+		platform: { ...h.ctx.platform, replay: { publish: async (_platform, topic, event, data) => {
+			replay.push({ topic, event, data: JSON.parse(JSON.stringify(data)) })
+		} } }
 	}
+	for (const drag of [false, true]) {
+		if (drag) for (const note of rows) await h.module.moveNote(ctx, 'board', note.note_id, 321, 654)
+		const positions = await h.module.shuffleNotes(ctx, 'board')
+		if (drag) await h.flush()
+		assert.equal(positions.length, rows.length)
+		assert.equal(replay.length, 3)
+		assert.deepEqual(replay.map(e => e.topic), ['notes:board', '@t/acme/notes:board', '@t/globex/notes:board'])
+		const held = new Map(stored.map(note => [note.note_id, note]))
+		for (const { event, data } of replay.splice(0)) {
+			assert.equal(event, 'arranged')
+			assert.deepEqual(data, { positions: positions.map(n => [n.note_id, n.x, n.y, n.z_index]) })
+			assert.ok(Buffer.byteLength(JSON.stringify(data)) < 24 * 1024)
+			assert.deepEqual(foldBoardNotes([...rows, data]), rows.map(row => held.get(row.note_id)))
+		}
+		assert.equal(h.calls.writes.length, 0)
+	}
+})
+
+test('a single delivery folds patches, edits and deletes without exposing hidden notes', () => {
+	const note = { note_id: 'a', board_id: 'board', x: 1, y: 2, z_index: 0, content: 'Saved' }
+	const peer = { ...note, note_id: 'b' }
+	const created = { ...note, note_id: 'c' }
+	const received = foldBoardNotes([
+		note, peer,
+		{ ...note, updated: true, content: 'Changed' },
+		{ ...note, updated: true, note_id: 'hidden' },
+		{ positions: [['a', 100, 200, 1], ['hidden', 0, 0, 2]] },
+		created,
+		{ note_id: 'b' },
+		{ positions: [['b', 0, 0, 3], ['a', 300, 400, 4]] }
+	])
+	assert.deepEqual(received, [{ ...note, content: 'Changed', x: 300, y: 400, z_index: 4 }, created])
+	assert.equal(received[1], created)
+	assert.equal(foldBoardNotes(received), received, 'compacted rows need no further hydration')
 })
 
 test('concurrent notes stream joins coalesce onto a single listNotes query and invalidate on mutation', async () => {
@@ -631,13 +652,13 @@ test('memory queues same-board writers through failed delivery while other board
 	assert.deepEqual(order, ['sending', 'other', 'second', 'third'])
 })
 
-test('a memory arrangement flushes dirty coordinates without reacquiring its own lock', { timeout: 5000 }, async () => {
+test('a memory arrangement commits dirty coordinates without reacquiring its own lock', { timeout: 5000 }, async () => {
 	const { withBoardNoteLock } = await loadBoardDatabase()
 	const h = await handlers({ withBoardNoteLock, dbBatchUpdateNotes: async updates => updates })
 	await h.module.moveNote(h.ctx, 'board', 'note', 120, 240)
-	await h.module.shuffleNotes(h.ctx, 'board')
+	assert.deepEqual(await h.module.tidyNotes(h.ctx, 'board'), [{ note_id: 'note', x: 120, y: 240, z_index: 0 }])
 	await h.flush()
-	assert.deepEqual(h.calls.writes, [{ boardId: 'board', fields: { x: 120, y: 240 } }])
+	assert.deepEqual(h.calls.writes, [])
 })
 
 test('all note operations await even the slowest replay scope before unlocking', async () => {
@@ -673,7 +694,7 @@ test('all note operations await even the slowest replay scope before unlocking',
 	await h.module.shuffleNotes(ctx, 'board')
 	await h.module.deleteNote(ctx, 'board', 'note')
 	await h.module.undoNoteDeletion(ctx, 'board', 'token')
-	assert.deepEqual(delivered, ['created', ...Array(5).fill('updated'), 'deleted', 'created'].map(event => ({ event, locked: true })))
+	assert.deepEqual(delivered, ['created', ...Array(4).fill('updated'), 'arranged', 'deleted', 'created'].map(event => ({ event, locked: true })))
 })
 
 test('a session ending during an earlier publication cancels the queued memory write', async () => {
