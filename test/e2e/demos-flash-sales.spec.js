@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { expectTouchTarget, openTouchPage, refuseRpc, waitForWS } from './helpers.js'
 import { confirmSaleReset, openSale } from './flash-sales-helpers.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
 import { frameEvents } from './wire-frames.js'
@@ -49,6 +49,21 @@ async function runStress(page) {
 }
 
 test.describe('/demos/flash-sales', () => {
+	for (const stream of ['productList', 'couponPool', 'recentSales']) {
+		test(`recovers a refused ${stream} on the original connection`, async ({ page }) => {
+			const seen = await refuseRpc(page, 'demos/flash-sales/' + stream, { retryAfter: 1500 })
+			await page.goto('/demos/flash-sales')
+			await expect(page.getByTestId('sale-interruption')).toContainText('Retrying')
+			await expect.poll(() => seen.attempts).toBe(2)
+			await expect(page.getByTestId('sale-interruption')).toHaveCount(0)
+			await expect(stockBadge(page, 'phone')).toHaveText(/\d+ \/ 5 left/)
+			await expect(page.getByTestId('coupon-pool')).toHaveText(/^\d+$/)
+			await expect(page.getByTestId('sales-empty').or(page.getByTestId('sales-list'))).toBeVisible()
+			expect(seen.at[1] - seen.at[0]).toBeGreaterThanOrEqual(1450)
+			expect(seen.connections).toBe(1)
+		})
+	}
+
 	test('renders the complete catalog, prices, stock, stress controls, coupon, and identity', async ({ page }) => {
 		await reset(page)
 		await expect(page.getByRole('heading', { name: 'Flash sales: atomic inventory under contention' })).toBeVisible()

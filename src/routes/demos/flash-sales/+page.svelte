@@ -17,6 +17,7 @@
 	import { confirmDestructive } from '$lib/confirm-destructive'
 	import { onMount, onDestroy } from 'svelte'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
+	import { isTemporaryRefusal, retryRefusedStream } from '$lib/refusal-retry'
 	import {
 		myFlashState,
 		buyProduct,
@@ -45,6 +46,13 @@
 	})
 
 	// --- Live streams ---
+	const inventory = retryRefusedStream(productList)
+	const sales = retryRefusedStream(recentSales)
+	const pool = retryRefusedStream(couponPool)
+	const inventoryError = inventory.error
+	const salesError = sales.error
+	const poolError = pool.error
+	const interrupted = $derived([$inventoryError, $salesError, $poolError].filter(Boolean))
 	let productsList = $state([])
 	let recentSalesSnapshot = $state([])
 	let salesGeneration = $state(0)
@@ -53,7 +61,7 @@
 
 	$effect(() => {
 		const known = new Map()
-		const off = productList.subscribe((v) => {
+		const off = inventory.subscribe((v) => {
 			if (!v) return
 			// Different workers may publish in a different order than Redis
 			// committed their writes. Keep the latest version for each product.
@@ -70,7 +78,7 @@
 	})
 
 	$effect(() => {
-		const off = recentSales.subscribe((v) => {
+		const off = sales.subscribe((v) => {
 			recentSalesSnapshot = (v ?? []).slice().sort((a, b) => b.ts - a.ts)
 		})
 		return () => off()
@@ -83,7 +91,7 @@
 	let poolLive = $state(/** @type {number | null} */ (null))
 
 	$effect(() => {
-		const off = couponPool.subscribe((v) => {
+		const off = pool.subscribe((v) => {
 			if (v && typeof v.poolRemaining === 'number') poolLive = v.poolRemaining
 			// A delayed purchase publication can arrive after the reset's
 			// deletion. Keep sales from earlier generations out of the feed.
@@ -298,6 +306,13 @@
 		{/if}
 	</header>
 
+	{#if interrupted.length}
+		<p class="alert alert-warning text-sm" role="status" data-testid="sale-interruption">
+			Some sale updates are unavailable.
+			{interrupted.every(isTemporaryRefusal) ? 'Retrying automatically.' : 'Reload to reconnect.'}
+		</p>
+	{/if}
+
 	<!-- Coupon -->
 	<section class="card bg-base-200" data-testid="coupon-section">
 		<div class="card-body py-3 space-y-2">
@@ -312,7 +327,7 @@
 					{couponBusy ? 'Claiming...' : (state.alreadyClaimed ? 'Re-check coupon' : 'Claim coupon')}
 				</button>
 				<span class="text-xs text-muted">
-					Pool remaining: <strong data-testid="coupon-pool">{poolRemaining}</strong> / {state.couponPoolInitial}
+					Pool remaining: <strong data-testid="coupon-pool">{$poolError ? '-' : poolRemaining}</strong> / {state.couponPoolInitial}
 				</span>
 				{#if couponResult}
 					{#if couponResult.kind === 'ok'}
@@ -440,7 +455,9 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="sales-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent sales ({salesList.length})</h2>
-			{#if salesList.length === 0}
+			{#if $salesError}
+				<p class="text-muted text-sm">Recent sales unavailable.</p>
+			{:else if salesList.length === 0}
 				<p class="text-muted text-sm" data-testid="sales-empty">Nothing yet.</p>
 			{:else}
 				<ul class="space-y-1 text-xs font-mono" data-testid="sales-list">

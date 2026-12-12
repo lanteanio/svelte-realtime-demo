@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Flash sales shows a notice and retries product, coupon and recent sale subscriptions after temporary refusals.
 - Checkout refreshes storage availability on reconnect so a missed recovery no longer leaves orders disabled.
 - The navbar waits for the connected visitor's name and color, including after a reconnect or when cookies are disabled.
 - Cluster cron uses the shared sequence to identify the latest tick and its publisher even when worker clocks disagree.
