@@ -32,6 +32,24 @@ test('home stream subscribers receive no presence roster or cursor subscription'
 	assert.deepEqual(joined, [])
 })
 
+test('board data streams keep the shared roster independent of their subscription lifecycle', async () => {
+	const calls = []
+	const plugin = { hooks: {
+		subscribe: (_ws, topic) => calls.push(['subscribe', topic]),
+		unsubscribe: (_ws, topic) => calls.push(['unsubscribe', topic])
+	} }
+	const hooks = boardHooks(plugin, plugin, user => user?.tenant ?? null)
+	for (const tenant of [null, 'acme']) {
+		const ws = { getUserData: () => ({ id: 'visitor', tenant }) }
+		const board = (tenant ? '@t/acme/' : '') + 'board:12345678-1234-1234-1234-123456789abc'
+		const topics = ['notes', 'settings', 'activity', 'moves'].map(name => board + ':' + name)
+		for (const topic of topics) assert.equal(await hooks.subscribe(ws, topic, {}), undefined)
+		assert.deepEqual({ ...await hooks.subscribeBatch(ws, topics, {}) }, {})
+		for (const topic of topics) hooks.unsubscribe(ws, topic, {})
+	}
+	assert.deepEqual(calls, [])
+})
+
 test('a tenant connection keeps the org and private-room gates and joins plugins on its wire topic', async () => {
 	const { hooks, joined, socket } = setup()
 	const ws = socket({ id: 'u1', org: 'acme', tenant: 'acme' })

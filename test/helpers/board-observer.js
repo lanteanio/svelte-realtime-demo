@@ -5,7 +5,7 @@ import { live, LiveError, unsubscribe, close, realtime } from 'svelte-realtime/s
 import { isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS } from '../../src/lib/server/redis-breakers.js'
 import { validateBoardId } from '../../src/lib/server/validate.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
-import { createBoardPresenceLifecycle, isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
+import { createBoardPresenceLifecycle, isBoardDataTopic, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
 import { DOCUMENT_FEEDBACK } from '../../src/lib/document-feedback.js'
 import { documentPage } from '../../src/lib/server/document-limits.js'
 import { isPerFrameRpc } from '../../src/lib/server/rpc-limits.js'
@@ -85,10 +85,10 @@ export function boardHooks(presence, cursor, tenant, sessionRevocation = localRe
 		&& node.declaration?.declarations?.[0]?.id.name === 'close')?.declaration
 	assert.ok(closeDeclaration, 'the app exports its close lifecycle')
 	const sessionRenewal = createSessionRenewal({ lookup: async () => null, expire() {} })
-	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'isBoardMovesTopic', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
+	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'isBoardDataTopic', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
 		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity', 'sessionRenewal', 'sessionOf', 'tenantScopeTracker', 'galleryPresence',
 		`${bodies}; ${source.slice(closeDeclaration.start, closeDeclaration.end)}; return { subscribeGate, subscribeBatchGate, unsubscribe, close }`)(
-		presence, cursor, usesExplicitBoardPresenceLifecycle, isBoardMovesTopic, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
+		presence, cursor, usesExplicitBoardPresenceLifecycle, isBoardDataTopic, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
 			const result = operation()
 			if (result?.catch) result.catch(() => {})
 		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {},

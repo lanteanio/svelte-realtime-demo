@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createBoardPresenceLifecycle, isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
+import { createBoardPresenceLifecycle, isBoardDataTopic, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
 
 function harness({ failAttach = false, denyGrant = false, syncGate = null } = {}) {
 	const roles = new Set()
@@ -47,10 +47,14 @@ test('canonical and role board topics bypass automatic plugin participation in e
 	for (const other of ['global', 'board:123:notes', '@t/acme/demos:chat:public']) {
 		assert.equal(usesExplicitBoardPresenceLifecycle(other), false)
 	}
-	assert.equal(isBoardMovesTopic('board:12345678-1234-1234-1234-123456789abc:moves'), true)
-	assert.equal(isBoardMovesTopic('@t/acme/board:12345678-1234-1234-1234-123456789abc:moves'), true)
-	assert.equal(isBoardMovesTopic('demos:chess:moves'), false)
-	assert.equal(isBoardMovesTopic('board:12345678-1234-1234-1234-123456789abc:notes'), false)
+	for (const suffix of ['moves', 'notes', 'settings', 'activity']) {
+		assert.equal(isBoardDataTopic(`${topic}:${suffix}`), true)
+		assert.equal(isBoardDataTopic(`${roleBase}:${suffix}`), true)
+		assert.equal(isBoardDataTopic(`${roleBase}:${suffix}:nested`), false)
+	}
+	assert.equal(isBoardDataTopic('demos:chess:moves'), false)
+	assert.equal(isBoardDataTopic(topic), false)
+	assert.equal(isBoardDataTopic(`${roleBase}:participant`), false)
 })
 
 for (const first of ['observer', 'participant']) {

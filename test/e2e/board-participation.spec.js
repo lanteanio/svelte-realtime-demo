@@ -12,7 +12,7 @@ async function observeConnections(page) {
 	await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 		const server = socket.connectToServer()
 		const cursorTopics = new Map()
-		const record = { sequence: 0, requests: [], replies: [], pluginFrames: [], legacy: [], held: [], holdReply: false, rejectNext: false, rejections: 0, release: () => {}, close: () => {
+		const record = { sequence: 0, requests: [], replies: [], pluginFrames: [], pluginTopics: new Set(), legacy: [], held: [], holdReply: false, rejectNext: false, rejections: 0, release: () => {}, close: () => {
 			socket.close({ code: 1012, reason: 'test reconnect' })
 			server.close()
 		} }
@@ -53,8 +53,14 @@ async function observeConnections(page) {
 					if (value.rpc === 'boards/cursors/participateBoard') record.requests.push({ ...value, sequence, at: Date.now() })
 					if (['boards/cursors/joinBoard', 'boards/cursors/leaveBoard'].includes(value.rpc)) record.legacy.push(value.rpc)
 					if (['cursor', 'cursor-snapshot', 'cursor-viewport', 'presence-snapshot'].includes(value.type)) record.pluginFrames.push({ ...value, sequence })
-				} else if (isReply(value)) {
-					record.replies.push({ ...value, sequence })
+				} else {
+					if (isReply(value)) record.replies.push({ ...value, sequence })
+					// Observe binary topic bindings as well as ordinary JSON events.
+					const topics = value.type === 'wire-id-batch'
+						? value.m.map(([suffix]) => value.p + suffix) : [value.topic]
+					for (const topic of topics) {
+						if (/^__(presence|cursor):/.test(topic)) record.pluginTopics.add(topic)
+					}
 				}
 			}
 		}
@@ -102,6 +108,10 @@ async function assertReady(page, connection, expectedReplies, expectedRequests =
 	if (!canvas) throw new Error('board canvas has no bounding box')
 	await page.mouse.move(canvas.x + 180, canvas.y + 160)
 	await expect.poll(() => connection.pluginFrames.filter((frame) => frame.type === 'cursor' && frame.topic === topic).length).toBeGreaterThan(0)
+	for (const plugin of ['presence', 'cursor']) {
+		await expect.poll(() => connection.pluginTopics.has(`__${plugin}:${topic}`)).toBe(true)
+	}
+	expect([...connection.pluginTopics].filter(name => /board:[\da-f-]+:(notes|settings|activity|moves)$/.test(name))).toEqual([])
 	expect(connection.pluginFrames.filter((frame) => frame.topic.startsWith('@t/'))).toEqual([])
 	// A home-card observer may already have permission to request presence.
 	// Cursor access belongs to participation and must follow its reply.

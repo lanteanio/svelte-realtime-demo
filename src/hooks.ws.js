@@ -49,7 +49,7 @@ import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-p
 import { documentBudgetKey, documentPage } from '$lib/server/document-limits'
 import { DOCUMENT_FEEDBACK } from '$lib/document-feedback'
 import { isPerFrameRpc } from '$lib/server/rpc-limits'
-import { isBoardMovesTopic, usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
+import { isBoardDataTopic, usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
 import { createTenantScopeTracker, setTenantScopeTracker } from '$lib/server/tenants'
 import { boardNoteSnapshots } from '$lib/server/note-snapshot-cache'
@@ -562,8 +562,9 @@ function joinPlugins(ws, wireTopic, ctx, label) {
 	// Managed board streams own participant and observer roles, including the
 	// shared board topic they explicitly grant. Checking that grant
 	// must not delegate to a plugin subscribe hook and turn an observer into a
-	// participant. The shared helper also recognizes the managed role topics.
-	if (usesExplicitBoardPresenceLifecycle(wireTopic) || isBoardMovesTopic(wireTopic)) return
+	// participant. Board data streams carry notes, settings and activity.
+	// Joining them as well would repeat each roster heartbeat four times.
+	if (usesExplicitBoardPresenceLifecycle(wireTopic) || isBoardDataTopic(wireTopic)) return
 	// The board index and gallery streams carry projections. Joining a
 	// presence or cursor plugin here would send a roster to every reader.
 	if (/(?:^|\/)(?:boards|gallery:(?:online|boards|recipients))$/.test(wireTopic)) return
@@ -618,7 +619,7 @@ export function unsubscribe(ws, topic, ctx) {
 	// managed-topic drain (room presence, enumeration, and owner succession).
 	// Extension presence cleanup is separate and remains topic-specific below.
 	bestEffort('realtime unsubscribe hook', () => realtimeUnsubscribe(ws, topic, ctx), ws)
-	if (usesExplicitBoardPresenceLifecycle(topic) || isBoardMovesTopic(topic)) return
+	if (usesExplicitBoardPresenceLifecycle(topic) || isBoardDataTopic(topic)) return
 	bestEffort('presence unsubscribe hook', () => presence.hooks.unsubscribe(ws, topic, ctx), ws)
 }
 

@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Board visitors receive one roster heartbeat instead of repeats for notes, settings and activity.
 - Compose preserves the configured origin policy when either the app or the migration service builds the shared image. The build no longer needs a webhook secret argument.
 - Board and note RPCs require lowercase UUIDs so each row has a single lock, topic and cache key.
 - Note changes reach each replay log in board order before the next write, including in memory.

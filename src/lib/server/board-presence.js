@@ -3,14 +3,14 @@ import { LiveError } from 'svelte-realtime/server'
 // Match the app-owned suffix, including a framework-scoped wire topic. The
 // framework remains responsible for deciding and granting the tenant scope.
 const BOARD_PRESENCE_TOPIC_RE = /(?:^|\/)board:[0-9a-f-]+(?::observer|:participant)?$/i
-const BOARD_MOVES_TOPIC_RE = /(?:^|\/)board:[0-9a-f-]+:moves$/i
+const BOARD_DATA_TOPIC_RE = /(?:^|\/)board:[0-9a-f-]+:(?:moves|notes|settings|activity)$/i
 
 export function usesExplicitBoardPresenceLifecycle(topic) {
 	return typeof topic === 'string' && BOARD_PRESENCE_TOPIC_RE.test(topic)
 }
 
-export function isBoardMovesTopic(topic) {
-	return typeof topic === 'string' && BOARD_MOVES_TOPIC_RE.test(topic)
+export function isBoardDataTopic(topic) {
+	return typeof topic === 'string' && BOARD_DATA_TOPIC_RE.test(topic)
 }
 
 /** Independent managed roles sharing the gallery's board roster and cursors. */
