@@ -107,14 +107,14 @@ test('a visitor resuming in a tenant nobody used meanwhile receives the sequence
 })
 
 // The bus is activated after each worker installs its local delivery hooks.
-async function boardWorker(channel, handler) {
+async function boardWorker(channel, replay, handler) {
 	const server = await createTestServer({ authorizeWireSubscribe: 'strict', handler })
 	const bus = createPubSubBus(client, { channel, platformContract: TEST_PLATFORM_CONTRACT })
+	Object.assign(server.platform, { replay })
 	return { server, bus }
 }
 
-async function startWorker({ server, bus }, replay) {
-	server.platform.replay = replay
+async function startWorker({ server, bus }) {
 	await bus.activate(server.platform)
 	return bus.wrap(server.platform)
 }
@@ -126,7 +126,6 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	const acme = `@t/acme/${topic}`
 	const env = createTestEnv()
 	const replay = createReplay(client, { size: 200, ttl: 60 })
-	env.platform.replay = replay
 	const original = { note_id: crypto.randomUUID(), board_id: board, x: 5, y: 7, z_index: 0, content: 'First' }
 	const other = { ...original, note_id: crypto.randomUUID(), content: 'Second' }
 	const initial = [original, ...Array.from({ length: BOARD_LIMITS.board.notes - 1 }, () => ({
@@ -164,8 +163,8 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	env.register('layout', { notes: reader.notes })
 
 	const channel = 'test:' + board
-	const source = await boardWorker(channel, {})
-	const peer = await boardWorker(channel, {
+	const source = await boardWorker(channel, replay, {})
+	const peer = await boardWorker(channel, replay, {
 		upgrade: () => ({ id: 'guest', tenant: 'acme' }),
 		subscribe: hooks.subscribe, subscribeBatch: hooks.subscribeBatch,
 		message: createMessage()
@@ -186,20 +185,20 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 		realtime({ tenant: null })
 	})
 	observeBoardNoteDelivery(server.platform, cache)
-	// Pause the second layout at B's inbound bus boundary until its own
-	// committed move is visible. The SDK delivers both frames to the socket.
+	// Hold every scope at B's inbound bus boundary. No sibling scope can
+	// invalidate B's cache before a newcomer asks for the new replay head.
 	const receive = server.platform.deliverReceived.bind(server.platform)
-	let hold = false
 	const delayed = []
 	server.platform.deliverReceived = (wire, event, data, options) => {
-		if (hold && wire === acme && event === 'arranged') {
+		if (event === 'arranged') {
 			delayed.push(() => receive(wire, event, data, options))
 			return true
 		}
 		return receive(wire, event, data, options)
 	}
-	const remote = { platform: await startWorker(source, replay) }
-	const platform = await startWorker(peer, replay)
+	const remote = { platform: await startWorker(source) }
+	const platform = await startWorker(peer)
+	env.platform.replay = platform.replay
 	const publish = (event, data) => publishNoteRow({ platform }, topic, event, data)
 	await publish('created', original)
 	connection = connect({ url: server.wsUrl, auth: false })
@@ -211,29 +210,38 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	await waitFor(() => rows?.[0]?.content === 'First')
 	const first = rows
 	const layout = await writer.shuffleNotes(remote, board)
-	await waitFor(() => rows?.[0]?.x === layout[0].x)
-	assert.deepEqual(rows, initial.map((note, i) => ({ ...note, ...layout[i] })))
-	assert.deepEqual(first, initial)
-	assert.equal(loads, 1, 'ordered layouts do not trigger a full reload')
+	await waitFor(() => delayed.length === 3)
+	assert.deepEqual(rows, initial)
+	assert.equal(loads, 1)
 	const visitor = env.connect({ id: 'newcomer', tenant: 'acme' })
 	const joined = await resume(visitor, 'layout/notes', [board])
 	visitor.disconnect()
 	assert.equal(joined.seq, 2)
-	assert.deepEqual(joined.data, committed, 'a warm join on B sees the relayed layout')
-	assert.equal(loads, 2)
+	assert.equal(joined.data[0].x, layout[0].x, 'the snapshot already includes the delayed layout')
+	assert.deepEqual(joined.data, committed)
+	for (const deliver of delayed.splice(0)) deliver()
+	await waitFor(() => rows?.[0]?.x === layout[0].x)
+	assert.deepEqual(rows, initial.map((note, i) => ({ ...note, ...layout[i] })))
+	assert.deepEqual(first, initial)
+	visitor.reconnect()
+	const resumed = await resume(visitor, 'layout/notes', [board], joined)
+	visitor.disconnect()
+	assert.equal(resumed.replay, true)
+	assert.deepEqual(resumed.data, [], 'no event remains to repair an old snapshot at this cursor')
+	assert.equal(loads, 2, 'ordered layouts do not trigger a full reload')
 	for (const wire of [topic, acme, `@t/globex/${topic}`]) {
 		const history = await replay.read(wire, 0)
 		assert.deepEqual(history.events.map(e => e.event), ['created', 'arranged'])
 	}
-	hold = true
+	// The second layout reaches B after its own newer move.
 	const previousLayout = committed
 	await writer.shuffleNotes(remote, board)
-	await waitFor(() => delayed.length === 1)
+	await waitFor(() => delayed.length === 3)
 	const index = committed.findIndex((note, i) => note.x !== previousLayout[i].x || note.y !== previousLayout[i].y)
 	const moved = await reader.finishNoteMove({ platform }, board, committed[index].note_id, 233, 622)
 	await waitFor(() => rows?.[index]?.x === moved.x && rows[index].y === moved.y)
 	assert.equal(loads, 2, 'the local move needs no extra snapshot')
-	delayed[0]()
+	for (const deliver of delayed.splice(0)) deliver()
 	await waitFor(() => loads === 3 && rows?.every((note, i) => note.x === committed[i].x && note.y === committed[i].y))
 	assert.deepEqual(rows, committed, 'the newer move wins and the rest of the layout is restored')
 

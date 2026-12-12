@@ -150,25 +150,42 @@ export function observeBoardNoteDelivery(platform, cache = boardNoteSnapshots) {
 	observed.add(platform)
 	const heads = new Map()
 
-	function needsSnapshot(topic, options) {
+	function observeHead(topic, options, reading = false) {
 		if (typeof topic !== 'string' || !topic.endsWith(':notes') || !BOARD_NOTES_TOPIC_RE.test(topic)) return false
-		cache.invalidateTopic(topic)
 		const seq = options?.seq
-		if (!Number.isSafeInteger(seq) || seq < 1) return false
-		const epoch = options.epoch
+		const epoch = options?.epoch
 		const head = heads.get(topic)
+		if (reading && head && head.seq === seq && head.epoch === epoch) return false
+		cache.invalidateTopic(topic)
+		if (!Number.isSafeInteger(seq) || seq < 0) return false
 		if (head && head.epoch === epoch && seq < head.seq) return true
 		if (head) heads.delete(topic)
 		else if (heads.size >= MAX_NOTE_TOPICS) heads.delete(heads.keys().next().value)
 		heads.set(topic, { seq, epoch })
-		return Boolean(head && head.epoch !== epoch)
+		// The first publish assigns an epoch to a previously empty topic.
+		return Boolean(head?.seq && head.epoch !== epoch)
+	}
+
+	// The dispatcher reads the cursor before calling the loader. Redis can
+	// already contain a commit whose relay has not reached this worker. In
+	// that case detach both warm and pending loads before returning the head.
+	const replay = platform.replay
+	if (typeof replay?.read === 'function') {
+		platform.replay = {
+			...replay,
+			async read(topic, ...args) {
+				const result = await replay.read(topic, ...args)
+				observeHead(topic, result, true)
+				return result
+			}
+		}
 	}
 
 	for (const method of ['publish', 'deliverReceived']) {
 		if (typeof platform[method] !== 'function') continue
 		const send = platform[method].bind(platform)
 		platform[method] = function (topic, event, data, options) {
-			if (needsSnapshot(topic, options)) return send(topic, '__realtime.gap', gap, gapOptions(options))
+			if (observeHead(topic, options)) return send(topic, '__realtime.gap', gap, gapOptions(options))
 			return send(topic, event, data, options)
 		}
 	}
@@ -179,7 +196,7 @@ export function observeBoardNoteDelivery(platform, cache = boardNoteSnapshots) {
 			if (Array.isArray(messages)) {
 				for (let i = 0; i < messages.length; i++) {
 					const message = messages[i]
-					if (!needsSnapshot(message?.topic, message?.options)) continue
+					if (!observeHead(message?.topic, message?.options)) continue
 					if (local === messages) local = messages.slice()
 					local[i] = { topic: message.topic, event: '__realtime.gap', data: gap, options: gapOptions(message.options) }
 				}

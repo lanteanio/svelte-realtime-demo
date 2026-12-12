@@ -164,3 +164,47 @@ test('worker delivery tracks each notes scope independently and recovers only di
 	platform.deliverReceived(`board:${id}:moves`, 'set', moved, { seq: false })
 	assert.deepEqual(await load(), [4])
 })
+
+test('a new replay head detaches pending snapshots while equal heads still share one load', async () => {
+	const cache = createNoteSnapshotCache({ now: () => 1 })
+	const id = '12345678-1234-4123-8123-123456789abc'
+	const topic = `@t/acme/board:${id}:notes`
+	let head = { seq: 1, epoch: 5 }
+	let reads = 0
+	const platform = {
+		replay: {
+			async read(wire, cursor) {
+				assert.equal(wire, topic)
+				assert.equal(cursor, Number.MAX_SAFE_INTEGER)
+				reads++
+				return head
+			}
+		}
+	}
+	observeBoardNoteDelivery(platform, cache)
+	const read = async () => assert.equal(await platform.replay.read(topic, Number.MAX_SAFE_INTEGER), head)
+	const pending = Promise.withResolvers()
+	const fetches = []
+	const fetchNotes = async () => {
+		fetches.push(head)
+		return fetches.length === 1 ? pending.promise : [head]
+	}
+	await read()
+	const first = cache.load(id, fetchNotes)
+	await read()
+	assert.equal(cache.load(id, fetchNotes), first)
+	head = { seq: 2, epoch: 5 }
+	await read()
+	const current = cache.load(id, fetchNotes)
+	assert.notEqual(current, first)
+	assert.deepEqual(await current, [head])
+	pending.resolve([fetches[0]])
+	assert.deepEqual(await first, [fetches[0]])
+	await read()
+	assert.deepEqual(await cache.load(id, fetchNotes), [head], 'the old load cannot repopulate the cache')
+	head = { seq: 2, epoch: 6 }
+	await read()
+	assert.deepEqual(await cache.load(id, fetchNotes), [head])
+	assert.equal(fetches.length, 3)
+	assert.equal(reads, 5, 'each dispatcher call uses only its existing replay read')
+})
