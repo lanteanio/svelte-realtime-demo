@@ -49,6 +49,7 @@ import { redis } from '$lib/server/redis'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { forgetBoardCapacityOwner } from '$lib/server/db'
 import { eraseIdentity } from '$lib/server/forget-cascade'
+import { aggregateGenerations } from '$lib/server/aggregate-generations'
 import { TRACE_SOURCE_FULL, traceLogKey } from '$lib/server/forget-traces'
 import { eraseVisitorTraces as eraseTraceLog, recordTraceRefusal, traceStore, warmTraceStorage } from '$lib/server/forget-trace-metrics'
 import { sessionOf } from '$lib/server/session-revocation'
@@ -179,6 +180,10 @@ export const erasureSubject = live((ctx) => ({ id: ctx.user.id, name: ctx.user.n
  * app-owned counts next to the framework's, so the page's audit table
  * shows both halves.
  */
+// One erasure token per Forget me. A retry from the same socket finishes the
+// same erasure, so it reuses the token instead of resetting the aggregates again.
+const erasureTokens = new WeakMap()
+
 export const forgetMe = live(async (ctx, expectedIdentity) => {
 	// A tab can outlive its original socket. The caller can only erase ctx.user.
 	requireSubject(ctx, expectedIdentity)
@@ -190,10 +195,21 @@ export const forgetMe = live(async (ctx, expectedIdentity) => {
 		} catch {
 			throw new LiveError('FORGET_INCOMPLETE', 'The session store or another replica did not confirm revocation. Erasure is incomplete. Retry from this connection.')
 		}
+		let aggregateErasure = erasureTokens.get(socket)
+		if (!aggregateErasure) {
+			try {
+				aggregateErasure = await aggregateGenerations.issueErasure()
+			} catch {
+				throw new LiveError('FORGET_INCOMPLETE', 'The aggregate store did not issue an erasure token. Erasure is incomplete. Retry from this connection.')
+			}
+			erasureTokens.set(socket, aggregateErasure)
+		}
+		// The replica serving this RPC erases its own in-memory state and the
+		// shared stores. A plain call is refused on a cluster.
 		const result = await eraseIdentity(ctx.user.id, {
 			families: APP_FAMILIES,
 			scopes: FORGET_SCOPES,
-			forget: (userId, tenantId) => live.forget(userId, { tenantId, onForget })
+			forget: (userId, tenantId) => live.forget(userId, { tenantId, scope: 'worker', aggregateErasure, onForget })
 		})
 		erased = true
 		return result

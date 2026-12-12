@@ -12,7 +12,6 @@ import { registerDiagnosticSocket, reportSocketDiagnostic } from '$lib/server/so
 import v8 from 'node:v8'
 import path from 'node:path'
 import os from 'node:os'
-import { createAggregateGenerationStore } from 'svelte-adapter-uws-extensions/redis/aggregate-generations'
 import { createMessage, LiveError, live, pushHooks, unsubscribe as realtimeUnsubscribe, configureCron, realtime, configureAlarm, configureForget, configureWebhooks } from 'svelte-realtime/server'
 import { wirePublishRateMetrics, connectionMetricsHook } from 'svelte-adapter-uws-extensions/prometheus'
 import { createForgetStore } from 'svelte-adapter-uws-extensions/forget-store'
@@ -55,6 +54,7 @@ import { onClose as chaosOnClose } from '$live/demos/chaos'
 import { createChatRooms } from '$lib/server/chat-rooms'
 import { startChatRoomRenewal } from '$lib/server/chat-membership'
 import { armPressureTicker } from '$live/demos/pressure'
+import { aggregateGenerations } from '$lib/server/aggregate-generations'
 // Side-effect import: eagerly loads every demo with a purge surface at boot.
 // The purge crons themselves register via the codegen because the module
 // lives under src/live/. See src/live/_purge.js.
@@ -816,7 +816,6 @@ export const resume = replay.resumeHook()
  *   must override DEMO_PRIVACY_SECRET or the noise is recomputable by
  *   anyone who reads this repo.
  */
-const aggregateGenerations = createAggregateGenerationStore(redis, { namespace: 'svelte-realtime-demo' })
 const realtimeConfig = realtime({
 	message,
 	aggregateGenerationStore: aggregateGenerations,

@@ -346,8 +346,10 @@
 
 	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
 		<p>
-			Server: <code>await live.forget(ctx.user.id, &#123; tenantId, onForget &#125;)</code>
-			once for each scope a session can carry, inside a plain <code>live()</code> RPC.
+			Server: <code>await live.forget(ctx.user.id, &#123; tenantId, scope: 'worker', aggregateErasure, onForget &#125;)</code>
+			once for each scope a session can carry, inside a plain <code>live()</code> RPC, on the
+			replica that serves it. <code>aggregateErasure</code> is one token issued by the aggregate
+			generation store the replicas share.
 			<code>live.forget</code> is a server action
 			(not reachable from the wire), so the app owns the authorization at the call site -
 			here the caller may only erase themselves; an admin path erasing others would add
