@@ -122,7 +122,7 @@
 
 	async function handleForget() {
 		if (busyForget || !me || identityChanged) return
-		if (!window.confirm("End this connection and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")) return
+		if (!window.confirm("End this connection, revoke any matching session and erase this identity's traces, listed account records, and framework state in every scope? This cannot be undone. See What stays, and for how long for retained data.")) return
 		busyForget = true
 		lastError = ''
 		const retry = erasureAttempted
