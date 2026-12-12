@@ -110,7 +110,7 @@ test('a tenant writer reaches the public scope and both tenants exactly once', (
 	t.after(() => setCronPlatform(/** @type {any} */ (previousPlatform)))
 	for (const tenantId of ['acme', 'globex']) {
 		const ctx = recordingCtx(tenantId)
-		setCronPlatform(/** @type {any} */ ({ publish: (...args) => { ctx.calls.push({ scope: null, args }) } }))
+		setCronPlatform(/** @type {any} */ ({ authorizeWireSubscribe: mode => mode, publish: (...args) => { ctx.calls.push({ scope: null, args }) } }))
 		const data = { id: 'evt-7' }
 		const options = { seq: 7 }
 		publishToEveryScope(ctx, 'demos:ticker', 'created', data, options)
@@ -147,7 +147,7 @@ test('transient movement from a tenant sends unsequenced frames on public and ac
 	])
 })
 
-test('empty tenant scopes are skipped across single and multi-replica trackers, with grace for replayed scopes and fail-open on disconnect', async (t) => {
+test('unsequenced frames skip empty tenant scopes across single and multi-replica trackers while sequenced events reach every scope, with grace for platform broadcasts and fail-open on disconnect', async (t) => {
 	let clock = 10_000
 	const now = () => clock
 	const cluster = fakeClusterRedis()
@@ -162,12 +162,13 @@ test('empty tenant scopes are skipped across single and multi-replica trackers, 
 		await replicaB.stop()
 	})
 
-	// 0 tenant connections anywhere -> only public scope published
+	// 0 tenant connections anywhere -> unsequenced frames stay public, while
+	// each sequenced event still takes its place in every tenant's sequence.
 	const ctxIdle = recordingCtx()
 	publishToEveryScope(ctxIdle, 'board:notes', 'updated', { note_id: 'n1' })
 	publishTransientToEveryScope(ctxIdle, 'board:moves', 'set', { note_id: 'n1', x: 1, y: 2 })
 	publishFinalToEveryScope(ctxIdle, 'board:notes', 'updated', { note_id: 'n1' })
-	assert.deepEqual(ctxIdle.calls.map(c => c.scope), [null, null])
+	assert.deepEqual(ctxIdle.calls.map(c => c.scope), [null, 'acme', 'globex', null, 'acme', 'globex'])
 	assert.deepEqual(ctxIdle.wireCalls.map(c => c[0]), ['board:moves'])
 
 	const platformCalls = []
@@ -185,17 +186,21 @@ test('empty tenant scopes are skipped across single and multi-replica trackers, 
 	publishTransientToEveryScope(ctxRemote, 'board:moves', 'set', { note_id: 'n1', x: 3, y: 4 })
 	publishToEveryScope(ctxRemote, 'board:notes', 'updated', { note_id: 'n1' })
 	assert.deepEqual(ctxRemote.wireCalls.map(c => c[0]), ['board:moves', '@t/globex/board:moves'])
-	assert.deepEqual(ctxRemote.calls.map(c => c.scope), [null, 'globex'])
+	assert.deepEqual(ctxRemote.calls.map(c => c.scope), [null, 'acme', 'globex'])
 
-	// Globex disconnects on Replica B -> transient skips immediately, replayed stays warm during grace
+	// Globex disconnects on Replica B -> transient skips immediately, platform broadcasts stay warm during grace
 	replicaB.close(wsGlobex)
 	await new Promise(resolve => setImmediate(resolve))
 	assert.equal(replicaA.isActive('globex', null, false), false, 'transient skips immediately at 0 live sockets')
-	assert.equal(replicaA.isActive('globex', null, true), true, 'replayed honors reconnect grace window')
+	assert.equal(replicaA.isActive('globex', null, true), true, 'platform broadcasts honor the reconnect grace window')
 
-	// After grace expires -> replayed skips too
+	// After grace expires -> platform broadcasts skip too, sequenced events never do
 	clock += 31_000
 	assert.equal(replicaA.isActive('globex', null, true), false)
+	const ctxExpired = recordingCtx()
+	publishToEveryScope(ctxExpired, 'board:notes', 'updated', { note_id: 'n1' })
+	publishFinalToEveryScope(ctxExpired, 'board:notes', 'updated', { note_id: 'n1' })
+	assert.deepEqual(ctxExpired.calls.map(c => c.scope), [null, 'acme', 'globex', null, 'acme', 'globex'])
 
 	// Redis subscriber drops -> tracker fails open so no tenant misses updates
 	for (const sub of cluster.subscribers) sub.emit('close')
@@ -279,7 +284,7 @@ test('finishing a tenant drag replays public and the other tenant without duplic
 	t.after(() => setCronPlatform(/** @type {any} */ (previousPlatform)))
 	const ctx = recordingCtx('acme')
 	const data = { id: 'note', x: 400, y: 500 }
-	setCronPlatform(/** @type {any} */ ({ publish: (...args) => { ctx.calls.push({ scope: null, args }) } }))
+	setCronPlatform(/** @type {any} */ ({ authorizeWireSubscribe: mode => mode, publish: (...args) => { ctx.calls.push({ scope: null, args }) } }))
 	publishFinalToEveryScope(ctx, 'board:notes', 'updated', data, false)
 	assert.deepEqual(ctx.calls, [null, 'globex'].map(scope => ({
 		scope, args: ['board:notes', 'updated', data, undefined]

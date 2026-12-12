@@ -21,14 +21,17 @@ export function isDemoTenant(value) {
 /**
  * Cluster-aware, fail-open tracker of active demo tenant scopes.
  *
- * Keeps shared gallery publishes from fanning out 3x (public + acme + globex)
- * when no visitor in the cluster is using a tenant scope. Fails open (reports
- * every tenant active) before activation, while Redis is disconnected, or when
- * running in isolated unit tests without a tracker installed.
+ * Keeps shared frames that no resume can ask for again (note drags, platform
+ * ticks) from fanning out 3x (public + acme + globex) when no visitor in the
+ * cluster is using a tenant scope. Sequenced publishes do not consult it: a
+ * scope that skipped one would report the gap as filled to a visitor who
+ * resumes there later. Fails open (reports every tenant active) before
+ * activation, while Redis is disconnected, or when running in isolated unit
+ * tests without a tracker installed.
  *
- * Replayed publishes honor a reconnect grace window after the last socket in a
- * tenant disconnects so brief WebSocket drops still gap-fill. Unsequenced
- * transient frames skip inactive tenants immediately once live sockets reach 0.
+ * Platform broadcasts honor a reconnect grace window after the last socket in a
+ * tenant disconnects. Unsequenced transient frames skip inactive tenants
+ * immediately once live sockets reach 0.
  *
  * @param {{
  *   redis: { redis: any, duplicate: () => any, key?: (name: string) => string },
@@ -433,7 +436,11 @@ export function isTenantScopeActive(tenantId, writerTenantId = null, includeGrac
 
 /**
  * Publish a shared gallery event once in the public scope and once in each
- * active demo tenant's scope. Use this only for topics intentionally shared by the app.
+ * demo tenant's scope. Use this only for topics intentionally shared by the app.
+ *
+ * Every scope receives the event, also a tenant nobody is connected to: each
+ * scope numbers its replayed events on its own, and a scope that missed one
+ * would answer a later resume in that tenant as complete without it.
  *
  * The server publish helper reaches the public scope from a scoped handler
  * through the same cluster and replay routing as ordinary publication.
@@ -448,7 +455,6 @@ export function publishToEveryScope(ctx, topic, event, data, options) {
 	if (ctx.tenantId == null) ctx.publish(topic, event, data, options)
 	else publish(topic, event, data, options)
 	for (const tenantId of DEMO_TENANTS) {
-		if (!isTenantScopeActive(tenantId, ctx.tenantId ?? null, true)) continue
 		if (tenantId === ctx.tenantId) ctx.publish(topic, event, data, options)
 		else ctx.tenant(tenantId).publish(topic, event, data, options)
 	}
@@ -502,9 +508,11 @@ export function publishTransientToEveryScope(ctx, topic, event, data, options) {
 }
 
 /**
- * Publish a final position, attempting each active scope at most once. A failed
- * scope does not stop the other scopes or turn an already-committed write into
- * an unhandled rejection. Returns the failed scope ids for an operator warning.
+ * Publish a final position, attempting each scope at most once. Like
+ * `publishToEveryScope`, it reaches tenants nobody is connected to, so their
+ * replay sequence still counts the event. A failed scope does not stop the
+ * other scopes or turn an already-committed write into an unhandled rejection.
+ * Returns the failed scope ids for an operator warning.
  *
  * @param {{ tenantId?: string | null, publish: (topic: string, event: string, data: any, options?: any) => any, tenant: (id: string) => { publish: (topic: string, event: string, data: any, options?: any) => any } }} ctx
  * @param {string} topic
@@ -518,7 +526,6 @@ export function publishFinalToEveryScope(ctx, topic, event, data, includeWriter 
 	const writerScope = ctx.tenantId ?? null
 	for (const scope of [null, ...DEMO_TENANTS]) {
 		if (!includeWriter && scope === writerScope) continue
-		if (scope != null && !isTenantScopeActive(scope, writerScope, true)) continue
 		try {
 			if (scope == null) {
 				if (writerScope == null) ctx.publish(topic, event, data, undefined)

@@ -26,7 +26,7 @@ async function waitFor(check) {
 	assert.fail('condition did not become true')
 }
 
-test('transient shared movement performs zero replay writes and settles final positions in active scopes', async (t) => {
+test('transient shared movement performs zero replay writes and settles final positions in every scope', async (t) => {
 	realtime({ tenant: user => user?.tenant ?? null })
 	const env = createTestEnv()
 	const notesTopicFor = board => `board:${board}:notes`
@@ -118,11 +118,14 @@ test('transient shared movement performs zero replay writes and settles final po
 		writer.disconnect()
 	}
 
-	// With zero active demo tenants, replayAll, transient, and settle each publish once (public only).
+	// With zero active demo tenants, transient frames publish once (public
+	// only) while replayAll and settle still write every scope's sequence.
 	const prevTracker = setTenantScopeTracker({ isActive: () => false })
 	t.after(() => setTenantScopeTracker(prevTracker))
 	const soloBoard = `movement-solo-${crypto.randomUUID()}`
 	const soloTopic = notesTopicFor(soloBoard)
+	const soloScopes = [soloTopic, `@t/acme/${soloTopic}`, `@t/globex/${soloTopic}`]
+	const sequences = () => Promise.all(soloScopes.map(topic => env.platform.replay.seq(topic)))
 	measuredBoard = soloBoard
 	const pubObserver = env.connect({ id: 'pub-observer', tenant: null })
 	const pubNotes = pubObserver.subscribe('notes/notes', soloBoard)
@@ -132,9 +135,7 @@ test('transient shared movement performs zero replay writes and settles final po
 	const pubWriter = env.connect({ id: 'pub-writer', tenant: null })
 	workerPublishes = 0
 	await pubWriter.call('notes/replayAll', soloBoard, { note_id: 'note', x: 0, y: 0 })
-	await waitFor(async () => workerPublishes === 1 && await env.platform.replay.seq(soloTopic) === 1)
-	assert.equal(await env.platform.replay.seq(`@t/acme/${soloTopic}`), 0, 'inactive acme scope gets no replay writes')
-	assert.equal(await env.platform.replay.seq(`@t/globex/${soloTopic}`), 0, 'inactive globex scope gets no replay writes')
+	await waitFor(async () => workerPublishes === 3 && (await sequences()).every(seq => seq === 1))
 	workerPublishes = 0
 	await drainMonitor()
 	evalsha = 0
@@ -143,7 +144,8 @@ test('transient shared movement performs zero replay writes and settles final po
 	await drainMonitor()
 	assert.equal(evalsha, 0, 'solo public transient move writes zero replay entries and publishes once')
 	await pubWriter.call('notes/settle', soloBoard, { note_id: 'note', x: 12, y: 34 })
-	await waitFor(() => workerPublishes === 2 && evalsha === 1)
+	await waitFor(() => workerPublishes === 4 && evalsha === 3)
+	assert.deepEqual(await sequences(), [2, 2, 2], 'idle tenant scopes still number every settled position')
 	pubObserver.disconnect()
 	pubWriter.disconnect()
 })
