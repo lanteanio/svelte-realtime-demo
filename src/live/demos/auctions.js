@@ -73,6 +73,8 @@ function publicLot(lot) {
 		startedAt: lot.startedAt,
 		deadlineAt: lot.deadlineAt,
 		recipientCount: lot.recipientCount,
+		rosterChanged: lot.rosterChanged,
+		unanswered: lot.unanswered,
 		bids: lot.bids.slice()
 	}
 }
@@ -169,27 +171,31 @@ async function runAuction(ctx, lot, recipientIds, bidders) {
 	const payload = { ...publicLot(lot), remainingMs }
 
 	await Promise.allSettled(recipientIds.map(async (toUserId) => {
+		let reply
 		try {
-			const reply = await live.push({ userId: toUserId }, PUSH_EVENT, { ...payload, bidderId: toUserId }, { timeoutMs })
-			if (!reply || reply.pass === true) return
-			const amount = Math.floor(Number(reply.amount))
-			if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_PRICE) return
-			if (amount < startingPrice) return
-			lot.bids.push({
-				bidderId: toUserId,
-				bidderName: sanitizeName(bidders.get(toUserId)?.name),
-				bidderColor: sanitizeColor(bidders.get(toUserId)?.color),
-				amount,
-				ts: Date.now()
-			})
-			// Persist the new bid into the cluster-shared lot record so a
-			// spectator joining mid-auction on any replica sees the bid via
-			// the loader, not only via subsequently-arriving live events.
-			if (await lots().update(publicLot(lot))) {
-				publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'updated', publicLot(lot))
-			}
+			reply = await live.push({ userId: toUserId }, PUSH_EVENT, { ...payload, bidderId: toUserId }, { timeoutMs })
 		} catch {
-			// NOT_FOUND, timeout, handler-error: silent. Treated as pass.
+			// Timeouts and disconnects leave the invitation unanswered.
+		}
+		if (!reply) {
+			lot.unanswered++
+			return
+		}
+		if (reply.pass === true) return
+		const amount = Math.floor(Number(reply.amount))
+		if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_PRICE) return
+		if (amount < startingPrice) return
+		lot.bids.push({
+			bidderId: toUserId,
+			bidderName: sanitizeName(bidders.get(toUserId)?.name),
+			bidderColor: sanitizeColor(bidders.get(toUserId)?.color),
+			amount,
+			ts: Date.now()
+		})
+		// Persist the new bid so a spectator joining on another replica
+		// sees the bids so far in the loader.
+		if (await lots().update(publicLot(lot))) {
+			publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'updated', publicLot(lot))
 		}
 	}))
 
@@ -250,7 +256,8 @@ export const expireAuctions = live.cron('* * * * * *', TOPICS.demoAuctionsActive
  *     startingPrice: 10,
  *     reservePrice: 25,
  *     durationSec: 8,
- *     recipientIds: ['uuid-of-bidder-a', 'uuid-of-bidder-b']
+ *     recipientIds: ['uuid-of-bidder-a', 'uuid-of-bidder-b'],
+ *     inviteOnline: true
  *   })
  *
  * Validates inputs, publishes the lot to the active-lots stream so
@@ -295,20 +302,22 @@ export const createAuction = live(async (ctx, args) => {
 	}
 
 	const rawIds = Array.isArray(args?.recipientIds) ? args.recipientIds : []
-	const recipientIds = []
 	const seen = new Set()
 	for (const rid of rawIds) {
 		if (typeof rid !== 'string' || !UUID_RE.test(rid)) continue
 		if (rid === sellerId) continue
-		if (seen.has(rid)) continue
 		seen.add(rid)
-		recipientIds.push(rid)
-		if (recipientIds.length >= MAX_RECIPIENTS) break
+		if (seen.size >= MAX_RECIPIENTS) break
 	}
 
-	// Use the same public profiles the listing roster showed. An amount
-	// comes from the bidder's reply, but it cannot rename the winner.
-	const bidders = new Map((await galleryPresence.profiles(recipientIds)).map(user => [user.id, user]))
+	// The page invites everyone online up to the cap. Its IDs are a
+	// preview. Callers naming specific bidders never invite substitutes.
+	const selected = args?.inviteOnline === true ? undefined : [...seen]
+	const users = await galleryPresence.pushRecipients(sellerId, MAX_RECIPIENTS, selected)
+	if (!users) throw new LiveError('SERVICE_UNAVAILABLE', 'The bidder list is incomplete. Check the current bidders and try again.')
+	const bidders = new Map(users.map(user => [user.id, user]))
+	const recipientIds = [...bidders.keys()]
+	const rosterChanged = seen.size !== bidders.size || recipientIds.some(id => !seen.has(id))
 	const id = crypto.randomUUID()
 	const startedAt = await lots().time()
 	const deadlineAt = startedAt + durationSec * 1000
@@ -324,6 +333,8 @@ export const createAuction = live(async (ctx, args) => {
 		startedAt,
 		deadlineAt,
 		recipientCount: recipientIds.length,
+		rosterChanged,
+		unanswered: 0,
 		bids: []
 	}
 
@@ -337,7 +348,7 @@ export const createAuction = live(async (ctx, args) => {
 			await lots().settle(lot)
 			publishToEveryScope(ctx, TOPICS.demoAuctionsActive, 'deleted', { id })
 			await archive(lot, 'no-bidders', null, null, ctx)
-			return { ok: true, status: 'no-bidders', id, soldPrice: null, winnerId: null, winnerName: null }
+			return { ok: true, status: 'no-bidders', id, recipientCount: 0, rosterChanged, soldPrice: null, winnerId: null, winnerName: null }
 		}
 	} catch (error) {
 		await releaseFailedLot(ctx, lot)
@@ -349,7 +360,7 @@ export const createAuction = live(async (ctx, args) => {
 		await releaseFailedLot(ctx, lot)
 	})
 
-	return { ok: true, status: 'listed', id, deadlineAt, recipientCount: recipientIds.length }
+	return { ok: true, status: 'listed', id, deadlineAt, recipientCount: recipientIds.length, rosterChanged }
 })
 
 /**

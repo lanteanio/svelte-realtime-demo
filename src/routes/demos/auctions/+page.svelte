@@ -3,7 +3,7 @@
 
 	Open this page in two or three browsers (separate identities). One
 	tab lists a lot (item, starting price, reserve, duration). The
-	server fans out a `live.push` to every other tab with a deadline
+	server fans out a `live.push` to online bidders with a deadline
 	equal to the lot's duration. Each recipient's tab pops a bid card
 	with a live "current top" readout (driven by the active-lots
 	stream) and Bid / Pass buttons. The seller and every spectator
@@ -17,7 +17,8 @@
 -->
 <script>
 	import { onMount, onDestroy } from 'svelte'
-	import { recipients as globalPresence } from '$live/gallery'
+	import { recipients } from '$live/gallery'
+	import { retryRefusedStream } from '$lib/refusal-retry'
 	import { status as wsStatus } from 'svelte-adapter-uws/client'
 	import { onPush } from 'svelte-realtime/client'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
@@ -31,7 +32,11 @@
 	const visitor = useVisitorIdentity()
 	const me = $derived(visitor.current)
 
-	const otherUsers = $derived(visitor.confirmed ? ($globalPresence ?? [])
+	const globalPresence = retryRefusedStream(recipients)
+	const rosterStatus = globalPresence.status
+	const rosterReady = $derived($globalPresence?.some(u => u.id === me?.id) && $rosterStatus === 'connected' && visitor.confirmed)
+	const rosterHint = $derived($rosterStatus === 'error' ? 'Bidder list unavailable.' : 'Loading bidders...')
+	const otherUsers = $derived(rosterReady ? ($globalPresence ?? [])
 		.filter((u) => u.id !== me?.id).slice(0, caps.maxRecipients) : [])
 
 	let caps = $state({
@@ -279,6 +284,7 @@
 	const listHint = $derived.by(() => {
 		if (listing) return ''
 		if (!visitor.confirmed) return 'Connecting to the auction...'
+		if (!rosterReady) return rosterHint
 		if (item.trim().length === 0) return 'Name the item to list it.'
 		if (!Number.isFinite(startingPrice)) return 'Set a starting price.'
 		if (!Number.isFinite(reservePrice) || reservePrice < startingPrice) return 'Reserve must be at least the starting price.'
@@ -289,7 +295,7 @@
 	// first viewport is not two empty cards.
 	const nothingLive = $derived(inbox.length === 0 && activeList.length === 0)
 	const canList = $derived(
-		!listing && visitor.confirmed
+		!listing && rosterReady
 			&& item.trim().length > 0
 			&& Number.isFinite(startingPrice)
 			&& Number.isFinite(reservePrice)
@@ -309,6 +315,7 @@
 				startingPrice: Math.floor(startingPrice),
 				reservePrice: Math.floor(reservePrice),
 				durationSec: Math.floor(durationSec),
+				inviteOnline: true,
 				recipientIds
 			})
 			lastResult = result
@@ -386,8 +393,8 @@
 
 		<h1 class="page-title mt-2">Auctions: deadline-bounded bid race</h1>
 		<p class="text-sm text-muted mt-1">
-			List a lot. The server fans out a <code>live.push</code> to every other
-			tab with the lot's duration as the deadline.
+			List a lot. The server checks who is online and sends a <code>live.push</code>
+			to up to {caps.maxRecipients} other visitors with the lot's duration as the deadline.
 			<code>Promise.allSettled</code> collects every reply by then; the
 			highest bid above the reserve wins. Bids stream into the active panel
 			in real time as each <code>live.push</code> resolves.
@@ -398,7 +405,9 @@
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
 				<span class="font-mono" data-testid="my-id" data-user-id={me.id}>({me.id.slice(0, 8)})</span>
-				{#if otherUsers.length === 0}
+				{#if !rosterReady}
+					<span class="ml-2" role="status">{rosterHint}</span>
+				{:else if otherUsers.length === 0}
 					<span class="ml-2 badge badge-warning badge-sm" data-testid="alone-badge">alone here</span>
 				{:else}
 					<span class="ml-2 badge badge-success badge-outline badge-sm">{otherUsers.length} potential bidder{otherUsers.length === 1 ? '' : 's'}</span>
@@ -554,7 +563,7 @@
 			{#if activeList.length === 0}
 				<p class="text-muted text-sm" data-testid="active-empty">
 					No lots in flight. List one below to fan out a <code>live.push</code>
-					to every connected tab.
+					to online visitors.
 				</p>
 			{:else}
 				<ul class="grid gap-3 @2xl:grid-cols-2" data-testid="active-list">
@@ -667,7 +676,7 @@
 						disabled={!canList}
 						data-testid="list-submit"
 					>
-						{listing ? 'Listing...' : `List lot (${otherUsers.length} bidder${otherUsers.length === 1 ? '' : 's'})`}
+						{listing ? 'Listing...' : !rosterReady ? 'List lot' : `List lot (${otherUsers.length} bidder${otherUsers.length === 1 ? '' : 's'})`}
 					</button>
 					<span class="text-xs text-muted">
 						You have {myActiveCount}/{caps.maxActivePerSeller} active lots.
@@ -684,6 +693,16 @@
 				<div class="alert alert-success py-2" data-testid="list-result">
 					<span class="text-sm" data-testid="list-result-text">{lastResultLabel(lastResult)}</span>
 				</div>
+				{#if lastResult.rosterChanged}
+					<p class="text-sm" role="status" data-testid="list-roster-change">
+						The bidder list changed. This lot has {lastResult.recipientCount} invitation{lastResult.recipientCount === 1 ? '' : 's'}.
+					</p>
+				{/if}
+				{#if lastResult.unanswered}
+					<p class="text-sm" role="status" data-testid="list-unanswered">
+						{lastResult.unanswered} invitation{lastResult.unanswered === 1 ? '' : 's'} went unanswered.
+					</p>
+				{/if}
 			{/if}
 		</div>
 	</section>
@@ -702,6 +721,9 @@
 							<span class="badge badge-sm {statusBadgeClass(r.status)}" data-testid="recent-status">{statusLabel(r.status)}</span>
 							<span class="font-medium truncate" data-testid="recent-item-name">{r.item}</span>
 							<span class="text-muted">by {r.sellerName}</span>
+							{#if r.unanswered}
+								<span>{r.unanswered} unanswered</span>
+							{/if}
 							{#if r.status === 'sold'}
 								<span class="ml-auto">
 									<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={r.winnerColor}></span>

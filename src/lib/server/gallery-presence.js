@@ -67,6 +67,20 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 return redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. now, '+inf')
 `
 
+// One extra slot lets the caller exclude the seller before applying the
+// limit. An explicit selection must still be online in its entirety.
+const PUSH_IDS = `
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+if #ARGV == 1 then
+  return redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. now, '+inf', 'LIMIT', 0, tonumber(ARGV[1]) + 1)
+end
+for i = 2, #ARGV do
+  if tonumber(redis.call('ZSCORE', KEYS[1], ARGV[i]) or 0) <= now then return false end
+end
+return {unpack(ARGV, 2)}
+`
+
 const RENEW_BOARDS = `
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -283,7 +297,7 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 		await flush()
 		// A first registration after a gap in erasure history needs a
 		// second, revocation-checked write before we answer a loader.
-		if ((request.online || request.recipients) && dirty.size) await flush()
+		if ((request.online || request.recipients || request.push) && dirty.size) await flush()
 		const result = { online: 0, recipients: [] }
 		const readProfiles = request.recipients || (request.broadcast && audiences.recipients.size)
 		if (request.online || readProfiles || (request.broadcast && audiences.online.size)) {
@@ -386,7 +400,17 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 	}
 
 	return {
-		open, close, options, profiles, refresh: tick,
+		open, close, options, refresh: tick,
+		async pushRecipients(sellerId, limit, selected) {
+			if (selected?.length === 0) return []
+			await requestSample('push')
+			const active = await db.eval(PUSH_IDS, 1, online, limit, ...(selected ?? []))
+			if (!active) return null
+			const ids = active.filter(id => id !== sellerId).slice(0, limit)
+			const rows = await profiles(ids)
+			// A recipient can leave between the index and profile reads.
+			return rows.length === ids.length ? rows : null
+		},
 		joinBoard(ws, topic) {
 			const held = socketBoards.get(ws)
 			if (!held || held.has(topic) || !/^board:[0-9a-f-]{36}$/i.test(topic)) return

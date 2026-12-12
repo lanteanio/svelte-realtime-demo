@@ -276,6 +276,31 @@ test('a count seen only by a loader still gets corrected when the change reverse
 	assert.deepEqual(frames.map(f => f.data), [1, 1])
 })
 
+test('push recipients use current leases, exclude the seller and fetch only the capped profiles', async (t) => {
+	const { first, second, socket, redis } = await gallery(t)
+	const seller = socket(), previous = socket(), current = socket()
+	const sellerId = seller.getUserData().id
+	const previousId = previous.getUserData().id
+	const currentId = current.getUserData().id
+	first.open(seller)
+	first.open(previous)
+	await first.refresh()
+	first.close(previous)
+	first.open(current)
+	assert.deepEqual((await first.pushRecipients(sellerId, 50)).map(u => u.id), [currentId])
+	assert.equal(await second.pushRecipients(sellerId, 50, [previousId]), null)
+	assert.deepEqual((await second.pushRecipients(sellerId, 50, [currentId])).map(u => u.id), [currentId])
+
+	for (let i = 0; i < 80; i++) first.open(socket())
+	const mget = t.mock.method(redis.redis, 'mget')
+	const users = await first.pushRecipients(sellerId, 50)
+	assert.equal(new Set(users.map(u => u.id)).size, 50)
+	assert.ok(!users.some(u => u.id === sellerId))
+	assert.deepEqual(mget.mock.calls.map(call => call.arguments.length), [50])
+	await redis.redis.del(redis.key('gallery:{presence}:profile:' + currentId))
+	assert.equal(await second.pushRecipients(sellerId, 50, [currentId]), null, 'a lease without a profile is incomplete')
+})
+
 test('a history that cannot reach a pending first write keeps the visitor connected and counted', async (t) => {
 	const { redis, first, second, closed, socket, history, roster, worker } = await gallery(t)
 

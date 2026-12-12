@@ -8,9 +8,9 @@ import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 // Evaluate the real module with its imports replaced. The lot store's
 // scripts run against real Redis in test/redis/auction-lots.test.js; here
 // they record what createAuction asks of them.
-/** @param {{ listed?: boolean, updated?: boolean, reply?: {pass?: boolean, amount?: number, bidderName?: string}, settleErrors?: number }} options */
-async function auctionsModule({ listed = true, updated = true, reply = { pass: true }, settleErrors = 0 } = {}) {
-	const calls = { listed: [], settled: [], updates: [], direct: [], published: [] }
+/** @param {{ listed?: boolean, updated?: boolean, reply?: {pass?: boolean, amount?: number, bidderName?: string}, settleErrors?: number, online?: string[], offline?: string }} options */
+async function auctionsModule({ listed = true, updated = true, reply = { pass: true }, settleErrors = 0, online, offline } = {}) {
+	const calls = { listed: [], settled: [], updates: [], direct: [], published: [], pushes: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const lots = {
 		time: async () => 12345,
@@ -29,13 +29,25 @@ async function auctionsModule({ listed = true, updated = true, reply = { pass: t
 		return chain
 	}
 	const redis = { redis: { hvals: record('hvals', []), hset: record('hset', 1), hdel: record('hdel', 1), hlen: record('hlen', 0), multi: pipeline } }
+	async function push({ userId }, _event, payload) {
+		calls.pushes.push({ userId, payload })
+		if (userId === offline) throw new LiveError('NOT_FOUND', 'No connected recipient')
+		return reply
+	}
+	const profiles = ids => ids.filter(id => !online || online.includes(id)).map(id => ({ id, name: 'Verified bidder', color: '#007788' }))
 	const deps = {
 		setTimeout: (callback) => queueMicrotask(callback),
-		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader, cron: (_schedule, _topic, handler) => handler, push: async () => reply }),
+		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader, cron: (_schedule, _topic, handler) => handler, push }),
 		LiveError,
 		TOPICS: { demoAuctionsActive: 'active', demoAuctionsRecent: 'recent' },
 		redis,
-		galleryPresence: { profiles: async ids => ids.map(id => ({ id, name: 'Verified bidder', color: '#007788' })) },
+		galleryPresence: {
+			async pushRecipients(seller, limit, selected) {
+				const ids = selected ?? online.filter(id => id !== seller).slice(0, limit)
+				const users = profiles(ids)
+				return users.length === ids.length ? users : null
+			}
+		},
 		createAuctionLots: () => lots,
 		publishToEveryScope,
 		AUCTION_LIMITS
@@ -107,6 +119,42 @@ test('a rejected bid update is never announced and the detached backstop retries
 	await new Promise(resolve => setImmediate(resolve))
 	assert.deepEqual(calls.settled, [result.id, result.id])
 	assert.deepEqual(calls.published.map(([topic, event]) => [topic, event]), [['active', 'created'], ['active', 'deleted']])
+})
+
+test('a listing invites the replacement bidder even when the preview count did not change', async () => {
+	const current = crypto.randomUUID(), departed = crypto.randomUUID()
+	const { module, calls, ctx } = await auctionsModule({ online: [current], reply: { amount: 25 } })
+	const result = await module.createAuction(ctx, { ...args, inviteOnline: true, recipientIds: [departed] })
+	await new Promise(resolve => setImmediate(resolve))
+	assert.deepEqual(calls.pushes.map(p => [p.userId, p.payload.bidderId]), [[current, current]])
+	assert.equal(result.rosterChanged, true)
+	assert.equal(result.recipientCount, 1)
+	const closed = calls.published.at(-1)[2]
+	assert.equal(closed.winnerId, current)
+	assert.equal(closed.soldPrice, 25)
+	assert.equal(closed.rosterChanged, true)
+	assert.equal(closed.unanswered, 0)
+})
+
+test('an incomplete selection fails before reserving a lot or inviting anyone else', async () => {
+	const bidder = crypto.randomUUID()
+	const { module, calls, ctx } = await auctionsModule({ online: [bidder, crypto.randomUUID()] })
+	await assert.rejects(module.createAuction(ctx, { ...args, recipientIds: [bidder, crypto.randomUUID()] }),
+		{ code: 'SERVICE_UNAVAILABLE', message: /bidder list is incomplete/i })
+	assert.deepEqual(calls.listed, [])
+	assert.deepEqual(calls.pushes, [])
+})
+
+test('failed invitations are counted separately from passes', async () => {
+	const offline = crypto.randomUUID(), other = crypto.randomUUID()
+	const { module, calls, ctx } = await auctionsModule({ online: [offline, other], offline })
+	const result = await module.createAuction(ctx, { ...args, inviteOnline: true, recipientIds: [offline, other] })
+	await new Promise(resolve => setImmediate(resolve))
+	assert.equal(result.rosterChanged, false)
+	assert.equal(result.recipientCount, 2)
+	const closed = calls.published.at(-1)[2]
+	assert.equal(closed.status, 'no-sale')
+	assert.equal(closed.unanswered, 1)
 })
 
 test('a creation publication failure and no-bid settlement failure both release the reservation', async () => {

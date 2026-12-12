@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { setSessionTenant } from './tenants-helpers.js'
-import { envelopes } from './visitor-sockets.js'
+import { waitForBidder, watchRecipientIds } from './auction-helpers.js'
 
 const RUN = `cluster-${Date.now()}`
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -13,37 +13,6 @@ test.describe.configure({ mode: 'serial' })
 async function openAt(page, origin) {
 	await page.goto(`${origin}/demos/auctions`)
 	await expect(page.getByTestId('push-ready')).toBeAttached({ timeout: 10_000 })
-}
-
-function watchRecipientIds(seller) {
-	const ids = new Set()
-	seller.on('websocket', socket => {
-		socket.on('framereceived', ({ payload }) => {
-			for (const frame of envelopes([payload])) {
-				const updates = frame?.topic === '__rpc'
-					? (frame.event === '__batch' ? frame.data.batch : [frame.data])
-					: [frame]
-				for (const update of updates) {
-					if (update?.topic?.split('/').at(-1) !== 'gallery:recipients' || !Array.isArray(update.data)) continue
-					ids.clear()
-					for (const profile of update.data) ids.add(profile.id)
-				}
-			}
-		})
-	})
-	return ids
-}
-
-async function waitForBidder(seller, recipients, bidder) {
-	const id = await bidder.getByTestId('my-id').getAttribute('data-user-id')
-	expect(id).toBeTruthy()
-	// A recently disconnected visitor can keep the button count positive
-	// before the new bidder appears in this seller's recipient snapshot.
-	await expect.poll(() => recipients.has(id), { timeout: 10_000 }).toBe(true)
-	await expect.poll(
-		async () => (await seller.getByTestId('list-submit').textContent()) ?? '',
-		{ timeout: 10_000 }
-	).toMatch(/[1-9]\d* bidder/)
 }
 
 async function list(seller, item, { reserve = 15, duration = 3 } = {}) {

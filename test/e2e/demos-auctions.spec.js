@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { contrastOfComputed, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { contrastOfComputed, expectTouchTarget, openTouchPage, refuseRpc, waitForWS } from './helpers.js'
+import { waitForBidder, watchRecipientIds } from './auction-helpers.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 const RUN = `e2e-${Date.now()}`
@@ -98,6 +99,7 @@ test.describe('/demos/auctions', () => {
 		const ctxB = await browser.newContext()
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const recipients = watchRecipientIds(a)
 		try {
 			for (const page of [a, b]) {
 				await skipVisitorCookie(page)
@@ -105,14 +107,8 @@ test.describe('/demos/auctions', () => {
 				await expect(page.getByTestId('temporary-identity')).toBeVisible()
 			}
 
-			// Match any non-zero bidder count - parallel test workers may
-			// have other identities in presence, so the seller's listing
-			// form shows >= 1 bidder once B is in the global presence roster.
 			await waitForPushReady(a, b)
-			await expect.poll(
-				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
-				{ timeout: 8_000 }
-			).toMatch(/[1-9]\d* bidder/)
+			await waitForBidder(a, recipients, b)
 
 			const sellerName = await a.locator('header strong').textContent()
 			const bidderName = await b.locator('header strong').textContent()
@@ -162,6 +158,7 @@ test.describe('/demos/auctions', () => {
 		const [a, b, c, d] = await Promise.all([
 			ctxA.newPage(), ctxB.newPage(), ctxC.newPage(), ctxD.newPage()
 		])
+		const recipients = watchRecipientIds(a)
 		try {
 			await Promise.all([
 				a.goto('/demos/auctions'),
@@ -170,16 +167,8 @@ test.describe('/demos/auctions', () => {
 				d.goto('/demos/auctions')
 			])
 
-			// At least 3 bidders (parallel test workers may add more).
 			await waitForPushReady(a, b, c, d)
-			await expect.poll(
-				async () => {
-					const text = (await a.getByTestId('list-submit').textContent()) ?? ''
-					const m = text.match(/(\d+)\s+bidder/)
-					return m ? Number(m[1]) : 0
-				},
-				{ timeout: 10_000 }
-			).toBeGreaterThanOrEqual(3)
+			await waitForBidder(a, recipients, b, c, d)
 
 			const item = `lot-${RUN}-race`
 			await a.getByTestId('list-item-input').fill(item)
@@ -248,14 +237,12 @@ test.describe('/demos/auctions', () => {
 		const ctxB = await browser.newContext()
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const recipients = watchRecipientIds(a)
 		try {
 			await a.goto('/demos/auctions')
 			await b.goto('/demos/auctions')
 			await waitForPushReady(a, b)
-			await expect.poll(
-				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
-				{ timeout: 8_000 }
-			).toMatch(/[1-9]\d* bidder/)
+			await waitForBidder(a, recipients, b)
 
 			const item = `lot-${RUN}-max-duration`
 			await a.getByTestId('list-item-input').fill(item)
@@ -306,14 +293,12 @@ test.describe('/demos/auctions', () => {
 			const ctxB = await browser.newContext({ colorScheme })
 			const a = await ctxA.newPage()
 			const b = await ctxB.newPage()
+			const recipients = watchRecipientIds(a)
 			try {
 				await a.goto('/demos/auctions')
 				await b.goto('/demos/auctions')
 				await waitForPushReady(a, b)
-				await expect.poll(
-					async () => (await a.getByTestId('list-submit').textContent()) ?? '',
-					{ timeout: 8_000 }
-				).toMatch(/[1-9]\d* bidder/)
+				await waitForBidder(a, recipients, b)
 
 				const item = `lot-${RUN}-contrast-${colorScheme}`
 				await a.getByTestId('list-item-input').fill(item)
@@ -355,18 +340,13 @@ test.describe('/demos/auctions', () => {
 		const ctxB = await browser.newContext()
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const recipients = watchRecipientIds(a)
 		try {
 			await a.goto('/demos/auctions')
 			await b.goto('/demos/auctions')
 
-			// Match any non-zero bidder count - parallel test workers may
-			// have other identities in presence, so the seller's listing
-			// form shows >= 1 bidder once B is in the global presence roster.
 			await waitForPushReady(a, b)
-			await expect.poll(
-				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
-				{ timeout: 8_000 }
-			).toMatch(/[1-9]\d* bidder/)
+			await waitForBidder(a, recipients, b)
 
 			const item = `lot-${RUN}-noreserve`
 			await a.getByTestId('list-item-input').fill(item)
@@ -399,13 +379,11 @@ test.describe('/demos/auctions', () => {
 		const ctxB = await browser.newContext()
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const recipients = watchRecipientIds(a)
 		try {
 			await Promise.all([a.goto('/demos/auctions'), b.goto('/demos/auctions')])
 			await waitForPushReady(a, b)
-			await expect.poll(
-				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
-				{ timeout: 8_000 }
-			).toMatch(/[1-9]\d* bidder/)
+			await waitForBidder(a, recipients, b)
 			const item = `lot-${RUN}-pass`
 			await a.getByTestId('list-item-input').fill(item)
 			await a.getByTestId('list-start-input').fill('10')
@@ -430,18 +408,13 @@ test.describe('/demos/auctions', () => {
 		const ctxB = await browser.newContext()
 		const a = await ctxA.newPage()
 		const b = await ctxB.newPage()
+		const recipients = watchRecipientIds(a)
 		try {
 			await a.goto('/demos/auctions')
 			await b.goto('/demos/auctions')
 
-			// Match any non-zero bidder count - parallel test workers may
-			// have other identities in presence, so the seller's listing
-			// form shows >= 1 bidder once B is in the global presence roster.
 			await waitForPushReady(a, b)
-			await expect.poll(
-				async () => (await a.getByTestId('list-submit').textContent()) ?? '',
-				{ timeout: 8_000 }
-			).toMatch(/[1-9]\d* bidder/)
+			await waitForBidder(a, recipients, b)
 
 			const item = `lot-${RUN}-timeout`
 			await a.getByTestId('list-item-input').fill(item)
@@ -457,6 +430,7 @@ test.describe('/demos/auctions', () => {
 			// After ~5s the server's push deadline plus grace fires no-sale.
 			const result = a.getByTestId('list-result-text')
 			await expect(result).toHaveText('no-sale (no bids received)', { timeout: 12_000 })
+			await expect(a.getByTestId('list-unanswered')).toHaveText('1 invitation went unanswered.')
 
 			const recentRow = a.getByTestId('recent-item').filter({ hasText: item })
 			await expect(recentRow.getByTestId('recent-status')).toHaveText('no-sale')
@@ -482,8 +456,10 @@ test.describe('/demos/auctions', () => {
 })
 
 async function openBid(seller, bidder, item, duration) {
+	const recipients = watchRecipientIds(seller)
 	await Promise.all([seller.goto('/demos/auctions'), bidder.goto('/demos/auctions')])
 	await waitForPushReady(seller, bidder)
+	await waitForBidder(seller, recipients, bidder)
 	const submit = seller.getByTestId('list-submit')
 	await expect(submit).toHaveText('List lot (1 bidder)', { timeout: 8_000 })
 	await seller.getByTestId('list-item-input').fill(item)
@@ -494,6 +470,74 @@ async function openBid(seller, bidder, item, duration) {
 	await expect(seller.getByTestId('active-card').filter({ hasText: item })).toContainText('1 bidder')
 	return card
 }
+
+test('a refused roster keeps listing disabled until the same connection gets a fresh list', async ({ page }) => {
+	const requests = await refuseRpc(page, 'gallery/recipients', { retryAfter: 3000 })
+	await page.goto('/demos/auctions')
+	await waitForPushReady(page)
+	await page.getByTestId('list-item-input').fill('Clock')
+	await expect(page.getByTestId('list-hint')).toHaveText('Bidder list unavailable.')
+	await expect(page.getByTestId('alone-badge')).toHaveCount(0)
+	await expect(page.getByTestId('list-submit')).toBeDisabled()
+	await expect(page.getByTestId('list-submit')).toBeEnabled({ timeout: 10_000 })
+	expect(requests.attempts).toBe(2)
+	expect(requests.connections).toBe(1)
+	expect(requests.at[1] - requests.at[0]).toBeGreaterThanOrEqual(3000)
+})
+
+test('a bidder replaced during listing receives the invitation despite an unchanged count', async ({ browser, page }) => {
+	const previous = await browser.newPage()
+	const replacement = await browser.newPage()
+	const originalIds = watchRecipientIds(previous)
+	const currentIds = watchRecipientIds(replacement)
+	let request = ''
+	let release
+	try {
+		// Hold only the listing RPC. The seller's payload must still contain
+		// the original ID when the server chooses whom to invite.
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(frame => {
+				if (typeof frame === 'string' && frame.includes('demos/auctions/createAuction')) {
+					request = frame
+					release = () => server.send(frame)
+				} else server.send(frame)
+			})
+		})
+		await Promise.all([page.goto('/demos/auctions'), previous.goto('/demos/auctions')])
+		await waitForPushReady(page, previous)
+		await waitForBidder(previous, originalIds, page)
+		const previousId = await previous.getByTestId('my-id').getAttribute('data-user-id')
+		const item = 'replacement-' + RUN
+		const submit = page.getByTestId('list-submit')
+		await expect(submit).toHaveText('List lot (1 bidder)')
+		await page.getByTestId('list-item-input').fill(item)
+		await page.getByTestId('list-duration-input').fill('5')
+		await submit.click()
+		await expect.poll(() => request).toContain(previousId)
+		await previous.close()
+		await replacement.goto('/demos/auctions')
+		await waitForPushReady(replacement)
+		await waitForBidder(replacement, currentIds, page)
+		await expect(replacement.getByTestId('list-submit')).toHaveText('List lot (1 bidder)')
+		const replacementId = await replacement.getByTestId('my-id').getAttribute('data-user-id')
+		expect(currentIds.has(previousId)).toBe(false)
+		expect(currentIds.has(replacementId)).toBe(true)
+		expect(request).not.toContain(replacementId)
+		release()
+		await expect(page.getByTestId('list-roster-change')).toContainText('1 invitation')
+		await expect(page.getByTestId('active-card').filter({ hasText: item })).toContainText('1 bidder')
+		const card = replacement.getByTestId('inbox-card').filter({ hasText: item })
+		await expect(card).toBeVisible()
+		await card.getByTestId('inbox-card-amount').fill('25')
+		await card.getByTestId('inbox-card-bid').click()
+		await expect(card.getByTestId('inbox-card-submitted')).toContainText('You bid $25')
+		await expect(page.getByTestId('list-result-text')).toContainText('for $25', { timeout: 10_000 })
+		await expect(card.getByTestId('inbox-card-outcome')).toContainText('You won')
+	} finally {
+		await Promise.allSettled([previous.close(), replacement.close()])
+	}
+})
 
 test('reconnecting cannot revive a bid request from the old socket', async ({ browser, page }) => {
 	const bidder = await browser.newPage()
