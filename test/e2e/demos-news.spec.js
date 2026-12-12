@@ -276,7 +276,7 @@ test.describe('/demos/news', () => {
 			await setSpeed(page, 0)
 			await page.waitForTimeout(2_500)
 			const paused = await totalViews(page)
-			// With speed 0 no 'viewed' events fire, so the aggregate stops
+			// With speed 0 no new views arrive, so the aggregate stops
 			// publishing and the derived total holds flat over the next window.
 			await page.waitForTimeout(3_000)
 			expect(await totalViews(page)).toBe(paused)

@@ -24,7 +24,7 @@
  *      framework publishes to the configured topic.
  *
  *  - live.cron('* * * * * *', topic, fn) - 6-field cron,
- *      1Hz firehose. Emits `speed` view events per tick weighted toward
+ *      1Hz firehose. Samples `speed` views per tick weighted toward
  *      the three most recently-published stories so a freshly-published
  *      headline crosses the trending leaderboard quickly.
  *
@@ -246,8 +246,7 @@ export const newsControls = live.stream(
 )
 
 /**
- * Set the firehose rate (0-50 events/sec). Capped well below the
- * default publish-rate threshold (5000/sec per topic).
+ * Sample up to 50 story views per second.
  */
 export const setSpeed = live((ctx, n) => {
 	const speed = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
@@ -295,9 +294,8 @@ export const newsStories = live.stream(
 )
 
 /**
- * Firehose. Every second the cron tick publishes `speed` 'viewed' events
- * into the source topic. The aggregate watches the same topic and
- * reduces them into per-window state. We also bump a Redis-shared
+ * Firehose. Each second the leader publishes one ordered list of views.
+ * The aggregate folds the list into each window. We also bump a Redis-shared
  * totalViews counter for the derived stream to read; the aggregate's
  * lifetime window holds the same value but per-story, and exposing the
  * scalar avoids re-summing it inside derived's recompute.
@@ -324,14 +322,16 @@ export const firehoseTick = live.cron('* * * * * *', TOPICS.demoNewsView, async 
 	stories ??= await getStories()
 	if (stories.length === 0) return
 	const ts = Date.now()
-	let viewed = 0
+	const ids = []
 	for (let i = 0; i < speed; i++) {
 		const storyId = pickStoryId(stories)
 		if (!storyId) break
-		ctx.publish(TOPICS.demoNewsView, 'viewed', { storyId, ts })
-		viewed++
+		ids.push(storyId)
 	}
-	if (viewed > 0) await redis.redis.incrby(TOTAL_VIEWS_KEY, viewed)
+	if (ids.length > 0) {
+		ctx.publish(TOPICS.demoNewsView, 'views', { ids, ts })
+		await redis.redis.incrby(TOTAL_VIEWS_KEY, ids.length)
+	}
 })
 
 /**
@@ -357,16 +357,30 @@ export const trending = live.aggregate(TOPICS.demoNewsView, {
 				const ids = new Set(data.ids)
 				return Object.fromEntries(Object.entries(acc).filter(([id]) => event === 'retained' ? ids.has(id) : !ids.has(id)))
 			}
-			if (event !== 'viewed' || typeof data?.storyId !== 'string') return acc
-			const id = data.storyId
-			if (Object.hasOwn(acc, id) || Object.keys(acc).length < 64) return { ...acc, [id]: (acc[id] ?? 0) + 1 }
-			let floorId = null
-			let floor = Infinity
-			for (const [other, n] of Object.entries(acc)) {
-				if (n < floor) { floor = n; floorId = other }
+			const ids = event === 'views' ? data?.ids : event === 'viewed' ? [data?.storyId] : null
+			if (!Array.isArray(ids)) return acc
+			// Eviction depends on insertion order. Fold each draw in order,
+			// copying the previous window only once for the whole tick.
+			const next = { ...acc }
+			let size = Object.keys(next).length
+			for (const id of ids) {
+				if (typeof id !== 'string') continue
+				if (Object.hasOwn(next, id)) {
+					next[id]++
+					continue
+				}
+				let floor = 0
+				if (size === 64) {
+					let floorId = null
+					floor = Infinity
+					for (const [other, n] of Object.entries(next)) {
+						if (n < floor) { floor = n; floorId = other }
+					}
+					delete next[floorId]
+				} else size++
+				Object.defineProperty(next, id, { value: floor + 1, enumerable: true, writable: true, configurable: true })
 			}
-			const { [floorId]: _replaced, ...rest } = acc
-			return { ...rest, [id]: floor + 1 }
+			return next
 		},
 		// Merge hop buckets and keep the 64 most-viewed ids.
 		combine: (...buckets) => {

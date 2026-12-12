@@ -56,6 +56,26 @@ for (const name of ['rawMood', 'privateMood']) {
 	})
 }
 
+test('one Top K tick counts every view once in each window and preserves ranking', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1, 12, 0, 10) })
+	const env = createTestEnv()
+	t.after(() => { _resetAggregates(); env.cleanup() })
+	const aggregate = declaration('topk', 'trending')
+	env.register('topk', { trending: aggregate })
+	for (const counts of [{ aurora: 3, echo: 1 }, { echo: 4, crimson: 1 }]) {
+		env.platform.publish(TOPICS.demoTopkEvent, 'views', { counts })
+	}
+	for (const load of Object.values(aggregate.__windowStreams)) {
+		const snapshot = await load()
+		assert.deepEqual(snapshot.counts, { aurora: 3, echo: 5, crimson: 1 })
+		assert.deepEqual(snapshot.top, [
+			{ itemId: 'echo', count: 5 },
+			{ itemId: 'aurora', count: 3 },
+			{ itemId: 'crimson', count: 1 }
+		])
+	}
+})
+
 for (const [file, topic, field] of [
 	['topk', TOPICS.demoTopkEvent, 'itemId'],
 	['news', TOPICS.demoNewsView, 'storyId']

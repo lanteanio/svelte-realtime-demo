@@ -134,6 +134,12 @@ For `/demos/pagination`, during a rolling upgrade older workers keep appending w
 
 ### News and Top K
 
+Replace workers together when moving between individual view events and
+one-second updates, including during rollback. New workers can read both.
+Old workers ignore the new leader's `views` events and can show stale rankings
+while the shared News view counter continues advancing. The windows are
+in memory and require no database conversion.
+
 During a rolling deploy, an upgraded cron leader reads watcher counts from upgraded workers. Leaderboard tabs on older workers may wait for a view update until those workers drain. A leader can also pause a firehose when a remote count expires while its Redis subscription reconnects. A worker that loses the cron lease stops producing events. After a remote worker rejoins, News and Top K can pause for one more broadcast tick (one second) before the leader sees the new count. The same delay applies to periodic Jobs updates. Older workers do not report watchers for Jobs, so an upgraded leader may pause refresh until those clients reconnect or the older workers drain.
 
 ## Deployment recovery

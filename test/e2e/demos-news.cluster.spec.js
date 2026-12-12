@@ -54,7 +54,7 @@ test.describe('cluster: /demos/news cross-replica', () => {
 
 	test('the view firehose sleeps without watchers and wakes from either replica alone', async ({ browser }) => {
 		test.setTimeout(90_000)
-		const views = await busEventCounter('demos:news:view', 'viewed')
+		const views = await busEventCounter('demos:news:view', 'views')
 		try {
 			await expectFirehoseAsleep(views)
 			for (const origin of [INSTANCE_B, INSTANCE_A]) {

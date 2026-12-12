@@ -2,8 +2,8 @@
 	/demos/topk - four leaderboards from one event firehose,
 	declared in one config via live.aggregate({ windows }).
 
-	Open the page; the firehose ticks at 1Hz publishing N events per
-	second (default 5). Four leaderboards mount in parallel:
+	The firehose samples N views per second (default 5) and publishes
+	their counts once per second. Four leaderboards mount in parallel:
 	last10s sliding, last1min sliding, this-minute tumbling, lifetime.
 
 	Crank the speed slider; watch sliding adjust immediately. Switch
@@ -205,7 +205,8 @@
 	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: one <code>live.aggregate('demos:topk:event', &#123; counts, top &#125;, &#123; topic, windows &#125;)</code>
-			declares all four windows. Each window slice maintains its own state and publishes to a derived topic
+			declares all four windows. The server groups each second's views by item before updating the rankings.
+			Each window slice maintains its own state and publishes to a derived topic
 			at <code>$&#123;topic&#125;:$&#123;windowName&#125;</code>. The vite plugin generates a namespace
 			export, so <code>trending.last10s.subscribe(...)</code> Just Works on the client.
 		</p>

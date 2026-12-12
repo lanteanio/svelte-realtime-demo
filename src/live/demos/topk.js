@@ -29,7 +29,7 @@
  *    combineCounts handles `Record<string, number>` aggregation,
  *    which is exactly what our per-item counter produces.
  *
- *  - live.cron('* * * * * *') - 1Hz firehose tick driving N events
+ *  - live.cron('* * * * * *') - 1Hz firehose tick sampling N views
  *    per second based on the current `speed` setting. Demos the
  *    6-field cron alongside the windowed
  *    aggregate; the two compose without ceremony.
@@ -121,9 +121,7 @@ function pickItem(bias) {
 }
 
 /**
- * Set the firehose rate. Capped at 50 events/sec so a runaway slider
- * doesn't trip the publish-rate metric (default threshold 5000/sec
- * applies per-topic; 50/sec is well below).
+ * Set the number of views sampled each second, up to 50.
  */
 export const setSpeed = live((ctx, n) => {
 	const speed = Math.max(0, Math.min(50, Math.round(Number(n) || 0)))
@@ -177,9 +175,9 @@ export const myTopkState = live(async () => {
 })
 
 /**
- * Firehose. Every second the cron tick publishes `speed` 'viewed'
- * events into the source topic. The aggregate watches the same topic
- * and reduces them into per-window state.
+ * The leader samples each view independently. All views on a tick share
+ * the same timestamp, so one histogram feeds all four windows without
+ * publishing intermediate rankings for every draw on every replica.
  *
  * Single-flight - a slow tick doesn't overlap with itself.
  * Only the worker holding the Redis lease fires, even in a
@@ -197,9 +195,12 @@ export const firehoseTick = live.cron('* * * * * *', TOPICS.demoTopkEvent, async
 	const speed = await getSpeed()
 	if (speed <= 0) return
 	const bias = await getBias()
+	const counts = {}
 	for (let i = 0; i < speed; i++) {
-		ctx.publish(TOPICS.demoTopkEvent, 'viewed', { itemId: pickItem(bias), ts: Date.now() })
+		const id = pickItem(bias)
+		counts[id] = (counts[id] ?? 0) + 1
 	}
+	ctx.publish(TOPICS.demoTopkEvent, 'views', { counts, ts: Date.now() })
 })
 
 /**
@@ -234,6 +235,8 @@ export const trending = live.aggregate(TOPICS.demoTopkEvent, {
 	counts: {
 		init: () => ({}),
 		reduce: (acc, event, data) => {
+			if (event === 'views') return combineCounts(acc, data.counts)
+			// A leader still publishing individual views can finish its term.
 			if (event !== 'viewed') return acc
 			return { ...acc, [data.itemId]: (acc[data.itemId] ?? 0) + 1 }
 		},

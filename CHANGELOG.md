@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 1. Back up PostgreSQL and Redis. Check the [runtime requirements](README.md#run-it-locally) and [production secrets](docs/configuration.md#production-settings). Keep existing secrets stable across replicas.
 2. Run the [database migrations](migrations/README.md) through 013 before replacing workers. The deployment script runs them for you. Rolling back an image leaves the newer schema in place.
-3. When introducing ordered alarms or versioned idempotency results, stop every old worker before starting a new one. Check the [upgrade notes](docs/deployment.md#before-upgrading) before retrying failed alarms.
+3. Stop every old worker before introducing ordered alarms, versioned idempotency results or [one-second News and Top K updates](docs/deployment.md#news-and-top-k). Replace the workers together on rollback too. Check the [upgrade notes](docs/deployment.md#before-upgrading) before retrying failed alarms.
 4. For a manual rollout, start [trace reconciliation](docs/deployment.md#trace-accounting) before replacing workers and finish it after the old writers drain. The deployment script performs both steps.
 5. Check every replica's `/healthz` and confirm [chat inventory](docs/deployment.md#chat-reservations) has completed. Sends and room creation can return `CHAT_CHECKING` during the recount. Older writers can leave inflated charges until the next inventory.
 
@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Top K and News publish one update per active second. Each leaderboard still counts individual views, and News preserves the order of views when replacing older entries.
 - The optional browser performance collector sends measurements without cookies or a referrer. Version 2.1 groups layout shifts into sessions, ranks interactions and keeps its test data separate from earlier histograms.
 - CI allows an hour for the full verification job. Individual test deadlines and retry settings are unchanged.
 - The demo now uses SvelteKit 3 and Vite 8. The Docker image runs Node 22 on Debian trixie.

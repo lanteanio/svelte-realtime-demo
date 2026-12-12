@@ -163,6 +163,17 @@ test('the trending counts keep a bounded set of ids however many distinct storie
 	assert.ok(Object.keys(combine(...buckets)).length <= 64)
 })
 
+test('one ordered tick retains the same bounded counts as individual views through eviction', async () => {
+	const { module } = await newsModule()
+	const { reduce } = module.trending.reducers.counts
+	const initial = Object.fromEntries(Array.from({ length: 64 }, (_, i) => ['story-' + i, 1]))
+	const ids = ['story-68', 'story-0', 'story-68', 'story-1', 'story-1']
+	const expected = ids.reduce((state, storyId) => reduce(state, 'viewed', { storyId }), initial)
+	assert.deepEqual(reduce(initial, 'views', { ids }), expected)
+	assert.equal(initial['story-0'], 1)
+	assert.equal(Object.hasOwn(initial, 'story-68'), false)
+})
+
 test('an unwatched tick still trims the story list but views nothing; a watched tick views speed stories', async () => {
 	const { module, calls, firehose } = await newsModule({ trimmed: [JSON.stringify({ id: 'over-cap' })] })
 	const published = []
@@ -171,7 +182,6 @@ test('an unwatched tick still trims the story list but views nothing; a watched 
 		publish: (...args) => published.push(args),
 		tenant: (id) => ({ publish: (...args) => tenantPublished.push([id, ...args]) })
 	}
-	const views = () => published.filter(([topic, event]) => topic === 'views' && event === 'viewed').length
 
 	firehose.watched = false
 	await module.firehoseTick(ctx)
@@ -186,7 +196,12 @@ test('an unwatched tick still trims the story list but views nothing; a watched 
 	firehose.watched = true
 	await module.firehoseTick(ctx)
 	assert.equal(calls.trimmed, 2)
-	assert.equal(views(), 5, 'the default speed of five views per tick')
+	const ticks = published.filter(([topic, event]) => topic === 'views' && event === 'views')
+	assert.equal(ticks.length, 1)
+	const payload = ticks[0][2]
+	assert.ok(typeof payload === 'object' && 'ids' in payload)
+	assert.equal(payload.ids.length, 5)
+	assert.ok(payload.ids.every(id => ['story-a', 'story-b'].includes(id)))
 	assert.deepEqual(calls.incrby, [5])
 })
 

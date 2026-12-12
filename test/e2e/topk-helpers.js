@@ -253,7 +253,16 @@ export async function busEventCounter(topic, event = null) {
 		let envelope
 		try { envelope = JSON.parse(raw) } catch { counts.unreadable++; return }
 		const entries = Array.isArray(envelope?.batch) ? envelope.batch : [envelope]
-		for (const entry of entries) if (entry?.topic === topic && (event === null || entry.event === event)) counts.events++
+		for (const entry of entries) {
+			if (entry?.topic !== topic || (event !== null && entry.event !== event)) continue
+			if (topic === 'demos:topk:event' && entry.event === 'views') {
+				// Compare leaderboard totals with the number of views, not
+				// the number of one-second histograms delivered by Redis.
+				const values = Object.values(entry.data?.counts ?? {})
+				if (!values.length || values.some(n => !Number.isSafeInteger(n) || n < 1)) counts.unreadable++
+				else counts.events += values.reduce((sum, n) => sum + n, 0)
+			} else counts.events++
+		}
 	})
 	await sub.subscribe(BUS_CHANNEL)
 	return {
