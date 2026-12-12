@@ -114,6 +114,13 @@ test.describe('/demos/checkout idempotency', () => {
 	})
 
 	test('Retry x5 with one idempotency key increments by exactly one, not five', async ({ page }) => {
+		const calls = []
+		page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+			if (typeof payload !== 'string') return
+			let frame
+			try { frame = JSON.parse(payload) } catch { return }
+			if (frame?.rpc === 'demos/checkout/placeOrder') calls.push(frame)
+		}))
 		await open(page)
 		const before = await readCount(page)
 		await page.getByTestId('checkout-retry').click()
@@ -121,16 +128,18 @@ test.describe('/demos/checkout idempotency', () => {
 		// Only the first of five RPCs runs the handler; the counter moves by 1.
 		await expect(page.getByTestId('checkout-count')).toHaveText(String(before + 1), { timeout: 10_000 })
 
-		// History shows five rows that ALL return the same count, one labelled
-		// the effect and four labelled cached retries.
+		// The labels distinguish attempts. Every reply carries the same count.
 		const counts = page.getByTestId('checkout-history-count')
 		await expect(counts).toHaveCount(5, { timeout: 10_000 })
+		expect(calls).toHaveLength(5)
+		expect(new Set(calls.map(call => call.id)).size).toBe(5)
+		expect(calls[0].idempotencyKey).toBeTruthy()
+		expect(new Set(calls.map(call => call.idempotencyKey)).size).toBe(1)
 		for (const text of await counts.allTextContents()) {
 			expect(text).toBe(`count = ${before + 1}`)
 		}
 		const labels = await page.getByTestId('checkout-history-label').allTextContents()
-		expect(labels.filter((l) => l.includes('effect'))).toHaveLength(1)
-		expect(labels.filter((l) => l.includes('cached'))).toHaveLength(4)
+		expect(labels.sort()).toEqual(['first request', 'retry 1', 'retry 2', 'retry 3', 'retry 4'])
 	})
 
 	// The history each-key embedded the array index, so a prepend re-keyed
@@ -182,6 +191,11 @@ test.describe('/demos/checkout idempotency', () => {
 		// And it resolves to the whole burst rather than sticking on the count.
 		await expect(page.getByTestId('checkout-history-row')).toHaveCount(5, { timeout: 15_000 })
 		await expect(page.getByTestId('checkout-retry')).toHaveText('Retry x5 (same key)')
+
+		await page.getByTestId('checkout-place').click()
+		await expect(page.getByTestId('checkout-retry')).toBeDisabled()
+		await expect(page.getByTestId('checkout-retry')).toHaveText('Retry x5 (same key)')
+		await expect(page.getByTestId('checkout-history-row')).toHaveCount(6)
 	})
 
 	test('Reset zeroes the counter and clears the client history', async ({ page }) => {

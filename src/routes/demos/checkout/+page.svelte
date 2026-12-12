@@ -16,57 +16,65 @@
 	import ResetNotice from '$lib/components/ResetNotice.svelte'
 	import { resetNotice, count, placeOrder, reset } from '$live/demos/checkout'
 	import { confirmDestructive } from '$lib/confirm-destructive'
+	import { retryFive } from '$lib/retry-five'
 
 	let history = $state([])
-	let busy = $state(false)
+	let pending = $state('')
+	const busy = $derived(pending !== '')
+	let warning = $state('')
 
 	async function fireOne() {
 		if (busy) return
-		busy = true
-		const idempotencyKey = crypto.randomUUID()
+		pending = 'order'
+		warning = ''
 		try {
+			const idempotencyKey = crypto.randomUUID()
 			const r = await placeOrder.with({ idempotencyKey })()
 			history = [{ key: idempotencyKey, count: r.count, label: 'fresh' }, ...history].slice(0, 12)
+		} catch {
+			warning = 'Order unconfirmed. Check the shared count before placing a new order.'
 		} finally {
-			busy = false
+			pending = ''
 		}
 	}
 
-	// Each call lands in the history the moment IT settles, rather than all five
-	// arriving together when the last one does. Promise.all made the burst a
-	// single atomic +1 on screen: the copy promises five rapid RPCs and the
-	// visitor saw one event, with nothing but a dimmed button in between - and
-	// on a slow link that inert stretch runs past a second. The remaining count
-	// on the button is the other half, so a burst still in flight says so.
+	// Each reply adds its own row while the button shows progress.
 	let settled = $state(0)
 
 	async function fireFive() {
 		if (busy) return
-		busy = true
+		pending = 'retry'
 		settled = 0
-		const idempotencyKey = crypto.randomUUID()
+		warning = ''
 		try {
-			const calls = Array.from({ length: 5 }, (_, i) =>
-				placeOrder.with({ idempotencyKey })().then((r) => {
-					history = [{
-						key: idempotencyKey,
-						count: r.count,
-						label: i === 0 ? 'first (effect)' : `retry ${i} (cached)`
-					}, ...history].slice(0, 12)
-					settled += 1
-				})
-			)
-			await Promise.all(calls)
+			const idempotencyKey = crypto.randomUUID()
+			const replies = await retryFive(placeOrder.with({ idempotencyKey }), (r, i) => {
+				history = [{
+					key: idempotencyKey,
+					count: r.count,
+					label: i === 0 ? 'first request' : `retry ${i}`
+				}, ...history].slice(0, 12)
+			}, () => { settled++ })
+			const failures = replies.filter(reply => reply.status === 'rejected').length
+			if (failures) warning = `${failures} of 5 requests failed. Check the shared count before placing a new order.`
 		} finally {
-			busy = false
+			pending = ''
 		}
 	}
 
 	async function handleReset() {
 		if (busy) return
 		if (!await confirmDestructive('Reset the checkout counter and history?')) return
-		await reset()
-		history = []
+		pending = 'reset'
+		warning = ''
+		try {
+			await reset()
+			history = []
+		} catch {
+			warning = 'Reset unconfirmed. Check the shared count before trying again.'
+		} finally {
+			pending = ''
+		}
 	}
 </script>
 
@@ -110,13 +118,17 @@
 	     visitor could click, get feedback, and leave having seen none of it. -->
 	<div class="flex flex-wrap gap-3 justify-center">
 		<button class="btn btn-primary" onclick={fireFive} disabled={busy} data-testid="checkout-retry">
-			{busy ? `Retry x5 (${settled}/5 settled)` : 'Retry x5 (same key)'}
+			{pending === 'retry' ? `Retry x5 (${settled}/5 settled)` : 'Retry x5 (same key)'}
 		</button>
 		<button class="btn btn-outline" onclick={fireOne} disabled={busy} data-testid="checkout-place">
 			Place Order
 		</button>
 		<button class="btn btn-outline btn-error" onclick={handleReset} disabled={busy} data-testid="checkout-reset">Reset</button>
 	</div>
+
+	{#if warning}
+		<p class="text-warning" role="alert">{warning}</p>
+	{/if}
 
 	{#if history.length > 0}
 		<div class="card bg-base-100 border border-base-300">

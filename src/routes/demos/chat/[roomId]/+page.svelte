@@ -19,6 +19,7 @@
 	import { page } from '$app/state'
 	import { labelColorOn } from '$lib/label-contrast'
 	import { chat, sendMessage } from '$live/demos/chat'
+	import { retryFive } from '$lib/retry-five'
 
 	const roomId = $derived(page.params.roomId)
 
@@ -31,6 +32,7 @@
 
 	let draft = $state('')
 	let sending = $state(false)
+	let retryWarning = $state('')
 	let lastSentKey = $state(null)
 
 	const denied = $derived(error?.code === 'FORBIDDEN')
@@ -48,6 +50,7 @@
 		const data = chat.data(roomId)
 		const pres = chat.presence(roomId)
 		sendError = null
+		retryWarning = ''
 		const offMessages = data.subscribe((v) => { messages = v ?? [] })
 		const offPresence = pres.subscribe((v) => { presence = v ?? [] })
 		const offError = data.error.subscribe((v) => { error = v })
@@ -61,6 +64,7 @@
 	async function handleSend(e) {
 		e?.preventDefault?.()
 		if (sending || !draft.trim() || blocked) return
+		retryWarning = ''
 		sending = true
 		const idempotencyKey = crypto.randomUUID()
 		lastSentKey = idempotencyKey
@@ -79,19 +83,25 @@
 	async function handleRetryFive() {
 		if (sending || !draft.trim() || blocked) return
 		sending = true
+		retryWarning = ''
 		const idempotencyKey = crypto.randomUUID()
 		lastSentKey = idempotencyKey
 		try {
 			const text = draft
-			const calls = Array.from({ length: 5 }, () =>
-				sendMessage.with({ idempotencyKey })(roomId, text)
-			)
-			await Promise.all(calls)
+			const room = roomId
+			const send = sendMessage.with({ idempotencyKey })
+			const replies = await retryFive(() => send(room, text))
+			if (roomId !== room) return
+			const failed = replies.filter(reply => reply.status === 'rejected')
+			if (failed.length === replies.length) {
+				const reason = failed[0].reason
+				if (refusalCodes.includes(reason?.code)) sendError = reason
+				else retryWarning = 'No reply confirmed this message. Check the room before sending again.'
+				return
+			}
+			if (failed.length) retryWarning = 'Message confirmed. Some retry requests failed.'
 			draft = ''
 			sendError = null
-		} catch (err) {
-			if (!refusalCodes.includes(err?.code)) throw err
-			sendError = err
 		} finally {
 			sending = false
 		}
@@ -240,6 +250,9 @@
 			Retry x5 (same key)
 		</button>
 	</form>
+	{#if retryWarning}
+		<p class="text-warning" role="alert">{retryWarning}</p>
+	{/if}
 
 	{#if !blocked}
 	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">

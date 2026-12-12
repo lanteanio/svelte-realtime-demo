@@ -318,14 +318,24 @@ test.describe('/demos/chat/[roomId]', () => {
 	})
 
 	test('Retry x5 with one idempotency key posts exactly one message', async ({ page }) => {
+		const calls = []
+		page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+			if (typeof payload !== 'string') return
+			let frame
+			try { frame = JSON.parse(payload) } catch { return }
+			if (frame?.rpc === 'demos/chat/sendMessage') calls.push(frame)
+		}))
 		await openRoom(page, freshRoom('retry'))
 		const text = `retry-${Date.now()}`
 		await page.getByTestId('message-input').fill(text)
 		await page.getByTestId('retry-five-button').click()
 
 		await expect(page.getByTestId('messages')).toContainText(text, { timeout: 10_000 })
-		// Give any duplicate a chance to (wrongly) arrive before asserting once.
-		await page.waitForTimeout(750)
+		await expect(page.getByTestId('message-input')).toHaveValue('')
+		expect(calls).toHaveLength(5)
+		expect(new Set(calls.map(call => call.id)).size).toBe(5)
+		expect(calls[0].idempotencyKey).toBeTruthy()
+		expect(new Set(calls.map(call => call.idempotencyKey)).size).toBe(1)
 		await expect(page.getByTestId('messages').locator('li', { hasText: text })).toHaveCount(1)
 	})
 
