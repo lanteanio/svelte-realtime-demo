@@ -10,6 +10,24 @@ import { boardHooks, localRevocation } from '../helpers/board-observer.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('An isolated test Redis is required')
 
+test('only reading a buffered ticker row marks its delivery as replay', async () => {
+	const client = createRedisClient({ url: process.env.REDIS_TEST_URL, keyPrefix: 'demo-replay:' + randomUUID() + ':' })
+	try {
+		const replay = createDemoReplay(client, createRealtimeBreaker())
+		const sent = []
+		const platform = { publish(topic, event, data) { sent.push(data.tier); return true } }
+		for (const topic of ['demos:fromseq:events', '@t/acme/demos:fromseq:events', '@t/globex/demos:fromseq:events', 'other']) {
+			const row = { seq: 1, id: 'evt-1', ts: 1, tier: 'live' }
+			await replay.publish(platform, topic, 'created', row)
+			const stored = await replay.read(topic, 0)
+			assert.equal(stored.events.length, 1)
+			assert.deepEqual(stored.events[0].data, { ...row, tier: topic === 'other' ? 'live' : 'replay' })
+			assert.equal(row.tier, 'live')
+		}
+		assert.deepEqual(sent, ['live', 'live', 'live', 'live'])
+	} finally { await client.redis.quit() }
+})
+
 test('the configured replay history and cursor expire after an idle hour', async () => {
 	const prefix = 'demo-replay:' + randomUUID() + ':'
 	const client = createRedisClient({ url: process.env.REDIS_TEST_URL, keyPrefix: prefix })

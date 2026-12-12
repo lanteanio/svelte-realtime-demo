@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The replay badge now identifies rows read from the buffer without comparing browser and server clocks.
 - The replay demo keeps a tick whose Redis reply was lost and sends it before the next tick. Each tenant must have a stored copy before the next row is allocated. An incomplete durable range now reloads the recent window.
 - Binary edits in the shared editor and Kanban count toward the same visitor byte limit as JSON edits.
 - Counter resume marks a shared reset even if a browser receives the next tick before it can paint. Delayed ticks from before a reset no longer overwrite the new count. An unconfirmed reset keeps the local history and shows a warning. Replace all workers together and reload open tabs when updating or rolling back.

@@ -8,16 +8,15 @@
 
 	Click Pause to drop the subscription; the cron keeps publishing. Click
 	Resume to subscribe again. The default stream declares a replay buffer:
-	a short gap fills from it (events keep their original `live` tag and get
-	a replay badge), and a gap longer than the buffer reloads through the
-	loader. The fromSeq stream declares no buffer: its gap fills from the
+	a short gap fills from it with rows marked `replay`, and a gap longer
+	than the buffer reloads through the loader. The fromSeq stream declares
+	no buffer. Its gap fills from the
 	durable store through `delta.fromSeq`, tagged `fromSeq`. A stream
 	resumes one way or the other, never both.
 -->
 <script>
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { onMount, untrack } from 'svelte'
-	import { SvelteSet } from 'svelte/reactivity'
 	import { status } from 'svelte-adapter-uws/client'
 	import {
 		myFromSeqState,
@@ -45,24 +44,9 @@
 	// agreement. Not $state: it is only ever read to set fastPathReady.
 	let liveSinceArm = 0
 
-	// Replay-buffer gap-fill detection. The framework delivers buffered
-	// events with their ORIGINAL `tier: 'live'` tag, indistinguishable
-	// on the wire from real-time ticks. To make that fill visible in the
-	// UI we capture (pausedAtSeq, resumedAt) on each pause/resume cycle
-	// and locally tag any incoming event whose seq overshoots
-	// pausedAtSeq AND whose server-side ts predates the resume as
-	// replay-buffer fill. Pure UI - the server data is unchanged.
 	let pausedAtSeq = $state(0)
 	let resumedAt = $state(0)
-	let replayFillSeqs = new SvelteSet()
-	let replayBurstCount = $state(0)
-	// Server clock minus browser clock, estimated from live events as they
-	// arrive: the largest `e.ts - Date.now()` seen is the offset less the
-	// smallest delivery latency. Replayed events are old, so they never raise
-	// it. Replay-fill detection reads the resume time on the server's clock
-	// through this, so a browser clock that runs ahead or behind cannot turn
-	// live ticks into fill or fill into live ticks.
-	let serverClockOffset = null
+	const replayBurstCount = $derived(entries.filter(e => e.tier === 'replay' && e.seq > pausedAtSeq).length)
 
 	// Merge incoming SDK values into the local display list by id rather
 	// than replacing wholesale. Without this, a pause+resume cycle that
@@ -102,24 +86,6 @@
 					// disabled forever with no way to diagnose it.
 					if (armed && e.tier === 'live') liveSinceArm++
 					if (armed && liveSinceArm > 0) fastPathReady = true
-					if (e.tier === 'live') {
-						const offset = e.ts - Date.now()
-						if (serverClockOffset === null || offset > serverClockOffset) serverClockOffset = offset
-					}
-					// Only the default stream has a replay buffer to fill from.
-					if (
-						!armed &&
-						resumedAt > 0 &&
-						serverClockOffset !== null &&
-						e.tier === 'live' &&
-						e.seq > pausedAtSeq &&
-						e.ts < resumedAt + serverClockOffset
-					) {
-						if (!replayFillSeqs.has(e.seq)) {
-							replayFillSeqs.add(e.seq)
-							replayBurstCount++
-						}
-					}
 				}
 				entries = [...merged.values()].sort((a, b) => b.seq - a.seq)
 			})
@@ -130,15 +96,11 @@
 	const tierCounts = $derived.by(() => {
 		const c = { live: 0, rehydrate: 0, fromSeq: 0, replay: 0 }
 		for (const e of entries) {
-			const tier = displayTier(e)
+			const tier = e.tier
 			if (c[tier] !== undefined) c[tier]++
 		}
 		return c
 	})
-	function displayTier(entry) {
-		return entry.tier === 'live' && replayFillSeqs.has(entry.seq) ? 'replay' : entry.tier
-	}
-
 	function tierBadgeClass(t) {
 		switch (t) {
 			case 'live': return 'badge-success'
@@ -154,7 +116,7 @@
 			pausedAtSeq = entries.length > 0 ? entries[0].seq : 0
 			subscribed = false
 			pausedAt = Date.now()
-			replayBurstCount = 0
+			resumedAt = 0
 		} else {
 			subscribed = true
 			pausedAt = null
@@ -170,12 +132,10 @@
 		// the two domains cannot look duplicated.
 		entries = []
 		streamLoaded = false
-		replayFillSeqs.clear()
 		pausedAtSeq = 0
 		liveSinceArm = 0
 		fastPathReady = false
 		resumedAt = 0
-		replayBurstCount = 0
 	}
 
 	let nowMs = $state(Date.now())
@@ -352,7 +312,7 @@
 				-->
 				<ul class="space-y-1 text-xs font-mono @2xl:pointer-fine:max-h-96 @2xl:pointer-fine:overflow-y-auto @2xl:pointer-fine:overscroll-contain" data-testid="events-list">
 					{#each entries as e (e.id)}
-						{@const tier = displayTier(e)}
+						{@const tier = e.tier}
 						<li class="grid grid-cols-[max-content_max-content_max-content] @sm:grid-cols-[max-content_max-content_max-content_minmax(0,1fr)] items-center gap-x-2 gap-y-1" data-testid="event-row" data-replayed={tier === 'replay'}>
 							<span class="text-muted tabular-nums" data-testid="event-time" data-ts={e.ts}>{timeOf(e.ts)}</span>
 							<span class="text-muted whitespace-nowrap text-right">#{e.seq}</span>
