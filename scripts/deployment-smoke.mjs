@@ -1,6 +1,7 @@
 import net from 'node:net'
 import tls from 'node:tls'
 import { createHash, randomBytes } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const baseUrl = new URL(process.argv[2] ?? '')
 const timeoutMs = Number.parseInt(process.env.DEPLOY_SMOKE_TIMEOUT_MS ?? '10000', 10)
@@ -11,16 +12,25 @@ if (!['http:', 'https:'].includes(baseUrl.protocol) || (mode && !skipReadiness))
 	throw new Error('usage: node scripts/deployment-smoke.mjs https://your-domain.example [--skip-readiness]')
 }
 
+// One deadline covers readiness, startup retries, the page and the upgrade.
+const signal = AbortSignal.timeout(timeoutMs)
+
 async function fetchWithin(path) {
-	const controller = new AbortController()
-	const timer = setTimeout(() => controller.abort(), timeoutMs)
-	try {
-		return await fetch(new URL(path, baseUrl), {
-			signal: controller.signal,
-			redirect: 'error'
-		})
-	} finally {
-		clearTimeout(timer)
+	const url = new URL(path, baseUrl)
+	let warned = false
+	for (;;) {
+		try {
+			return await fetch(url, { signal, redirect: 'error' })
+		} catch (error) {
+			// A legacy container can be running before Node binds the port.
+			// Once we reach a listener, all the usual checks still apply.
+			if (!skipReadiness || error?.cause?.code !== 'ECONNREFUSED') throw error
+			if (!warned) {
+				console.error('Rollback listener refused the connection. Waiting for startup.')
+				warned = true
+			}
+			await delay(250, undefined, { signal })
+		}
 	}
 }
 
@@ -38,6 +48,7 @@ console.log(skipReadiness
 	: 'Deployment smoke passed: readiness, page, and WebSocket upgrade.')
 
 function websocketHandshake(url) {
+	signal.throwIfAborted()
 	return new Promise((resolve, reject) => {
 		const secure = url.protocol === 'https:'
 		const port = Number(url.port || (secure ? 443 : 80))
@@ -51,12 +62,13 @@ function websocketHandshake(url) {
 		const socket = secure
 			? tls.connect({ host: url.hostname, port, servername: url.hostname })
 			: net.connect({ host: url.hostname, port })
-		const timer = setTimeout(() => finish(new Error('WebSocket handshake timed out')), timeoutMs)
+		const abort = () => finish(signal.reason)
+		signal.addEventListener('abort', abort, { once: true })
 
 		function finish(error) {
 			if (settled) return
 			settled = true
-			clearTimeout(timer)
+			signal.removeEventListener('abort', abort)
 			socket.destroy()
 			error ? reject(error) : resolve()
 		}

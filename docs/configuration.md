@@ -52,7 +52,7 @@ disabled file loading, save and reuse the printed exports instead. Set
 | `COMPOSE_DISABLE_ENV_FILE` | `0` | Export `1` to disable automatic loading of the default `.env` file. |
 | `DEPLOY_TIMEOUT_SECONDS` | `180` | Shell setting for replica health and rollback waits. |
 | `DEPLOY_BASE_URL` | `https://<DOMAIN>` | Shell setting for the external HTTP and WebSocket smoke checks. |
-| `DEPLOY_SMOKE_TIMEOUT_MS` | `10000` | Per-probe timeout when running the smoke script with host Node. |
+| `DEPLOY_SMOKE_TIMEOUT_MS` | `10000` | One deadline for the host Node smoke check, including the page and WebSocket upgrade. Rollback retries refused connections while the app starts. |
 | `SSL_WATCH` | `0` | Leave off for host networking with `SO_REUSEPORT`. The entrypoint handles renewal by restarting the replicas. |
 | `CERT_RELOAD_POLL_SECONDS` | `30` | Interval between certificate and key fingerprint checks. The new pair must be stable for two polls. |
 | `CERT_RELOAD_JITTER_MAX_SECONDS` | `30` | Upper bound on the random delay before a replica restarts on renewal. |

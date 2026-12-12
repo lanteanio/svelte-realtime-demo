@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import http from 'node:http'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
@@ -9,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const execFileAsync = promisify(execFile)
 const smokeScript = fileURLToPath(new URL('../../scripts/deployment-smoke.mjs', import.meta.url))
 
-test('legacy rollback smoke skips only readiness and still requires page plus WebSocket', async () => {
+test('legacy rollback waits for startup and skips only readiness', async () => {
 	const server = http.createServer((request, response) => {
 		if (request.url === '/') {
 			response.writeHead(200).end('ok')
@@ -52,10 +53,69 @@ test('legacy rollback smoke skips only readiness and still requires page plus We
 			}
 		)
 
-		const result = await execFileAsync(process.execPath, [smokeScript, url, '--skip-readiness'])
+		// Reopen only after the actual script observed a refused connection.
+		await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+		const smoke = execFileAsync(process.execPath, [smokeScript, url, '--skip-readiness'])
+		smoke.child.stderr.once('data', () => server.listen(address.port, '127.0.0.1'))
+		const result = await smoke
 		assert.match(result.stdout, /Legacy rollback smoke passed/)
 	} finally {
 		await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+	}
+})
+
+async function rollbackArgs(server) {
+	server.listen(0, '127.0.0.1')
+	await once(server, 'listening')
+	const address = server.address()
+	assert.ok(address && typeof address !== 'string')
+	return [smokeScript, `http://127.0.0.1:${address.port}`, '--skip-readiness']
+}
+
+test('rollback fails on a refused connection that outlasts the deadline', async () => {
+	const server = http.createServer()
+	const args = await rollbackArgs(server)
+	await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+	await assert.rejects(execFileAsync(process.execPath, args, {
+		env: { ...process.env, DEPLOY_SMOKE_TIMEOUT_MS: '500' }, timeout: 5000
+	}), /TimeoutError/)
+})
+
+test('rollback rejects failed page and upgrade statuses without retrying', async () => {
+	let pages = 0
+	let upgrades = 0
+	const server = http.createServer((request, response) => {
+		response.writeHead(++pages === 1 ? 503 : 200).end()
+	})
+	server.on('upgrade', (request, socket) => {
+		upgrades++
+		socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n')
+	})
+	const args = await rollbackArgs(server)
+	try {
+		await assert.rejects(execFileAsync(process.execPath, args), /\/ returned 503/)
+		await assert.rejects(execFileAsync(process.execPath, args), /WebSocket upgrade returned: HTTP\/1.1 503/)
+		assert.equal(pages, 2)
+		assert.equal(upgrades, 1)
+	} finally {
+		await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+	}
+})
+
+test('the WebSocket upgrade gets only the time left after the page', async () => {
+	const server = http.createServer((request, response) => {
+		setTimeout(() => response.writeHead(200).end(), 650)
+	})
+	server.on('upgrade', (request, socket) => {
+		setTimeout(() => socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n'), 650)
+	})
+	const args = await rollbackArgs(server)
+	try {
+		await assert.rejects(execFileAsync(process.execPath, args, {
+			env: { ...process.env, DEPLOY_SMOKE_TIMEOUT_MS: '1000' }, timeout: 5000
+		}), /TimeoutError/)
+	} finally {
+		await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
 	}
 })
 
