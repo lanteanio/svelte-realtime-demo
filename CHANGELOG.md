@@ -20,27 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Checkout pauses affected buttons during a storage outage. A polite status message explains why, keeps one retry time and announces recovery without moving focus.
-- The sequence feed test checks that replacing the replay buffer triggers one reload and that the next pause recovers through replay.
-- Five [two-minute cluster tests](FEATURE-QUALITY.md#shared-streams-on-separate-replicas) check peer updates and WebSocket traffic limits on thirteen demo pages.
-- Cluster tests verify that erasures on alternating replicas advance the shared generation for both privacy windows exactly once.
-- The optional [hour-long board check](docs/testing.md#observing-a-board-for-an-hour) measures browser performance across backgrounding and reconnects.
 - The [demo gallery](docs/gallery.md) links to examples of shared editing, orders, jobs, presence, replay and privacy.
 - The Jobs demo recovers a submission receipt after a lost response and keeps it for ten minutes.
 - The navbar shows when a visitor has a temporary identity and explains how to restore a saved session.
 - The Ops dashboard identifies the replica reporting its counters and explains background publication.
 - The [deployment guide](docs/deployment.md) covers image recovery, replica counts and custom environment files.
 - The [host guide](docs/operations.md) covers timed firewall rollback, backup restoration and maintenance checks.
-- The [board traffic check](FEATURE-QUALITY.md#board-traffic-during-sustained-movement) exercises shared edits, presence and cursor delivery for three minutes.
-- The [shared document test](FEATURE-QUALITY.md#shared-editor-and-kanban-traffic) checks edit delivery and traffic across replicas for two minutes.
 
 ### Changed
 
-- The idle traffic report counts simulated views separately from story maintenance and measures elapsed time with a monotonic clock.
-- Cluster tests pan four Arena cameras together, verify that events were missed before resuming the sequence feed and wait for the actual Top K minute boundary. The counter check reports elapsed and wall time separately.
-- The hour-long board check records socket closes and connection health if a note edit fails. It keeps note text and close reasons out of the report.
 - Top K and News publish one update per active second. Each leaderboard still counts individual views, and News preserves the order of views when replacing older entries.
 - The optional browser performance collector sends measurements without cookies or a referrer. Version 2.1 groups layout shifts into sessions, ranks interactions and keeps its test data separate from earlier histograms.
-- CI allows an hour for the full verification job. Individual test deadlines and retry settings are unchanged.
 - The demo now uses SvelteKit 3 and Vite 8. The Docker image runs Node 22 on Debian trixie.
 - The app pins `svelte-adapter-uws` next.99, `svelte-adapter-uws-extensions` next.66 and `svelte-realtime` next.93.
 - The home page receives aggregate visitor counts and shares one subscription for board occupancy.

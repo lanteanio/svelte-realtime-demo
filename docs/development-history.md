@@ -427,6 +427,9 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Changed
 
+- Docker excludes dot-directories at the project root from the build context by default. The
+  project files used by the build remain available.
+
 - Each worker limits concurrent job admission checks to one per network and half its database pool
   (at least one). A busy worker now prompts you to try again instead of reporting an uncertain
   submission.
@@ -2180,6 +2183,24 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Added
 
+- The sequence feed test checks that replacing the replay buffer triggers one reload and that the
+  next pause recovers through replay.
+
+- Five [two-minute cluster tests](../FEATURE-QUALITY.md#shared-streams-on-separate-replicas) check
+  peer updates and WebSocket traffic limits on thirteen demo pages.
+
+- Cluster tests verify that erasures on alternating replicas advance the shared generation for both
+  privacy windows exactly once.
+
+- The optional [hour-long board check](testing.md#observing-a-board-for-an-hour) measures browser
+  performance across backgrounding and reconnects.
+
+- The [board traffic check](../FEATURE-QUALITY.md#board-traffic-during-sustained-movement) exercises
+  shared edits, presence and cursor delivery for three minutes.
+
+- The [shared document test](../FEATURE-QUALITY.md#shared-editor-and-kanban-traffic) checks edit
+  delivery and traffic across replicas for two minutes.
+
 - The host suite checks the effective Compose listener and build settings with Docker Compose.
 
 - Browser tests verify that client-side navigation reuses the socket and that the server releases
@@ -2427,6 +2448,19 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
   in the intro.
 
 ### Changed
+
+- The idle traffic report counts simulated views separately from story maintenance and measures
+  elapsed time with a monotonic clock.
+
+- Cluster tests pan four Arena cameras together, verify that events were missed before resuming the
+  sequence feed and wait for the actual Top K minute boundary. The counter check reports elapsed and
+  wall time separately.
+
+- The hour-long board check records socket closes and connection health if a note edit fails. It
+  keeps note text and close reasons out of the report.
+
+- CI allows an hour for the full verification job. Individual test deadlines and retry settings are
+  unchanged.
 
 - The local setup and test instructions are linked from the introduction. The migration reference
   groups commands and conventions separately from the numbered SQL files.
