@@ -78,7 +78,7 @@ declare module "$live/demos/arena" {
 
   export const population: (...args: any[]) => Promise<any>;
   export const populationCount: StreamStore<any> & { load(platform: any, options?: { args?: any[]; user?: import('svelte-realtime/server').RegisteredUser; fallback?: any; onError?: (err: any) => void }): Promise<any> };
-  export const arena: { status: import('svelte-realtime/client').CurrentReadable<string>, smooth: (...args: any[]) => import('svelte-realtime/smooth').SmoothEntity, [member: string]: any };
+  export const arena: { status: import('svelte-realtime/client').CurrentReadable<string>, smooth: (...args: [...any[], options: { binaryCommands?: boolean; center?: import('svelte-realtime/smooth').SmoothCenterOptions; [option: string]: any }]) => import('svelte-realtime/smooth').SmoothEntity, [member: string]: any };
   export const empty: CurrentReadable<undefined>;
 }
 
@@ -389,7 +389,7 @@ declare module "$live/demos/schema-evolution" {
 
 declare module "$live/demos/shooter" {
   import type { CurrentReadable } from 'svelte-realtime/client';
-  export const shooter: { status: import('svelte-realtime/client').CurrentReadable<string>, smooth: (...args: any[]) => import('svelte-realtime/smooth').SmoothEntity, [member: string]: any };
+  export const shooter: { status: import('svelte-realtime/client').CurrentReadable<string>, smooth: (...args: [...any[], options: { binaryCommands?: boolean; center?: import('svelte-realtime/smooth').SmoothCenterOptions; [option: string]: any }]) => import('svelte-realtime/smooth').SmoothEntity, [member: string]: any };
   export const empty: CurrentReadable<undefined>;
 }
 
