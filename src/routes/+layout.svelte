@@ -18,7 +18,7 @@
 	import { onlineCount } from '$live/gallery'
 	import { health } from 'svelte-realtime/client'
 	import { configureApp } from '$lib/configure-app'
-	import { provideVisitorIdentity } from '$lib/visitor-identity'
+	import { provideVisitorIdentity, sessionHelp } from '$lib/visitor-identity'
 	import { myIdentity } from '$live/visitor'
 	import { isTemporaryRefusal, refusalDelay, retryRefusedStream } from '$lib/refusal-retry'
 	import { browser } from '$app/environment'
@@ -62,7 +62,8 @@
 	provideVisitorIdentity({
 		get current() { return identity },
 		get temporary() { return temporaryIdentity },
-		get confirmed() { return connectedVisitor !== null }
+		get confirmed() { return connectedVisitor !== null },
+		get sessionHelp() { return sessionHelp(data.temporaryIdentity) }
 	})
 
 	onMount(() => {

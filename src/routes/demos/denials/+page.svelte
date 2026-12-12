@@ -86,6 +86,7 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ org })
 			})
+			if (r.status === 400) throw new Error(`Could not update your saved session. ${visitor.sessionHelp}`)
 			if (!r.ok) throw new Error(`HTTP ${r.status}`)
 			location.reload()
 		} catch (err) {
@@ -139,7 +140,11 @@
 			<div>
 				<div class="text-xs text-muted">You are</div>
 				<div data-testid="my-identity">
-					<strong>{me.name ?? '...'}</strong>{#if me.org}, <span class="badge badge-primary uppercase" data-testid="my-org">{me.org}</span> employee{:else} <span class="badge badge-warning">no org</span>{/if}
+					{#if visitor.confirmed}
+						<strong>{me.name}</strong>{#if me.org}, <span class="badge badge-primary uppercase" data-testid="my-org">{me.org}</span> employee{:else} <span class="badge badge-warning">no org</span>{/if}
+					{:else}
+						<span class="text-sm text-muted">Confirming your session...</span>
+					{/if}
 				</div>
 			</div>
 			<div class="flex flex-col items-end gap-1">
@@ -168,7 +173,7 @@
 					</button>
 				</div>
 				{#if visitor.temporary}
-					<p class="text-xs text-muted">Switching organizations requires a saved visitor session.</p>
+					<p class="text-xs text-muted">Switching organizations requires a saved visitor session. {visitor.sessionHelp}</p>
 				{:else if me.org}
 					<p class="text-xs text-muted">Switch to {ORG_LABELS[otherOrg]} and watch the denial flip sides.</p>
 				{/if}

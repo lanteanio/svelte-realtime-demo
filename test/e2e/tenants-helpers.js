@@ -18,7 +18,7 @@ import { frameEvents } from './wire-frames.js'
 export async function waitForWsConfirmed(page) {
 	await waitForWS(page)
 	await expect(page.getByTestId('tn-ws-pending')).toHaveCount(0, { timeout: 15_000 })
-	await expect(page.getByTestId('tn-whoami-error')).toHaveCount(0)
+	await expect(page.getByTestId('tn-active-tenant')).toHaveText(/^(none|acme|globex)$/)
 }
 
 /**

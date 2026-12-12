@@ -3,6 +3,7 @@ import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { expectTouchTarget, openTouchPage } from './helpers.js'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
 import { envelopes } from './visitor-sockets.js'
+import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -30,6 +31,23 @@ async function postNote(page, text) {
 }
 
 test.describe('/demos/tenants', () => {
+	test('a declined cookie shows how to enable switching and a reload recovers', async ({ page }) => {
+		await skipVisitorCookie(page)
+		await open(page)
+		await expect(page.getByText('Switching tenants requires a saved visitor session.')).toContainText('Allow cookies for this site and reload.')
+		await expect(page.getByTestId('tn-set-acme')).toBeDisabled()
+		await page.reload()
+		await expect(page.getByTestId('tn-set-acme')).toBeEnabled()
+	})
+
+	test('losing a saved session during a switch offers recovery steps', async ({ page }) => {
+		await open(page)
+		await page.context().clearCookies({ name: 'identity' })
+		await page.getByTestId('tn-set-acme').click()
+		await expect(page.getByTestId('tn-switch-error')).toContainText('Allow cookies for this site and reload.')
+		await expect(page.getByTestId('tn-active-tenant')).toHaveText('none')
+	})
+
 	test('fresh visitor renders the exact public controls, constraints, warning, and pressed active choice', async ({ page }) => {
 		await open(page)
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Multi-tenancy: isolated scratchpads')

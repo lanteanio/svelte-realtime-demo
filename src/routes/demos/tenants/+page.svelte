@@ -54,6 +54,7 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ tenant })
 			})
+			if (r.status === 400) throw new Error(`Could not update your saved session. ${visitor.sessionHelp}`)
 			if (!r.ok) throw new Error(`HTTP ${r.status}`)
 			// The resolver runs per-connection at upgrade - a reload is
 			// required so the next WS handshake picks up the new tenant.
@@ -176,7 +177,7 @@
 				<div class="text-xs text-error" data-testid="tn-switch-error">{switchError}</div>
 			{/if}
 			{#if visitor.temporary}
-				<p class="text-xs text-muted">Switching tenants requires a saved visitor session.</p>
+				<p class="text-xs text-muted">Switching tenants requires a saved visitor session. {visitor.sessionHelp}</p>
 			{/if}
 		</div>
 	</div>

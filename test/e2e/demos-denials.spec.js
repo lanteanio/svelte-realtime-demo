@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
+import { skipVisitorCookie } from './visitor-demo-helpers.js'
 
 async function setOrg(page, org) {
 	await page.goto('/')
@@ -51,6 +52,23 @@ function entryWith(page, org, text) {
 }
 
 test.describe('/demos/denials', () => {
+	test('a declined cookie shows how to enable switching and a reload recovers', async ({ page }) => {
+		await skipVisitorCookie(page)
+		await page.goto('/demos/denials')
+		await expect(page.getByText('Switching organizations requires a saved visitor session.')).toContainText('Allow cookies for this site and reload.')
+		await expect(page.getByTestId('switch-globex')).toBeDisabled()
+		await page.reload()
+		await expect(page.getByTestId('switch-globex')).toBeEnabled()
+	})
+
+	test('losing a saved session during a switch offers recovery steps', async ({ page }) => {
+		await openAs(page, 'acme')
+		await page.context().clearCookies({ name: 'identity' })
+		await page.getByTestId('switch-globex').click()
+		await expect(page.getByTestId('switch-error')).toContainText('Allow cookies for this site and reload.')
+		await expect(page.getByTestId('my-org')).toHaveText('acme')
+	})
+
 	for (const [ownOrg, deniedOrg] of [['acme', 'globex'], ['globex', 'acme']]) {
 		test(`${ownOrg} identity sees only its log and both denial surfaces name ${deniedOrg}`, async ({ page }) => {
 			await openAs(page, ownOrg)
