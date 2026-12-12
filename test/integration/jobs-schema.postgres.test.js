@@ -520,6 +520,15 @@ function anotherWorker(name) {
 test('job admission leaves half of each worker pool free across networks', async (t) => {
 	const { name, client } = await schemaWith()
 	const workers = [client, anotherWorker(name)]
+	// Establish the five admission connections and one unrelated writer
+	// on each worker before starting the one-second database lock window.
+	// Opening new sockets while holding the ledger tests connection setup
+	// time and can let the first waiter expire before the tenth arrives.
+	await Promise.all(workers.map(async ({ pool }) => {
+		const warmed = await Promise.allSettled(Array.from({ length: 6 }, () => pool.connect()))
+		for (const result of warmed) if (result.status === 'fulfilled') result.value.release()
+		for (const result of warmed) if (result.status === 'rejected') throw result.reason
+	}))
 	const gate = await admin.connect()
 	await gate.query('BEGIN')
 	await gate.query('SELECT pg_advisory_xact_lock($1::regclass::oid::bigint)', [`${name}.demos_jobs_receipt_admissions`])

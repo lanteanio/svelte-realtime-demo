@@ -2184,7 +2184,8 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 ### Added
 
 - Redis integration checks compare counter and session expiry with Redis time. The admission
-  concurrency check reports database errors with their original SQL status.
+  concurrency check opens the connections before taking the ledger lock and reports database errors
+  with their original SQL status.
 
 - Flash-sale recovery checks recognize both stock levels and a sold-out catalogue.
 
