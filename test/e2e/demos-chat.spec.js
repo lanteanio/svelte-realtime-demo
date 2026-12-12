@@ -181,6 +181,51 @@ test.describe('/demos/chat/[roomId]', () => {
 		await expect(page.getByTestId('messages').locator('li', { hasText: text })).toHaveCount(1, { timeout: 10_000 })
 	})
 
+	test('a pending inventory blocks new rooms but leaves an open room ready to retry', async ({ page, baseURL }) => {
+		const raw = process.env.REDIS_URL
+		const isolated = raw && new URL(raw).hostname === '127.0.0.1' &&
+			/^srd-test-redis-\d+-\d+$/.test(process.env.TEST_REDIS_CONTAINER ?? '')
+		test.skip(!isolated, 'inventory fixture requires disposable loopback Redis')
+		const { redis } = createRedisClient({ url: raw, autoShutdown: false })
+		const sockets = []
+		const legacy = freshRoom('legacy')
+		const room = freshRoom('pending')
+		const removeFixture = () => redis.multi()
+			.zrem('demos:chat:reconcile-pending', legacy)
+			.zrem('demos:chat:dirty', legacy)
+			.del('demos:chat:room:' + legacy).exec()
+		try {
+			await openRoom(page, 'random')
+			await expect(page.getByTestId('presence-count')).toHaveText(/[1-9]\d* online/)
+			const { ws } = await connect(baseURL, '', sockets)
+			// A legacy list over the message limit cannot be adopted until
+			// cleanup shortens it. Keep the inventory pending across warmups.
+			await redis.multi()
+				.rpush('demos:chat:room:' + legacy, ...Array(CHAT_ROOM_LIMITS.messagesPerRoom + 1).fill('{}'))
+				.zadd('demos:chat:reconcile-pending', Date.now(), legacy).exec()
+			await expect(callRpc(ws, 'demos/chat/chat/__data', [room], { stream: true }))
+				.rejects.toMatchObject({ code: 'CHAT_CHECKING' })
+			await expect(callRpc(ws, 'demos/chat/sendMessage', ['random', 'waiting']))
+				.rejects.toMatchObject({ code: 'CHAT_CHECKING' })
+			const input = page.getByTestId('message-input')
+			const send = page.getByTestId('send-button')
+			const banner = page.getByTestId('room-checking-banner')
+			const message = freshRoom('retry')
+			await input.fill(message)
+			await send.click()
+			await expect(banner).toContainText('You can retry this message shortly.')
+			await expect(input).toHaveValue(message)
+			await expect(send).toBeEnabled()
+			await removeFixture()
+			await send.click()
+			await expect(page.getByTestId('messages')).toContainText(message)
+			await expect(banner).toHaveCount(0)
+		} finally {
+			for (const socket of sockets) socket.terminate()
+			try { await removeFixture() } finally { await redis.quit() }
+		}
+	})
+
 	test('a network-full send in an open room can be retried after capacity returns', async ({ page }) => {
 		const raw = process.env.REDIS_URL
 		const isolated = raw && new URL(raw).hostname === '127.0.0.1' &&
