@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The environment reference distinguishes Compose inputs, deployment overrides and direct server settings.
 - The Compose setup covers production passwords, webhook and lobby secrets, privacy noise, metrics access and the optional admin token.
 - The local production build instructions bind the server to loopback, set `NODE_ENV=production` and generate a temporary webhook secret.
 - The browser test instructions include the Chromium installation step and Docker requirement.
