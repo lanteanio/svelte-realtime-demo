@@ -98,8 +98,11 @@ test.describe('/demos/offline', () => {
 		await openOffline(page)
 		const beforeCheckpoint = await checkpointSeq(page)
 		const composer = page.getByTestId('off-input')
+		const author = page.getByTestId('off-author')
+		await expect(author).toContainText('Posting as')
 		const originalY = (await composer.boundingBox()).y
 		await simulateOffline(page)
+		await expect(author).not.toContainText('Posting as')
 		expect((await composer.boundingBox()).y).toBeCloseTo(originalY, 0)
 		const stamp = `${Date.now()}-${Math.random().toString(16).slice(2)}`
 		const texts = [0, 1, 2].map((index) => `sim-${index}-${stamp}`)

@@ -11,6 +11,7 @@
  */
 
 import { test, expect } from '@playwright/test'
+import { confirmAndClick, waitForWS } from './helpers.js'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 
 const INSTANCE_A = assertSafeE2ETarget(process.env.BASE_URL || 'http://localhost:3091').href.replace(/\/$/, '')
@@ -69,7 +70,8 @@ test.describe('cluster: cross-instance state propagation', () => {
 			await expect(countB).toBeVisible({ timeout: 8_000 })
 
 			// Reset on A so both instances start from a known baseline.
-			await a.getByRole('button', { name: 'Reset' }).click()
+			await Promise.all([waitForWS(a), waitForWS(b)])
+			await confirmAndClick(a.getByRole('button', { name: 'Reset' }))
 			await expect(countA).toHaveText('0', { timeout: 5_000 })
 			await expect(countB).toHaveText('0', { timeout: 5_000 })
 

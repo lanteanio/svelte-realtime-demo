@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The guestbook keeps the composer in place while reconnecting and hides the author until the socket confirms it.
 - A remote cursor returns when a visitor moves after holding still.
 - Arranging a board delivers committed note changes in bounded groups without dropping a concurrent creation.
 - Deletion undo restores a note once, including after reload, without replacing an existing note.

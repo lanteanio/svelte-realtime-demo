@@ -158,14 +158,16 @@
 			<strong>Reconnect</strong> and watch the queue replay every entry
 			exactly once. No DevTools needed.
 		</p>
-		{#if visitor.confirmed && me}
-			<p class="text-xs text-muted mt-1">
+		<p class="text-xs text-muted mt-1" data-testid="off-author">
+			{#if visitor.confirmed && me}
 				Posting as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
 				<span class="font-mono">({me.id.slice(0, 8)})</span>
-			</p>
-		{/if}
+			{:else}
+				{isOffline(connection) ? 'Identity pending reconnect' : 'Confirming identity...'}
+			{/if}
+		</p>
 	</header>
 
 	<!-- Queue status strip -->
