@@ -269,7 +269,7 @@
 				{/each}
 				{#each entries as entry (entry.id)}
 					<li class="flex items-baseline gap-2" data-entry data-testid="off-entry-{entry.id}">
-						<span class="text-muted text-xs font-mono w-20 shrink-0" data-composed-at={entry.composedAt ?? entry.at}>{timeOf(entry.composedAt ?? entry.at)}</span>
+						<span class="text-muted text-xs font-mono w-20 shrink-0" data-received-at={entry.at} data-composed-at={entry.composedAt ?? entry.at}>{timeOf(entry.composedAt ?? entry.at)}</span>
 						<span class="font-semibold shrink-0">{entry.by}</span>
 						<span class="flex-1 break-words min-w-0">{entry.text}</span>
 					</li>

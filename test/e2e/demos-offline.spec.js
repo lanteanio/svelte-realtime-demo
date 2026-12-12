@@ -15,6 +15,36 @@ import {
 test.describe.configure({ mode: 'serial' })
 
 test.describe('/demos/offline', () => {
+	test('guestbook display times stay in the hour before server receipt', async ({ page }) => {
+		const times = [1, Date.now() + 60_000, null]
+		let sent = 0
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(frame => {
+				let message
+				try { message = JSON.parse(String(frame)) } catch { server.send(frame); return }
+				if (message?.rpc === 'demos/offline/addEntry') {
+					message.args[1] = times[sent++]
+					server.send(JSON.stringify(message))
+					return
+				}
+				server.send(frame)
+			})
+		})
+		await openOffline(page)
+		for (let i = 0; i < times.length; i++) {
+			const text = 'guestbook-time-' + Date.now()
+			await postEntry(page, text)
+			await waitExactlyOnce(page, text)
+			const time = entryRows(page, text).locator('[data-composed-at]')
+			const receipt = Number(await time.getAttribute('data-received-at'))
+			const composed = Number(await time.getAttribute('data-composed-at'))
+			expect(sent).toBe(i + 1)
+			expect(receipt).toBeGreaterThan(0)
+			expect(receipt - composed).toBe(i === 0 ? 3_600_000 : 0)
+		}
+	})
+
 	test('renders every queue state, composer control, exact-once disclosure, and source link', async ({ page }) => {
 		await openOffline(page)
 		await expect(page.getByRole('heading', { name: 'Offline queue: post now, sync later' })).toBeVisible()

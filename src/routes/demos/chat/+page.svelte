@@ -60,8 +60,8 @@
 	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>chat = live.room(&#123; topic, init, presence
-			&#125;)</code> - one declaration bundles the durable message
-			stream and the live user-presence roster per room. The separate
+			&#125;)</code> - one declaration bundles a bounded, Redis-backed
+			message list and the live user-presence roster per room. The separate
 			<code>sendMessage</code> RPC is wrapped in
 			<code>live.idempotent</code>, so a retried call (reconnect,
 			double-click) lands exactly one message. See

@@ -16,8 +16,8 @@
  * replicas and restarts. Set ROOMS_CODE_SECRET to rotate independently.
  *
  * Messages are intentionally ephemeral (init returns []): the table feed
- * demonstrates room fan-out + owner gating, not durable chat -
- * /demos/chat is the durable-feed showcase.
+ * demonstrates room fan-out and owner gating. See /demos/chat for a
+ * bounded Redis-backed message list.
  */
 
 import { live, shortCodes, LiveError } from 'svelte-realtime/server'

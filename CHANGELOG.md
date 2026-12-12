@@ -279,6 +279,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Guestbook entries limit the displayed composition time to the hour before receipt. The chat index explains that Redis keeps a bounded message list.
 - Connected visitors see who reset the checkout counter or cleared the shared jobs, todo list or collaborative document.
 - Shared resets and personal erasure now ask for confirmation on the page even when the browser suppresses native prompts. Cancel or press Escape to leave the data unchanged.
 - Flash sales record the purchase even when a legacy buyer name contains an unpaired surrogate. Redis protects stock across workers, and each worker queues its own buyers.

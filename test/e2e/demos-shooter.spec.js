@@ -35,6 +35,34 @@ test.describe('/demos/shooter', () => {
 		await expect(page.getByTestId('sh-last-rewind')).toHaveText(`last hit rewind: ${measured < 1 ? '<1' : Math.round(measured)}ms`)
 	})
 
+	test('a hit without position history identifies the fallback, even at zero milliseconds', async ({ page }) => {
+		let delivered = false
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			server.onMessage(frame => {
+				let message
+				try { message = JSON.parse(String(frame)) } catch { socket.send(frame); return }
+				if (message?.topic === '__smooth:demos:shooter:range' && message.event === 'event' && message.data?.type === 'hit') {
+					// Preserve the real event's target, origin and visitor. Simulate
+					// the owner's fallback fields on a host with history available.
+					message.data.data.rewindMs = 0
+					message.data.data.fallback = true
+					delivered = true
+					socket.send(JSON.stringify(message))
+					return
+				}
+				socket.send(frame)
+			})
+		})
+		await openShooter(page)
+		for (let attempt = 0; attempt < 24 && !delivered; attempt++) {
+			await shootRenderedTarget(page)
+			await page.waitForTimeout(600)
+		}
+		expect(delivered).toBe(true)
+		await expect(page.getByTestId('sh-last-rewind')).toHaveText('last hit rewind: current position (history unavailable)')
+	})
+
 	test('renders the whole range, scoreboard, latency control, disclosure, and source link', async ({ page }) => {
 		const errors = collectShooterErrors(page)
 		await openShooter(page)
