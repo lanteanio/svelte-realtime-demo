@@ -353,7 +353,7 @@
 	<header class="order-first">
 
 		<h1 class="page-title mt-2">Auctions: deadline-bounded bid race</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			List a lot. The server fans out a <code>live.push</code> to every other
 			tab with the lot's duration as the deadline.
 			<code>Promise.allSettled</code> collects every reply by then; the
@@ -361,7 +361,7 @@
 			in real time as each <code>live.push</code> resolves.
 		</p>
 		{#if visitor.confirmed && me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Listing as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -383,7 +383,7 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Inbox ({inbox.length})</h2>
 			{#if inbox.length === 0}
-				<p class="opacity-40 text-sm" data-testid="inbox-empty">
+				<p class="text-muted text-sm" data-testid="inbox-empty">
 					No bid requests right now. When a seller lists a lot, this is where
 					their <code>live.push</code> lands.
 				</p>
@@ -399,24 +399,24 @@
 							<div class="flex items-center gap-2 flex-wrap">
 								<span class="inline-block w-2 h-2 rounded-full" style:background={card.sellerColor}></span>
 								<strong class="text-sm" data-testid="inbox-card-seller">{card.sellerName}</strong>
-								<span class="opacity-60 text-sm">listed</span>
+								<span class="text-sm">listed</span>
 								<span class="text-sm font-medium" data-testid="inbox-card-item">{card.item}</span>
 								<span class="ml-auto badge badge-sm">{inboxStateLabel(card.state)}</span>
 							</div>
-							<div class="flex items-center gap-3 flex-wrap text-xs opacity-80">
+							<div class="flex items-center gap-3 flex-wrap text-xs">
 								<span>start <strong>${card.startingPrice}</strong></span>
 								<span>reserve <strong>${card.reservePrice}</strong></span>
-								<span data-testid="inbox-card-top">top <strong>${liveTop}</strong>{#if top}<span class="opacity-60"> by {top.bidderName}</span>{/if}</span>
+								<span data-testid="inbox-card-top">top <strong>${liveTop}</strong>{#if top}<span> by {top.bidderName}</span>{/if}</span>
 								{#if card.state === 'pending' && !isOver}
 									<span class="ml-auto font-mono" data-testid="inbox-card-countdown">{left}s left</span>
 								{:else if card.state === 'pending' && isOver}
-									<span class="ml-auto font-mono opacity-50">closing</span>
+									<span class="ml-auto font-mono">closing</span>
 								{/if}
 							</div>
 
 							{#if card.state === 'pending'}
 								<form onsubmit={(e) => { e.preventDefault(); submitBid(card, card.draftAmount) }} class="flex gap-2 items-center">
-									<span class="text-xs opacity-60">your bid $</span>
+									<span class="text-xs">your bid $</span>
 									<!-- Compact on fine pointers, 44px floor where taps land.
 									     text-base-content is load-bearing: the surrounding alert
 									     sets a content colour for ITS background, the input keeps
@@ -507,7 +507,7 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Active lots ({activeList.length})</h2>
 			{#if activeList.length === 0}
-				<p class="opacity-40 text-sm" data-testid="active-empty">
+				<p class="text-muted text-sm" data-testid="active-empty">
 					No lots in flight. List one below to fan out a <code>live.push</code>
 					to every connected tab.
 				</p>
@@ -527,14 +527,14 @@
 								</div>
 								<!-- Drains toward zero, matching the countdown badge's direction. -->
 								<progress class="progress progress-primary w-full" value={1 - elapsed} max="1"></progress>
-								<div class="flex items-center gap-2 text-xs opacity-70 flex-wrap">
+								<div class="flex items-center gap-2 text-xs text-muted flex-wrap">
 									<span>by {lot.sellerName}</span>
 									<span>start <strong>${lot.startingPrice}</strong></span>
 									<span>reserve <strong>${lot.reservePrice}</strong></span>
 									<span>{lot.recipientCount} bidder{lot.recipientCount === 1 ? '' : 's'}</span>
 								</div>
 								<div class="space-y-1">
-									<div class="text-xs opacity-60">
+									<div class="text-xs text-muted">
 										{#if top}
 											Top: <strong data-testid="active-card-top">${top.amount}</strong>
 											<span class="inline-block w-2 h-2 rounded-full align-middle ml-1" style:background={top.bidderColor}></span>
@@ -548,7 +548,7 @@
 											{#each lot.bids.slice().sort((a, b) => b.ts - a.ts) as bid (bid.bidderId + ':' + bid.ts)}
 												<li class="flex items-center gap-1" data-testid="active-card-bid">
 													<span class="inline-block w-2 h-2 rounded-full" style:background={bid.bidderColor}></span>
-													<span class="opacity-70 flex-1 truncate">{bid.bidderName}</span>
+													<span class="text-muted flex-1 truncate">{bid.bidderName}</span>
 													<span><strong>${bid.amount}</strong></span>
 												</li>
 											{/each}
@@ -570,7 +570,7 @@
 			<form onsubmit={(e) => { e.preventDefault(); handleList() }} class="space-y-2">
 				<div class="flex flex-wrap gap-2">
 					<label class="flex flex-col gap-1 flex-1 min-w-0 @2xl:min-w-[14rem]">
-						<span class="opacity-70 text-xs">Item</span>
+						<span class="text-muted text-xs">Item</span>
 						<input
 							class="input input-bordered input-sm pointer-coarse:min-h-11"
 							bind:value={item}
@@ -582,7 +582,7 @@
 				</div>
 				<div class="flex flex-wrap gap-2">
 					<label class="flex flex-col gap-1 flex-1 min-w-[8rem]">
-						<span class="opacity-70 text-xs">Starting price ($)</span>
+						<span class="text-muted text-xs">Starting price ($)</span>
 						<input
 							type="number"
 							class="input input-bordered input-sm pointer-coarse:min-h-11"
@@ -592,7 +592,7 @@
 						/>
 					</label>
 					<label class="flex flex-col gap-1 flex-1 min-w-[8rem]">
-						<span class="opacity-70 text-xs">Reserve price ($)</span>
+						<span class="text-muted text-xs">Reserve price ($)</span>
 						<input
 							type="number"
 							class="input input-bordered input-sm pointer-coarse:min-h-11"
@@ -605,7 +605,7 @@
 						{/if}
 					</label>
 					<label class="flex flex-col gap-1 flex-1 min-w-[10rem]">
-						<span class="opacity-70 text-xs">Duration ({durationSec}s)</span>
+						<span class="text-muted text-xs">Duration ({durationSec}s)</span>
 						<input
 							type="range"
 							class="range range-sm pointer-coarse:range-lg pointer-coarse:min-h-11"
@@ -624,11 +624,11 @@
 					>
 						{listing ? 'Listing...' : `List lot (${otherUsers.length} bidder${otherUsers.length === 1 ? '' : 's'})`}
 					</button>
-					<span class="text-xs opacity-60">
+					<span class="text-xs text-muted">
 						You have {myActiveCount}/{caps.maxActivePerSeller} active lots.
 					</span>
 					{#if listHint}
-						<span class="text-xs opacity-70" data-testid="list-hint">{listHint}</span>
+						<span class="text-xs text-muted" data-testid="list-hint">{listHint}</span>
 					{/if}
 					{#if formError}
 						<span class="text-xs text-error" data-testid="list-error">{formError}</span>
@@ -648,15 +648,15 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent results ({recentList.length})</h2>
 			{#if recentList.length === 0}
-				<p class="opacity-40 text-sm" data-testid="recent-empty">Nothing yet.</p>
+				<p class="text-muted text-sm" data-testid="recent-empty">Nothing yet.</p>
 			{:else}
 				<ul class="space-y-1 text-xs" data-testid="recent-list">
 					{#each recentList as r (r.id)}
 						<li class="flex items-center gap-2 flex-wrap" data-testid="recent-item">
-							<span class="opacity-50 w-16">{timeAgo(r.closedAt)}</span>
+							<span class="text-muted w-16">{timeAgo(r.closedAt)}</span>
 							<span class="badge badge-sm {statusBadgeClass(r.status)}" data-testid="recent-status">{statusLabel(r.status)}</span>
 							<span class="font-medium truncate" data-testid="recent-item-name">{r.item}</span>
-							<span class="opacity-60">by {r.sellerName}</span>
+							<span class="text-muted">by {r.sellerName}</span>
 							{#if r.status === 'sold'}
 								<span class="ml-auto">
 									<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={r.winnerColor}></span>
@@ -664,7 +664,7 @@
 									<span class="font-mono ml-1" data-testid="recent-price">${r.soldPrice}</span>
 								</span>
 							{:else}
-								<span class="ml-auto opacity-50 font-mono">
+								<span class="ml-auto text-muted font-mono">
 									{r.bids.length} bid{r.bids.length === 1 ? '' : 's'}
 								</span>
 							{/if}
@@ -675,7 +675,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>createAuction(args)</code> publishes the lot, then
 			<code>Promise.allSettled(recipientIds.map((id) =&gt; live.push(&#123; userId: id &#125;, ...)))</code>.

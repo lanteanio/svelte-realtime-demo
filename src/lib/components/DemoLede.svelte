@@ -10,8 +10,8 @@
 	let { children } = $props()
 </script>
 
-<p class="text-sm opacity-70 mt-1 hidden @2xl:block">{@render children()}</p>
+<p class="text-sm text-muted mt-1 hidden @2xl:block">{@render children()}</p>
 <details class="@2xl:hidden mt-1">
-	<summary class="text-sm opacity-70 cursor-pointer select-none list-inside">How it works</summary>
-	<p class="text-sm opacity-70 mt-1">{@render children()}</p>
+	<summary class="text-sm text-muted cursor-pointer select-none list-inside">How it works</summary>
+	<p class="text-sm text-muted mt-1">{@render children()}</p>
 </details>

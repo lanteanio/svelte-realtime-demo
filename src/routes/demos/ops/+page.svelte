@@ -117,7 +117,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Ops: the introspection dashboard</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			One <code>introspect()</code> call returns the answering worker's
 			live dispatch state - counts only, PII-free by design (no user
 			ids, no presence rosters, no handler paths, no topic names).
@@ -126,7 +126,7 @@
 			plane described at the bottom.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Reading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -140,7 +140,7 @@
 		<div class="card-body py-3">
 			<div class="flex items-center justify-between gap-2">
 				<h2 class="section-title card-title">Dispatch state</h2>
-				<div class="flex items-center gap-2 text-xs opacity-50">
+				<div class="flex items-center gap-2 text-xs text-muted">
 					{#if replica}
 						<span
 							data-testid="ops-replica"
@@ -156,31 +156,31 @@
 			</div>
 			<dl class="grid grid-cols-2 @2xl:grid-cols-4 gap-3 text-xs mt-1">
 				<div>
-					<dt class="opacity-60">connections</dt>
+					<dt class="text-muted">connections</dt>
 					<dd class="font-bold tabular-nums text-lg" data-testid="ops-connections">{count(snap?.transport?.connections)}</dd>
 				</div>
 				<div>
-					<dt class="opacity-60">in flight</dt>
+					<dt class="text-muted">in flight</dt>
 					<dd class="font-bold tabular-nums text-lg" data-testid="ops-inflight">{count(snap?.inFlight)}</dd>
 				</div>
 				<div>
-					<dt class="opacity-60">active stream topics</dt>
+					<dt class="text-muted">active stream topics</dt>
 					<dd class="font-bold tabular-nums text-lg" data-testid="ops-topics-active">{count(snap?.topics?.active)}</dd>
 				</div>
 				<div>
-					<dt class="opacity-60">stream subscriptions</dt>
+					<dt class="text-muted">stream subscriptions</dt>
 					<dd class="font-bold tabular-nums text-lg" data-testid="ops-topics-subscribers">{count(snap?.topics?.subscribers)}</dd>
 				</div>
 			</dl>
 			{#if replica}
-				<p class="text-xs opacity-50" data-testid="ops-replica-note">
+				<p class="text-xs text-muted" data-testid="ops-replica-note">
 					These are one worker's local counts. A reconnect can land on a different replica.
 					Connections include this dashboard's socket. The stream counters count live stream memberships.
 					The presence badge uses its own subscription, and this dashboard reads through RPCs.
 				</p>
 			{/if}
 			{#if snap && !snap.transport}
-				<p class="text-xs opacity-50" data-testid="ops-transport-missing">
+				<p class="text-xs text-muted" data-testid="ops-transport-missing">
 					Transport snapshot unavailable (older adapter or before
 					<code>init</code>).
 				</p>
@@ -204,20 +204,20 @@
 					<ul class="text-xs font-mono space-y-0.5" data-testid="ops-handlers-kinds">
 						{#each Object.entries(byKind) as [kind, count] (kind)}
 							<li class="grid grid-cols-[1fr_auto] gap-x-3 items-baseline">
-								<span class="opacity-60">{kind}</span>
+								<span class="text-muted">{kind}</span>
 								<span class="tabular-nums">{count}</span>
 							</li>
 						{/each}
 					</ul>
 				{:else}
-					<p class="text-xs opacity-40">loading...</p>
+					<p class="text-xs text-muted">loading...</p>
 				{/if}
 				{#if modifiers}
-					<p class="text-xs opacity-50 pt-1" data-testid="ops-handlers-modifiers">
+					<p class="text-xs text-muted pt-1" data-testid="ops-handlers-modifiers">
 						modifiers: deprecated {modifiers.deprecated} / rate-limited {modifiers.rateLimited}
 						/ idempotent {modifiers.idempotent} / volatile {modifiers.volatile}
 					</p>
-					<p class="text-xs opacity-60" data-testid="ops-handler-note">
+					<p class="text-xs text-muted" data-testid="ops-handler-note">
 						Modifier counts cover the handlers this worker has loaded. Lazy handlers join the counts when their module loads.
 					</p>
 				{/if}
@@ -235,27 +235,27 @@
 				     on one line so a wrap can never interleave them. -->
 				<ul class="text-xs font-mono space-y-0.5" data-testid="ops-machinery-rows">
 					<li class="grid grid-cols-[1fr_auto] gap-x-3 items-baseline">
-						<span class="opacity-60">push users / sessions</span>
+						<span class="text-muted">push users / sessions</span>
 						<span class="tabular-nums whitespace-nowrap"><span data-testid="ops-push-users">{count(snap?.push?.users)}</span> / <span data-testid="ops-push-sessions">{count(snap?.push?.sessions)}</span></span>
 					</li>
 					<li class="grid grid-cols-[1fr_auto] gap-x-3 items-baseline">
-						<span class="opacity-60">cron jobs (running)</span>
+						<span class="text-muted">cron jobs (running)</span>
 						<span class="tabular-nums whitespace-nowrap" data-testid="ops-cron">{count(snap?.cron?.jobs)} ({count(snap?.cron?.running)})</span>
 					</li>
 					<li class="grid grid-cols-[1fr_auto] gap-x-3 items-baseline">
-						<span class="opacity-60">derived / effect / aggregate</span>
+						<span class="text-muted">derived / effect / aggregate</span>
 						<span class="tabular-nums whitespace-nowrap" data-testid="ops-reactive">{count(snap?.reactive?.derived)} / {count(snap?.reactive?.effect)} / {count(snap?.reactive?.aggregate)}</span>
 					</li>
 					<li class="grid grid-cols-[1fr_auto] gap-x-3 items-baseline">
-						<span class="opacity-60">watched topics</span>
+						<span class="text-muted">watched topics</span>
 						<span class="tabular-nums whitespace-nowrap" data-testid="ops-watched-topics">{count(snap?.reactive?.watchedTopics)}</span>
 					</li>
 					<li class="grid grid-cols-[1fr_auto] gap-x-3 items-baseline">
-						<span class="opacity-60">rate-limit buckets</span>
+						<span class="text-muted">rate-limit buckets</span>
 						<span class="tabular-nums whitespace-nowrap" data-testid="ops-rate-buckets">{count(snap?.capacity?.rateLimitBuckets)}</span>
 					</li>
 					<li class="grid grid-cols-[1fr_auto] gap-x-3 items-baseline">
-						<span class="opacity-60">metrics / admission wired</span>
+						<span class="text-muted">metrics / admission wired</span>
 						<span class="tabular-nums whitespace-nowrap" data-testid="ops-wired">{snap ? (snap.metrics ? 'yes' : 'no') : NO_READING} / {snap ? (snap.admission ? 'yes' : 'no') : NO_READING}</span>
 					</li>
 				</ul>
@@ -277,7 +277,7 @@
 				     connections are legitimately 0 on an idle worker, so the same
 				     trick cannot reach them. sampledAt dates the snapshot, so one
 				     branch withholds all of it. -->
-				<p class="text-xs opacity-40" data-testid="ops-pressure-unsampled">
+				<p class="text-xs text-muted" data-testid="ops-pressure-unsampled">
 					Not sampled yet - the transport snapshot is present but the
 					sampler has not folded, so every field is still its startup
 					placeholder rather than a reading. Under <code>npm run dev</code>
@@ -302,7 +302,7 @@
 						data-testid="ops-pressure-value"
 						title="composite pressure scalar (0..1)"
 					></progress>
-					<span class="text-xs opacity-60">
+					<span class="text-xs text-muted">
 						protection: <span class="font-mono" data-testid="ops-protection">{snap?.transport?.protection ?? NO_READING}</span>
 					</span>
 				</div>
@@ -319,7 +319,7 @@
 						measured - just not recently.
 					</p>
 				{:else}
-					<p class="text-xs opacity-50" data-testid="ops-sample-age" data-sample-age-ms={pressureAgeMs}>
+					<p class="text-xs text-muted" data-testid="ops-sample-age" data-sample-age-ms={pressureAgeMs}>
 						sampled {ageReading(pressureAgeMs)}s ago
 					</p>
 				{/if}
@@ -328,41 +328,41 @@
 				     even where the column is narrow. -->
 				<dl class="grid grid-cols-2 @2xl:grid-cols-4 gap-2 text-xs items-baseline" data-testid="ops-posture-stats">
 					<div>
-						<dt class="opacity-60">publish/s</dt>
+						<dt class="text-muted">publish/s</dt>
 						<dd class="font-bold tabular-nums" data-testid="ops-publish-rate">{stat(pressure.publishRate)}</dd>
 					</div>
 					<div>
-						<dt class="opacity-60">RSS MB</dt>
+						<dt class="text-muted">RSS MB</dt>
 						<dd class="font-bold tabular-nums" data-testid="ops-memory-mb">{stat(pressure.memoryMB)}</dd>
 					</div>
 					{#if pressure.backpressuredConnections != null}
 						<div>
-							<dt class="opacity-60">backpressured</dt>
+							<dt class="text-muted">backpressured</dt>
 							<dd class="font-bold tabular-nums" data-testid="ops-backpressured">{count(pressure.backpressuredConnections)}</dd>
 						</div>
 					{/if}
 					{#if pressure.maxBufferedBytes != null}
 						<div>
-							<dt class="opacity-60">max buffered KB</dt>
+							<dt class="text-muted">max buffered KB</dt>
 							<dd class="font-bold tabular-nums" data-testid="ops-max-buffered">{stat(pressure.maxBufferedBytes / 1024)}</dd>
 						</div>
 					{/if}
 					<!-- Linux-only kernel signals; absent off-Linux and in dev. -->
 					{#if pressure.psi != null}
 						<div>
-							<dt class="opacity-60">PSI cpu-some %</dt>
+							<dt class="text-muted">PSI cpu-some %</dt>
 							<dd class="font-bold tabular-nums" data-testid="ops-psi">{stat(pressure.psi.cpuSome10, 1)}</dd>
 						</div>
 					{/if}
 					{#if pressure.cpuThrottle != null}
 						<div>
-							<dt class="opacity-60">CFS throttled %</dt>
+							<dt class="text-muted">CFS throttled %</dt>
 							<dd class="font-bold tabular-nums" data-testid="ops-cpu-throttle">{stat(typeof pressure.cpuThrottle.throttledRatio === 'number' ? pressure.cpuThrottle.throttledRatio * 100 : undefined)}</dd>
 						</div>
 					{/if}
 				</dl>
 			{:else}
-				<p class="text-xs opacity-40" data-testid="ops-pressure-missing">
+				<p class="text-xs text-muted" data-testid="ops-pressure-missing">
 					No transport pressure snapshot on this platform.
 				</p>
 			{/if}
@@ -376,9 +376,9 @@
 				Outbound-webhook DLQ <span class="font-normal">(<span data-testid="ops-dlq-total">{count(dlq?.total)}</span>)</span>
 			</h2>
 			{#if dlq === null}
-				<p class="text-xs opacity-40" data-testid="ops-dlq-off">No dead-letter store configured.</p>
+				<p class="text-xs text-muted" data-testid="ops-dlq-off">No dead-letter store configured.</p>
 			{:else if dlqTopics.length === 0}
-				<p class="text-xs opacity-40" data-testid="ops-dlq-empty">Empty - every delivery is getting through.</p>
+				<p class="text-xs text-muted" data-testid="ops-dlq-empty">Empty - every delivery is getting through.</p>
 			{:else}
 				<table class="table table-xs" data-testid="ops-dlq-by-topic">
 					<thead>
@@ -393,11 +393,11 @@
 						{/each}
 					</tbody>
 				</table>
-				<p class="text-xs opacity-50">
+				<p class="text-xs text-muted">
 					oldest {fmtTs(dlq?.oldest)} / newest {fmtTs(dlq?.newest)}
 				</p>
 			{/if}
-			<p class="text-xs opacity-50">
+			<p class="text-xs text-muted">
 				This is the counts-only summary. Inspection and replay live on
 				<a class="link" href="/demos/outbound-webhooks">/demos/outbound-webhooks</a>.
 			</p>
@@ -408,7 +408,7 @@
 	<section class="card bg-base-200" data-testid="ops-admin-card">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">The authenticated admin plane</h2>
-			<p class="text-xs opacity-70">
+			<p class="text-xs text-muted">
 				The adapter auto-mounts <code>/__realtime/*</code> when
 				<code>hooks.ws.js</code> exports the <code>admin</code> handler
 				from <code>realtime(&#123; admin &#125;)</code>. It serves this
@@ -435,13 +435,13 @@
 					{copied ? 'Copied' : 'Copy'}
 				</button>
 			</div>
-			<p class="text-xs opacity-70" data-testid="ops-curl-hint">
+			<p class="text-xs text-muted" data-testid="ops-curl-hint">
 				The line scrolls sideways on narrow screens - Copy takes the whole command.
 			</p>
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>snapshot = live(async () =&gt; introspect())</code> -
 			a pure, cheap read over in-memory registry sizes, safe to poll.

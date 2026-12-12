@@ -183,7 +183,7 @@
 <div class="max-w-5xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Arena: area-of-interest culling</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			A 2400x1600 world with ~150 server-driven NPCs, but your client only
 			receives what is inside a 420-unit radius around you -
 			<code>live.smooth(&#123; interest &#125;)</code> culls the rest per
@@ -286,7 +286,7 @@
 				</svg>
 				<div class="flex flex-wrap items-center gap-3 text-xs">
 					<label class="label cursor-pointer gap-2 py-0">
-						<span class="opacity-70 text-xs">Spectate</span>
+						<span class="text-muted text-xs">Spectate</span>
 						<input
 							type="checkbox"
 							class="toggle toggle-sm"
@@ -305,10 +305,10 @@
 							<button class="btn btn-sm btn-square pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => pan(0, PAN)} aria-label="Pan down" data-testid="arena-pan-down">&darr;</button>
 							<button class="btn btn-sm btn-square pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => pan(PAN, 0)} aria-label="Pan right" data-testid="arena-pan-right">&rarr;</button>
 						</div>
-						<span class="font-mono opacity-60" data-testid="arena-cam">cam {camX}, {camY}</span>
-						<span class="opacity-60">WASD / arrows pan too</span>
+						<span class="font-mono text-muted" data-testid="arena-cam">cam {camX}, {camY}</span>
+						<span class="text-muted">WASD / arrows pan too</span>
 					{:else}
-						<span class="opacity-50">WASD / arrows to move</span>
+						<span class="text-muted">WASD / arrows to move</span>
 					{/if}
 				</div>
 				{#if !spectating}
@@ -330,7 +330,7 @@
 				<p class="font-mono text-sm" data-testid="arena-hud">
 					receiving {receiving} of {totalRemote} entities ({pctCulled}% culled)
 				</p>
-				<div class="text-xs space-y-1 opacity-70">
+				<div class="text-xs space-y-1 text-muted">
 					<p class="flex flex-wrap gap-x-3 gap-y-1 items-center" data-testid="arena-kind-legend">
 						{#each KINDS as kind (kind.id)}
 							<span class="inline-flex items-center gap-1"><span class="inline-block w-3 h-3 rounded-full {kind.swatch}" data-testid="arena-kind-swatch" data-kind={kind.id}></span> {kind.label}</span>
@@ -350,7 +350,7 @@
 						<span class="inline-block w-3 h-3 rounded-full bg-secondary/25 border border-base-content/40" data-testid="arena-stale-swatch"></span> stale
 					</p>
 				</div>
-				<p class="text-xs opacity-60" data-testid="arena-radius-note">
+				<p class="text-xs text-muted" data-testid="arena-radius-note">
 					Fringe entities (beyond 300 units) update every 6th tick, the
 					mid ring every 3rd - watch dots dim as they coast between
 					updates. The 420-unit rim is taller than this viewport, so some
@@ -361,7 +361,7 @@
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>live.smooth()</code> on <code>demos:arena:main</code>,
 			<code>tickMs: 50</code>, <code>broadcastHz: 20</code>. The pure

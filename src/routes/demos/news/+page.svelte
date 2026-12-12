@@ -140,7 +140,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Newsroom: cron + windowed aggregate + derived + webhook</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Four realtime primitives in one page. A 1Hz <code>live.cron</code> firehose feeds a windowed
 			<code>live.aggregate</code> with three trending slices. A <code>live.derived</code> stats strip
 			tracks story / view counts. The Publish form below routes through
@@ -161,22 +161,22 @@
 			{#if stats}
 			<div class="grid grid-cols-2 @2xl:grid-cols-4 gap-3 text-sm">
 				<div>
-					<div class="text-xs opacity-60">Stories</div>
+					<div class="text-xs text-muted">Stories</div>
 					<div class="font-mono text-lg" data-testid="stat-totalStories">{stats.totalStories}</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Total views</div>
+					<div class="text-xs text-muted">Total views</div>
 					<div class="font-mono text-lg" data-testid="stat-totalViews">{stats.totalViews}</div>
 				</div>
 				<div class="col-span-2 min-w-0">
-					<div class="text-xs opacity-60">Newest headline</div>
+					<div class="text-xs text-muted">Newest headline</div>
 					<!-- The time is a shrink-0 sibling of the truncating headline,
 					     not a child of it: inside the truncating flow it was the
 					     first thing the ellipsis ate. -->
 					<div class="flex items-baseline gap-2 min-w-0">
 						<span class="truncate" data-testid="stat-newestHeadline">{stats.newestHeadline ?? '-'}</span>
 						{#if stats.newestPublishedAt}
-							<span class="text-xs opacity-70 shrink-0" data-testid="stat-newestTime">{fmtTime(stats.newestPublishedAt)}</span>
+							<span class="text-xs text-muted shrink-0" data-testid="stat-newestTime">{fmtTime(stats.newestPublishedAt)}</span>
 						{/if}
 					</div>
 				</div>
@@ -191,7 +191,7 @@
 		<div class="card-body py-3 space-y-2">
 			<div class="flex flex-wrap gap-3 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[12rem]">
-					<span class="opacity-70 text-xs">
+					<span class="text-muted text-xs">
 						Firehose rate:
 						<span class="font-mono" data-testid="news-speed-label">{speedVal === null ? 'Loading...' : speedVal === 0 ? 'paused' : `${speedVal} view events/sec`}</span>
 						<span class="badge badge-xs badge-ghost font-mono ms-1">live.cron</span>
@@ -208,14 +208,14 @@
 						onchange={handleSpeedChange}
 						data-testid="news-speed-input"
 					/>
-					<div class="flex justify-between text-[0.65rem] opacity-70 font-mono" aria-hidden="true">
+					<div class="flex justify-between text-[0.65rem] text-muted font-mono" aria-hidden="true">
 						<span>0</span>
 						<span>50</span>
 					</div>
 					{/if}
 				</label>
 			</div>
-			<p class="text-xs opacity-70" data-testid="news-change-credit">
+			<p class="text-xs text-muted" data-testid="news-change-credit">
 				This rate applies to everyone watching the newsroom. The scheduled demo reset restores the default rate.
 				{#if speedEditor}Rate changed by {speedEditor}.{/if}
 			</p>
@@ -245,21 +245,21 @@
 					     pairs differ in length and a wide font fits fewer of them. -->
 					<div class="flex flex-col @2xl:flex-row @2xl:items-baseline @2xl:justify-between @2xl:gap-x-2 @5xl:flex-col @5xl:items-stretch">
 						<h2 class="section-title card-title">{panel.title}</h2>
-						<span class="text-xs opacity-70">{panel.subtitle}</span>
+						<span class="text-xs text-muted">{panel.subtitle}</span>
 					</div>
-					<p class="text-[0.65rem] opacity-70">bars relative to this panel's leader</p>
+					<p class="text-[0.65rem] text-muted">bars relative to this panel's leader</p>
 					{#if !data}
 						<p class="flex items-center gap-2 text-xs py-3" role="status"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading rankings...</p>
 					{:else if !data.top?.length}
-						<p class="opacity-40 text-xs py-3" data-testid="{panel.testid}-empty">Waiting for first events...</p>
+						<p class="text-muted text-xs py-3" data-testid="{panel.testid}-empty">Waiting for first events...</p>
 					{:else}
 						{@const leaderCount = data.top[0].count}
 						<ol class="space-y-1" data-testid="{panel.testid}-rows">
 							{#each data.top as entry, idx (entry.storyId)}
 								<li class="flex items-center gap-2 text-xs" data-testid="{panel.testid}-row">
-									<span class="opacity-50 font-mono w-4">{idx + 1}</span>
+									<span class="text-muted font-mono w-4">{idx + 1}</span>
 									<span class="flex-1 min-w-0 truncate" data-testid="{panel.testid}-name">{nameById(entry.storyId)}</span>
-									<span class="font-mono opacity-60 w-10 text-right" data-testid="{panel.testid}-count">{entry.count}</span>
+									<span class="font-mono text-muted w-10 text-right" data-testid="{panel.testid}-count">{entry.count}</span>
 									<div class="w-12 h-2 bg-base-200 rounded overflow-hidden">
 										<div class="h-full bg-primary" style:width="{leaderCount > 0 ? (entry.count / leaderCount) * 100 : 0}%"></div>
 									</div>
@@ -276,12 +276,12 @@
 		<form class="card bg-base-100 border border-base-300 @5xl:col-span-1" onsubmit={handlePublish} data-testid="news-publish-form">
 			<div class="card-body py-3 space-y-2">
 				<h2 class="section-title card-title">Publish via webhook</h2>
-				<p class="text-xs opacity-60 leading-snug">
+				<p class="text-xs text-muted leading-snug">
 					Server signs the payload, page POSTs it to <code>/api/demos/news/webhook</code>.
 					HMAC verified at the bridge, then published to every subscriber.
 				</p>
 				<label class="flex flex-col gap-1">
-					<span class="opacity-70 text-xs">
+					<span class="text-muted text-xs">
 						Headline <span class="text-error" aria-hidden="true">*</span>
 						<span class="sr-only">(required)</span>
 					</span>
@@ -293,12 +293,12 @@
 						placeholder="What just happened?"
 						data-testid="news-headline-input"
 					/>
-					<span class="text-[0.65rem] opacity-70 font-mono self-end" data-testid="news-headline-count">
+					<span class="text-[0.65rem] text-muted font-mono self-end" data-testid="news-headline-count">
 						{headline.length} / {maxHeadlineLen}
 					</span>
 				</label>
 				<label class="flex flex-col gap-1">
-					<span class="opacity-70 text-xs">Summary (optional)</span>
+					<span class="text-muted text-xs">Summary (optional)</span>
 					<textarea
 						class="textarea textarea-sm textarea-bordered text-xs pointer-coarse:min-h-11"
 						bind:value={summary}
@@ -307,7 +307,7 @@
 						placeholder="One sentence the wire could pick up."
 						data-testid="news-summary-input"
 					></textarea>
-					<span class="text-[0.65rem] opacity-70 font-mono self-end" data-testid="news-summary-count">
+					<span class="text-[0.65rem] text-muted font-mono self-end" data-testid="news-summary-count">
 						{summary.length} / {maxSummaryLen}
 					</span>
 				</label>
@@ -337,7 +337,7 @@
 				{#if !storiesLoaded}
 					<p class="text-sm" role="status">Loading stories...</p>
 				{:else if sortedStories.length === 0}
-					<p class="opacity-40 text-xs" data-testid="news-stories-empty">No stories yet.</p>
+					<p class="text-muted text-xs" data-testid="news-stories-empty">No stories yet.</p>
 				{:else}
 					<!-- The scroll box used to slice the next story mid-line at its
 					     bottom edge, reading as a rendering fault. A fade ends the
@@ -349,10 +349,10 @@
 								<li class="border-b border-base-200 pb-2 last:border-0" data-testid="news-story">
 									<div class="flex justify-between gap-2 items-baseline">
 										<span class="font-medium text-sm" data-testid="news-story-headline">{story.headline}</span>
-										<span class="text-xs opacity-70 shrink-0">{fmtTime(story.publishedAt)}</span>
+										<span class="text-xs text-muted shrink-0">{fmtTime(story.publishedAt)}</span>
 									</div>
 									{#if story.summary}
-										<p class="text-xs opacity-70 mt-0.5" data-testid="news-story-summary">{story.summary}</p>
+										<p class="text-xs text-muted mt-0.5" data-testid="news-story-summary">{story.summary}</p>
 									{/if}
 									{#if story.source === 'webhook'}
 										<span class="badge badge-xs badge-primary mt-1">webhook</span>
@@ -369,7 +369,7 @@
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>live.aggregate('demos:news:view', &#123; counts, top &#125;, &#123; topic, windows &#125;)</code>
 			declares all three trending windows. Output topics are <code>demos:news:topk:&#123;windowName&#125;</code>;

@@ -278,7 +278,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Flash sales: atomic inventory under contention</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Three products with limited stock. Click Buy and watch the count
 			tick down in real time. Server runs
 			<code>live.lock(&#123; key: (ctx, id) =&gt; 'flash:product:' + id, maxWaitMs: {state.productLockMaxWaitMs} &#125;, ...)</code>
@@ -289,7 +289,7 @@
 			rejected instead of holding the request indefinitely.
 		</p>
 		{#if visitor.confirmed && me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Shopping as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -311,7 +311,7 @@
 				>
 					{couponBusy ? 'Claiming...' : (state.alreadyClaimed ? 'Re-check coupon' : 'Claim coupon')}
 				</button>
-				<span class="text-xs opacity-60">
+				<span class="text-xs text-muted">
 					Pool remaining: <strong data-testid="coupon-pool">{poolRemaining}</strong> / {state.couponPoolInitial}
 				</span>
 				{#if couponResult}
@@ -344,10 +344,10 @@
 					</div>
 					<div class="flex items-baseline gap-2">
 						<span class="text-lg font-bold" data-testid="product-saleprice">${p.salePrice}</span>
-						<span class="text-sm opacity-50 line-through">${p.originalPrice}</span>
+						<span class="text-sm text-muted line-through">${p.originalPrice}</span>
 					</div>
 					<progress class="progress progress-primary w-full" value={stockProgress(p)} max="1"></progress>
-					<div class="flex items-center gap-2 text-xs opacity-60">
+					<div class="flex items-center gap-2 text-xs text-muted">
 						<span data-testid={'product-sold-' + p.id}>sold: {p.sold}</span>
 					</div>
 					<!-- The racing CTA: compact on fine pointers, 44px where taps land. -->
@@ -395,7 +395,7 @@
 	<section class="card bg-base-200" data-testid="stress-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Stress: spam buys at one product</h2>
-			<p class="text-xs opacity-60">
+			<p class="text-xs text-muted">
 				Drives concurrent buys at the chosen product. Lock serializes
 				them; bursts past <code>maxWaitMs</code> ({state.productLockMaxWaitMs}ms)
 				surface as <code>LOCK_TIMEOUT</code>. Per-buy artificial delay
@@ -403,7 +403,7 @@
 			</p>
 			<div class="flex flex-wrap gap-2 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[10rem]">
-					<span class="opacity-70 text-xs">Target product</span>
+					<span class="text-muted text-xs">Target product</span>
 					<select class="select select-bordered select-sm" bind:value={stressTarget} disabled={stressBusy || productsList.length === 0} data-testid="stress-target">
 						{#each productsList as p (p.id)}
 							<option value={p.id}>{p.name}</option>
@@ -411,7 +411,7 @@
 					</select>
 				</label>
 				<label class="flex flex-col gap-1 flex-1 min-w-[8rem]">
-					<span class="opacity-70 text-xs">Count ({stressCount})</span>
+					<span class="text-muted text-xs">Count ({stressCount})</span>
 					<input type="range" class="range range-sm" min="1" max="50" step="1" bind:value={stressCount} disabled={stressBusy} data-testid="stress-count" />
 				</label>
 				<button class="btn btn-sm btn-warning" onclick={handleStress} disabled={stressBusy || confirmReset || resetting || productsList.length === 0} data-testid="stress-go">
@@ -448,14 +448,14 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent sales ({salesList.length})</h2>
 			{#if salesList.length === 0}
-				<p class="opacity-40 text-sm" data-testid="sales-empty">Nothing yet.</p>
+				<p class="text-muted text-sm" data-testid="sales-empty">Nothing yet.</p>
 			{:else}
 				<ul class="space-y-1 text-xs font-mono" data-testid="sales-list">
 					{#each salesList as s (s.id)}
 						<li class="flex items-center gap-2" data-testid="sales-row">
-							<span class="opacity-50 w-14" data-testid="sales-age">{timeAgo(s.ts)}</span>
+							<span class="text-muted w-14" data-testid="sales-age">{timeAgo(s.ts)}</span>
 							<span class="inline-block w-2 h-2 rounded-full" style:background={s.buyerColor}></span>
-							<span class="opacity-70 flex-1 truncate">{s.buyerName} bought {s.productName}</span>
+							<span class="text-muted flex-1 truncate">{s.buyerName} bought {s.productName}</span>
 							<span class="font-medium">${s.salePrice}</span>
 						</li>
 					{/each}
@@ -464,7 +464,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>buyProduct = live.lock(&#123; key: (ctx, id) =&gt; 'flash:product:' + id, maxWaitMs: {state.productLockMaxWaitMs} &#125;, fn)</code>.
 			The lock queues buys on each worker. An atomic Redis script checks

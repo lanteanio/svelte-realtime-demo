@@ -144,7 +144,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">live.effect: one publish, three streams</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Place an order. The RPC publishes <code>'created'</code> on the
 			orders topic and returns. A separately-registered
 			<code>live.effect([orders], handler)</code> fires, fans out to
@@ -154,7 +154,7 @@
 			<code>placeOrder</code> RPC) doesn't wait for it.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Acting as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -168,7 +168,7 @@
 		<div class="card-body py-3 space-y-2">
 			<form onsubmit={(e) => { e.preventDefault(); handlePlace() }} class="flex flex-wrap gap-2 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[10rem]">
-					<span class="opacity-70 text-xs">Product</span>
+					<span class="text-muted text-xs">Product</span>
 					<!-- Compact on fine pointers, 44px floor where taps land. -->
 					<select class="select select-bordered select-sm pointer-coarse:min-h-11" bind:value={selectedProduct} disabled={busy} data-testid="place-product">
 						{#each state.products as p (p.name)}
@@ -177,7 +177,7 @@
 					</select>
 				</label>
 				<label class="flex flex-col gap-1 flex-1 min-w-[6rem]">
-					<span class="opacity-70 text-xs">Qty</span>
+					<span class="text-muted text-xs">Qty</span>
 					<input type="number" class="input input-bordered input-sm pointer-coarse:min-h-11" min="1" max="20" step="1" required bind:value={qty} disabled={busy} data-testid="place-qty" />
 				</label>
 				<div class="grid grid-cols-3 gap-2 items-end grow">
@@ -195,7 +195,7 @@
 			{#if lastError}
 				<p class="text-xs text-error" data-testid="error">{lastError}</p>
 			{:else if receipt}
-				<p class="text-xs opacity-80" aria-live="polite" data-testid="receipt">
+				<p class="text-xs text-muted" aria-live="polite" data-testid="receipt">
 					{#if receipt.burst}
 						{receipt.burst} orders placed
 					{:else}
@@ -219,18 +219,18 @@
 		<div class="card bg-base-100 border border-base-300" data-testid="orders-column">
 			<div class="card-body py-3 space-y-2">
 				<h2 class="section-title card-title">Orders ({ordersList.length})</h2>
-				<p class="text-xs opacity-70">source topic; the RPC publishes here.</p>
+				<p class="text-xs text-muted">source topic; the RPC publishes here.</p>
 				<ul class="space-y-1 text-xs" data-testid="orders-list">
 					{#each ordersList as o (o.id)}
 						<li class="flex items-center gap-2" data-testid="orders-row">
-							<span class="opacity-50 w-16">{timeOf(o.ts)}</span>
+							<span class="text-muted w-16">{timeOf(o.ts)}</span>
 							<span class="inline-block w-2 h-2 rounded-full shrink-0" style:background={o.buyerColor} role="img" aria-label="buyer {o.buyerName}" title={o.buyerName}></span>
-							<span class="font-mono opacity-60" data-testid="orders-ref">{refOf(o.id)}</span>
+							<span class="font-mono text-muted" data-testid="orders-ref">{refOf(o.id)}</span>
 							<span class="font-medium" data-testid="orders-product">{o.qty}x {o.productName}</span>
 							<span class="ml-auto font-mono">${o.total}</span>
 						</li>
 					{:else}
-						<li class="opacity-70 text-xs" data-testid="orders-empty">no orders yet</li>
+						<li class="text-muted text-xs" data-testid="orders-empty">no orders yet</li>
 					{/each}
 				</ul>
 			</div>
@@ -239,21 +239,21 @@
 		<div class="card bg-base-100 border border-base-300" data-testid="audit-column">
 			<div class="card-body py-3 space-y-2">
 				<h2 class="section-title card-title">Audit ({auditList.length})</h2>
-				<p class="text-xs opacity-70">populated by the effect handler.</p>
+				<p class="text-xs text-muted">populated by the effect handler.</p>
 				<ul class="space-y-1 text-xs" data-testid="audit-list">
 					{#each auditList as a (a.id)}
 						{@const cause = orderById.get(a.orderId)}
 						<li class="flex items-center gap-2" data-testid="audit-row">
-							<span class="opacity-50 w-16">{timeOf(a.ts)}</span>
+							<span class="text-muted w-16">{timeOf(a.ts)}</span>
 							{#if cause}
 								<span class="inline-block w-2 h-2 rounded-full shrink-0" style:background={cause.buyerColor} role="img" aria-label="buyer {cause.buyerName}" title={cause.buyerName}></span>
 							{/if}
-							<span class="font-mono opacity-60" data-testid="audit-ref">{refOf(a.orderId)}</span>
+							<span class="font-mono text-muted" data-testid="audit-ref">{refOf(a.orderId)}</span>
 							<span class="badge badge-xs badge-info">{a.level}</span>
 							<span class="flex-1 truncate" data-testid="audit-message">{a.message}</span>
 						</li>
 					{:else}
-						<li class="opacity-70 text-xs" data-testid="audit-empty">no audit entries yet</li>
+						<li class="text-muted text-xs" data-testid="audit-empty">no audit entries yet</li>
 					{/each}
 				</ul>
 			</div>
@@ -262,27 +262,27 @@
 		<div class="card bg-base-100 border border-base-300" data-testid="notifications-column">
 			<div class="card-body py-3 space-y-2">
 				<h2 class="section-title card-title">Notifications ({notifsList.length})</h2>
-				<p class="text-xs opacity-70">populated by the same effect handler.</p>
+				<p class="text-xs text-muted">populated by the same effect handler.</p>
 				<ul class="space-y-1 text-xs" data-testid="notifications-list">
 					{#each notifsList as n (n.id)}
 						{@const cause = orderById.get(n.orderId)}
 						<li class="flex items-center gap-2" data-testid="notifications-row">
-							<span class="opacity-50 w-16">{timeOf(n.ts)}</span>
+							<span class="text-muted w-16">{timeOf(n.ts)}</span>
 							{#if cause}
 								<span class="inline-block w-2 h-2 rounded-full shrink-0" style:background={cause.buyerColor} role="img" aria-label="buyer {cause.buyerName}" title={cause.buyerName}></span>
 							{/if}
-							<span class="font-mono opacity-60" data-testid="notifications-ref">{refOf(n.orderId)}</span>
+							<span class="font-mono text-muted" data-testid="notifications-ref">{refOf(n.orderId)}</span>
 							<span class="flex-1 truncate" data-testid="notifications-message">{n.message}</span>
 						</li>
 					{:else}
-						<li class="opacity-70 text-xs" data-testid="notifications-empty">no notifications yet</li>
+						<li class="text-muted text-xs" data-testid="notifications-empty">no notifications yet</li>
 					{/each}
 				</ul>
 			</div>
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>live.effect([TOPICS.demoEffectOrders], async (event, data, platform) =&gt; &#123; ... &#125;)</code>.
 			The handler runs on every publish to any source topic. It

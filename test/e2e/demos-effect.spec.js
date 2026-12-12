@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { confirmAndClick, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { confirmAndClick, expectReadableText, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 
 const PRODUCTS = [
 	{ name: 'bagel', price: 4 },
@@ -273,11 +273,10 @@ test.describe('/demos/effect', () => {
 
 	test('the instructive text clears the contrast floor it used to duck under', async ({ page }) => {
 		await openEffect(page)
-		const opacityOf = (locator) => locator.evaluate((el) => getComputedStyle(el).opacity)
-		expect(await opacityOf(page.locator('aside.text-xs'))).toBe('0.7')
-		expect(await opacityOf(page.getByTestId('orders-column').locator('p').first())).toBe('0.7')
+		await expectReadableText(page.locator('.demo-explainer'))
+		await expectReadableText(page.getByTestId('orders-column').locator('p').first())
 		await clearFeeds(page)
-		expect(await opacityOf(page.getByTestId('orders-empty'))).toBe('0.7')
+		await expectReadableText(page.getByTestId('orders-empty'))
 	})
 
 	test('primary controls meet the 44px floor on a coarse-pointer rung', async ({ browser }) => {

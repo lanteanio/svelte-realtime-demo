@@ -156,13 +156,13 @@
 						aria-label="{m.label} - {m.score} of 5"
 					>
 						<span class="text-lg leading-none">{m.emoji}</span>
-						<span class="text-[0.65rem] leading-none opacity-70" data-testid="pv-mood-label-{m.score}">{m.label}</span>
+						<span class="text-[0.65rem] leading-none" data-testid="pv-mood-label-{m.score}">{m.label}</span>
 					</button>
 				{/each}
 			</div>
-			<p class="text-xs opacity-70">Each submission feeds both aggregates.</p>
+			<p class="text-xs text-muted">Each submission feeds both aggregates.</p>
 			{#if me}
-				<p class="text-xs opacity-50">
+				<p class="text-xs text-muted">
 					Submitting as
 					<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 					<strong>{me.name}</strong>
@@ -184,13 +184,13 @@
 				>
 					{inviting ? 'Adding...' : 'Add 2 simulated contributors'}
 				</button>
-				<span class="text-xs opacity-70" data-testid="pv-invite-note">
+				<span class="text-xs text-muted" data-testid="pv-invite-note">
 					Alone? These are two clearly-marked stand-ins that submit like anyone
 					else, so this round can reach k = 3 and the protected card can publish.
 				</span>
 			</div>
 			{#if submittedScore !== null}
-				<p class="text-xs opacity-60" data-testid="pv-submit-note">
+				<p class="text-xs text-muted" data-testid="pv-submit-note">
 					Submitted {submittedScore}/5. Each submission adds an event. The cohort counts each contributor once.
 				</p>
 			{/if}
@@ -203,12 +203,12 @@
 	<!-- What the two cards below will do, read after the action rather than
 	     before it. The mechanism stays one tap away for whoever wants it. -->
 	<div>
-		<p class="text-sm opacity-70" data-testid="pv-lede">
+		<p class="text-sm text-muted" data-testid="pv-lede">
 			Pick a mood above. The raw card moves at once; the protected one
 			stays put until three distinct people have submitted this round,
 			then publishes with noise added.
 		</p>
-		<details class="text-sm opacity-70 mt-1">
+		<details class="text-sm text-muted mt-1">
 			<summary class="cursor-pointer" data-testid="pv-mechanism-toggle">How the two aggregates differ</summary>
 			<p class="mt-1">
 			One "team mood" source topic, two <code>live.aggregate</code> exports with
@@ -229,16 +229,16 @@
 			<div class="card-body py-3 space-y-1">
 				<div class="flex justify-between items-baseline">
 					<h2 class="section-title card-title">Raw (this round)</h2>
-					<span class="text-xs opacity-50">exact, every event</span>
+					<span class="text-xs text-muted">exact, every event</span>
 				</div>
 				{#if raw && raw.n > 0}
 					<p class="text-4xl font-bold tabular-nums" data-testid="pv-raw-avg">{fmt(raw.avg)}</p>
-					<p class="text-xs opacity-60">
+					<p class="text-xs text-muted">
 						average of <span class="font-mono" data-testid="pv-raw-n">{raw.n}</span>
 						submission{raw.n === 1 ? '' : 's'}
 					</p>
 				{:else}
-					<p class="opacity-40 text-sm" data-testid="pv-raw-empty">No submissions this round yet.</p>
+					<p class="text-muted text-sm" data-testid="pv-raw-empty">No submissions this round yet.</p>
 				{/if}
 			</div>
 		</section>
@@ -247,7 +247,7 @@
 			<div class="card-body py-3 space-y-1">
 				<div class="flex justify-between items-baseline">
 					<h2 class="section-title card-title">Protected (this round)</h2>
-					<span class="text-xs opacity-50">k = 3, Laplace noise</span>
+					<span class="text-xs text-muted">k = 3, Laplace noise</span>
 				</div>
 				<div data-testid="pv-protected-value-area">
 					<!-- Older workers serve three fields and confirm release through their own round RPC. -->
@@ -256,14 +256,14 @@
 						<!-- "noisy average of a noisy N submissions" parsed as a
 						     typo and buried the actual point: the COUNT is noised
 						     too, which is why it can be fractional. -->
-						<p class="text-xs opacity-60">
+						<p class="text-xs text-muted">
 							Noise is added to the average and to the submission count alike -
 							which is why the count reads
 							<span class="font-mono" data-testid="pv-protected-n">{fmt(protectedState.n, 1)}</span>
 							rather than a whole number. This is the latest published value.
 						</p>
 					{:else}
-						<p class="opacity-40 text-sm" data-testid="pv-protected-held">
+						<p class="text-muted text-sm" data-testid="pv-protected-held">
 							Held. Nothing has been published yet: no round has reached
 							3 distinct contributors.
 						</p>
@@ -275,7 +275,7 @@
 					     matters to anything comparing two readings, but it is a
 					     window index and not something to put in front of a
 					     visitor reading a sentence about contributors. -->
-					<p class="text-xs opacity-50 border-t border-base-300 pt-2 mt-1" data-testid="pv-round-hint" data-round-id={round.roundId}>
+					<p class="text-xs text-muted border-t border-base-300 pt-2 mt-1" data-testid="pv-round-hint" data-round-id={round.roundId}>
 						<span data-testid="pv-round-distinct">{round.distinct}</span> of
 						<span data-testid="pv-round-k">{round.k}</span> distinct contributors this
 						round (resets in ~<span data-testid="pv-round-reset">{tickedReset ?? round.resetInSeconds}</span>s).
@@ -292,7 +292,7 @@
 		</section>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2" data-testid="pv-explainer">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2" data-testid="pv-explainer">
 		<p>
 			Server: two exports over one source - <code>rawMood = live.aggregate(source,
 			reducers, &#123; topic &#125;)</code> and <code>privateMood =

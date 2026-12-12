@@ -218,7 +218,7 @@
 <div class="max-w-5xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Shooter: lag-compensated hits</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Click inside the arena to shoot. Each shot keeps a click-time estimate
 			from the server clock, even when the latency slider delays its send.
 			The server tests the ray against historical positions
@@ -292,7 +292,7 @@
 						data-testid="sh-you-label"
 					>you</text>
 				</svg>
-				<p class="text-xs opacity-50">WASD / arrows to move; click the arena or press Space to shoot.</p>
+				<p class="text-xs text-muted">WASD / arrows to move; click the arena or press Space to shoot.</p>
 				<MovePad
 					idPrefix="sh-move"
 					onpress={movement.press}
@@ -306,19 +306,19 @@
 				<div class="card-body py-3 space-y-1">
 					<h2 class="section-title card-title">Score</h2>
 					<p class="font-mono text-2xl" data-testid="sh-score">{view.local.score ?? 0}</p>
-					<p class="text-xs opacity-60">
+					<p class="text-xs text-muted">
 						Authoritative: <code>onHit</code> credits the shooter through
 						the shared <code>apply</code> (<code>ctx.applyTo</code>), so
 						this number is the server's answer, not a local guess.
 					</p>
 					<!-- Victims exist too: onHit damages whoever is hit, and your
 					     own hp is the visible half of that story in a shared room. -->
-					<p class="font-mono text-xs opacity-60" data-testid="sh-hp">hp: {view.local.hp ?? 3}</p>
-					<p class="font-mono text-xs opacity-60" data-testid="sh-shots">shots fired: {shotsFired}</p>
-					<p class="font-mono text-xs opacity-60" data-testid="sh-hits">hit events seen: {hitsSeen}</p>
-					<p class="font-mono text-xs opacity-60" data-testid="sh-last-rewind">last hit rewind: {hitsSeen ? rewindLabel : 'waiting for a hit'}</p>
+					<p class="font-mono text-xs text-muted" data-testid="sh-hp">hp: {view.local.hp ?? 3}</p>
+					<p class="font-mono text-xs text-muted" data-testid="sh-shots">shots fired: {shotsFired}</p>
+					<p class="font-mono text-xs text-muted" data-testid="sh-hits">hit events seen: {hitsSeen}</p>
+					<p class="font-mono text-xs text-muted" data-testid="sh-last-rewind">last hit rewind: {hitsSeen ? rewindLabel : 'waiting for a hit'}</p>
 					{#if lastHit}
-						<p class="font-mono text-xs opacity-60" data-testid="sh-last-hit">last hit: {lastHit}</p>
+						<p class="font-mono text-xs text-muted" data-testid="sh-last-hit">last hit: {lastHit}</p>
 					{/if}
 				</div>
 			</div>
@@ -335,12 +335,12 @@
 						bind:value={lagMs}
 						data-testid="sh-lag"
 					/>
-					<div class="relative h-4 text-[10px] font-mono opacity-60" aria-hidden="true">
+					<div class="relative h-4 text-[10px] font-mono text-muted" aria-hidden="true">
 						<span class="absolute left-0">0</span>
 						<span class="absolute -translate-x-1/2" style="left: 20%" data-testid="sh-lag-cap-mark">400 = cap</span>
 						<span class="absolute right-0">2000</span>
 					</div>
-					<p class="text-xs opacity-60">
+					<p class="text-xs text-muted">
 						Holds your shots before sending; movement stays immediate.
 						The click ring appears at once and the muzzle flash appears
 						when the shot leaves. Its timestamp stays at click time.
@@ -355,7 +355,7 @@
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>live.smooth()</code> on <code>demos:shooter:range</code>
 			with the pure shared <code>apply</code> (shooter.shared.js),

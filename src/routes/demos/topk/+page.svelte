@@ -99,7 +99,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Top-K leaderboards: four windows, one config</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			One firehose, four leaderboards. Sliding (10s and 1min), tumbling (per-minute), and lifetime,
 			all declared in a single <code>live.aggregate(&#123; windows &#125;)</code> block. Crank
 			the speed slider; watch sliding twitch while the minute window resets sharply on the boundary
@@ -109,10 +109,10 @@
 
 	<div class="card bg-base-200">
 		<div class="card-body py-3 space-y-3">
-			<p class="text-xs opacity-70">Speed and bias changes apply to everyone watching this demo. The scheduled demo reset restores both defaults.</p>
+			<p class="text-xs text-muted">Speed and bias changes apply to everyone watching this demo. The scheduled demo reset restores both defaults.</p>
 			<div class="flex flex-wrap gap-3 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[12rem]">
-					<span class="opacity-70 text-xs">Firehose ({speedVal} events/sec)</span>
+					<span class="text-muted text-xs">Firehose ({speedVal} events/sec)</span>
 					<!-- Compact on fine pointers, 44px where taps land. -->
 					<input
 						type="range"
@@ -123,13 +123,13 @@
 						onchange={handleSpeedChange}
 						data-testid="speed-input"
 					/>
-					<div class="flex justify-between text-[10px] opacity-60">
+					<div class="flex justify-between text-[10px] text-muted">
 						<span>0 = pause</span>
 						<span>50</span>
 					</div>
 				</label>
 				<div class="flex flex-col gap-1">
-					<span class="opacity-70 text-xs">Bias</span>
+					<span class="text-muted text-xs">Bias</span>
 					<div class="join">
 						{#each BIASES as b (b.id)}
 							<button
@@ -143,13 +143,13 @@
 							</button>
 						{/each}
 					</div>
-					<span class="text-xs opacity-60" data-testid="bias-hint">
+					<span class="text-xs text-muted" data-testid="bias-hint">
 						{BIASES.find((b) => b.id === biasVal)?.hint}
 					</span>
 				</div>
 			</div>
 			{#if speedEditor || biasEditor}
-				<p class="text-xs opacity-70" data-testid="topk-change-credit">
+				<p class="text-xs text-muted" data-testid="topk-change-credit">
 					{#if speedEditor}<span>Rate changed by {speedEditor}.</span>{/if}
 					{#if biasEditor}<span>Bias changed by {biasEditor}.</span>{/if}
 				</p>
@@ -173,10 +173,10 @@
 				<div class="card-body py-3 space-y-2">
 					<div class="flex flex-wrap justify-between items-baseline gap-x-3 gap-y-1">
 						<h2 class="section-title card-title">{panel.title}</h2>
-						<span class="text-xs opacity-50">{panel.subtitle} &middot; bars: share of shown</span>
+						<span class="text-xs text-muted">{panel.subtitle} &middot; bars: share of shown</span>
 					</div>
 					{#if !panel.data?.top?.length}
-						<p class="text-base-content/70 text-xs py-3" data-testid="{panel.testid}-empty">Connecting to firehose...</p>
+						<p class="text-muted text-xs py-3" data-testid="{panel.testid}-empty">Connecting to firehose...</p>
 					{:else}
 						{@const totalCount = panel.data.top.reduce((sum, e) => sum + e.count, 0)}
 						<ol class="space-y-1" data-testid="{panel.testid}-rows">
@@ -184,9 +184,9 @@
 								<!-- Competition-style tie ranks: equal counts share a rank (1, 1, 3, ...). -->
 								{@const rank = panel.data.top.findIndex((e) => e.count === entry.count) + 1}
 								<li class="flex items-center gap-2 text-sm" data-testid="{panel.testid}-row">
-									<span class="opacity-50 font-mono w-4 shrink-0">{rank}</span>
+									<span class="text-muted font-mono w-4 shrink-0">{rank}</span>
 									<span class="flex-1 min-w-24 truncate" data-testid="{panel.testid}-name">{nameById(entry.itemId)}</span>
-									<span class="font-mono text-xs opacity-60 shrink-0 text-right tabular-nums" data-testid="{panel.testid}-count">{entry.count}</span>
+									<span class="font-mono text-xs text-muted shrink-0 text-right tabular-nums" data-testid="{panel.testid}-count">{entry.count}</span>
 									<!-- Share-of-shown normalization keeps the encoding honest (a leader bar
 									     is not always full); the bar yields entirely below the narrow rung
 									     before the name ever truncates. -->
@@ -202,7 +202,7 @@
 		{/each}
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: one <code>live.aggregate('demos:topk:event', &#123; counts, top &#125;, &#123; topic, windows &#125;)</code>
 			declares all four windows. Each window slice maintains its own state and publishes to a derived topic

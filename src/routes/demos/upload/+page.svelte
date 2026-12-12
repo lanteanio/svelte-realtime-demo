@@ -240,7 +240,7 @@
 			fire-and-forget push to that user's most recently connected tab, locally or across workers.
 		</DemoLede>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1" data-testid="me">
+			<p class="text-xs text-muted mt-1" data-testid="me">
 				Uploading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -252,19 +252,19 @@
 	<div class="card bg-base-200" data-testid="upload-stats-strip">
 		<div class="card-body py-3 grid grid-cols-2 @2xl:grid-cols-4 gap-3 text-sm">
 			<div>
-				<div class="text-xs opacity-60">Files</div>
+				<div class="text-xs text-muted">Files</div>
 				<div class="font-mono text-lg" data-testid="stat-files">{stats.fileCount}</div>
 			</div>
 			<div>
-				<div class="text-xs opacity-60">Unique chunks</div>
+				<div class="text-xs text-muted">Unique chunks</div>
 				<div class="font-mono text-lg" data-testid="stat-chunks">{stats.chunkCount}</div>
 			</div>
 			<div>
-				<div class="text-xs opacity-60">Bytes stored</div>
+				<div class="text-xs text-muted">Bytes stored</div>
 				<div class="font-mono text-lg" data-testid="stat-bytes">{fmtBytes(stats.bytesStored)}</div>
 			</div>
 			<div>
-				<div class="text-xs opacity-60">Idempotency</div>
+				<div class="text-xs text-muted">Idempotency</div>
 				<div class="font-mono text-sm pt-1" data-testid="stat-idempotency">
 					{idempotencyEnabled ? 'redis' : 'memory only'}
 				</div>
@@ -294,7 +294,7 @@
 					data-testid="file-input"
 				/>
 				<button type="button" class="btn btn-primary pointer-coarse:min-h-11" disabled={batchActive} onclick={() => fileInput?.click()} data-testid="choose-files">Choose files</button>
-				<p class="min-w-0 flex-1 text-sm text-base-content/70">Or drop up to {MAX_BATCH_FILES} files here.</p>
+				<p class="min-w-0 flex-1 text-sm text-muted">Or drop up to {MAX_BATCH_FILES} files here.</p>
 				<button
 					type="button"
 					class="btn btn-outline btn-error btn-sm pointer-coarse:min-h-11"
@@ -348,11 +348,11 @@
 						<li class="flex items-center gap-2" data-testid="incoming-item">
 							<span class="badge badge-info badge-sm">push</span>
 							<span class="font-medium" data-testid="incoming-filename">{evt.filename}</span>
-							<span class="opacity-60 text-xs">
+							<span class="text-muted text-xs">
 								{fmtBytes(evt.totalBytes)},
 								<span data-testid="incoming-deduped">{evt.dedupedChunks}</span>/{evt.totalChunks} deduped
 							</span>
-							<span class="opacity-40 text-xs ml-auto">{fmtTime(evt.uploadedAt)}</span>
+							<span class="text-muted text-xs ml-auto">{fmtTime(evt.uploadedAt)}</span>
 						</li>
 					{/each}
 				</ul>
@@ -363,9 +363,9 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="files-list">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent files ({files.length})</h2>
-			<p class="text-xs text-base-content/70">Uploads with identical contents share one file record. Each upload still gets its own result and notification.</p>
+			<p class="text-xs text-muted">Uploads with identical contents share one file record. Each upload still gets its own result and notification.</p>
 			{#if sortedFiles.length === 0}
-				<p class="text-base-content/70 text-xs" data-testid="files-list-empty">
+				<p class="text-muted text-xs" data-testid="files-list-empty">
 					No files yet. Choose or drop files above.
 				</p>
 			{:else}
@@ -379,16 +379,16 @@
 							<div class="flex-1 min-w-0">
 								<div class="text-sm flex items-baseline gap-2 flex-wrap">
 									<span class="font-medium truncate" data-testid="file-row-name">{f.filename}</span>
-									<span class="opacity-50 text-xs">{fmtBytes(f.totalBytes)}</span>
-									<span class="opacity-50 text-xs">
+									<span class="text-muted text-xs">{fmtBytes(f.totalBytes)}</span>
+									<span class="text-muted text-xs">
 										<span data-testid="file-row-chunks">{f.totalChunks}</span> chunks
 									</span>
-									<span class="opacity-50 text-xs">
+									<span class="text-muted text-xs">
 										<span data-testid="file-row-deduped">{f.dedupedChunks}</span> deduped
 									</span>
-									<span class="opacity-40 text-[10px] ml-auto">{fmtTime(f.uploadedAt)}</span>
+									<span class="text-muted text-[10px] ml-auto">{fmtTime(f.uploadedAt)}</span>
 								</div>
-								<div class="text-[11px] opacity-50 font-mono truncate">
+								<div class="text-[11px] text-muted font-mono truncate">
 									{f.id.slice(0, 16)} - by {f.userName ?? '(unknown)'}
 								</div>
 							</div>
@@ -399,7 +399,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Wire format: <code>live.binary</code> ships each chunk as a compact frame
 			(0x00 marker + uint16 BE header length + JSON header + raw bytes), no base64.

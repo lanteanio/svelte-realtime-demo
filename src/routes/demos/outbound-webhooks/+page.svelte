@@ -138,7 +138,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Outbound webhooks: sign, retry, dead-letter, replay</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			<code class="break-all">live.webhooks.outbound(['demos:outbound:orders'], ...)</code>
 			POSTs a signed body to a sink endpoint on every publish - no
 			<code>+server.js</code> on the sending side, no client code.
@@ -148,7 +148,7 @@
 			cluster-shared dead-letter queue, then replay it.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Ordering as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -169,7 +169,7 @@
 					Place failing order
 				</button>
 				{#if lastOrder}
-					<span class="text-xs opacity-70" data-testid="ow-last-order">
+					<span class="text-xs text-muted" data-testid="ow-last-order">
 						placed <span class="font-mono">{shortId(lastOrder.id)}</span>
 						<span class="badge badge-xs {lastOrder.mode === 'fail' ? 'badge-warning' : 'badge-success'}">{lastOrder.mode}</span>
 					</span>
@@ -184,7 +184,7 @@
 					waiting for the delivery outcome ({Math.max(0, Math.round((nowMs - pendingFail.placedAt) / 1000))}s).
 				</p>
 			{/if}
-			<p class="text-xs opacity-60" data-testid="outbound-retry-policy">
+			<p class="text-xs text-muted" data-testid="outbound-retry-policy">
 				Both buttons just <code>ctx.publish</code> a
 				<code>placed</code> event - the webhook declaration does the
 				rest. A failing order asks the sink to answer 500. The sender makes up to
@@ -205,22 +205,22 @@
 			<ul class="text-xs font-mono space-y-1" data-testid="ow-receipts">
 				{#each receipts as r, i (r.at + ':' + i)}
 					<li class="flex flex-wrap items-center gap-2" data-testid="ow-receipt-row">
-						<span class="opacity-60 w-20" title="Receiver clock">{fmtTs(r.at)}</span>
+						<span class="text-muted w-20" title="Receiver clock">{fmtTs(r.at)}</span>
 						<span class="badge badge-ghost badge-xs">{r.event ?? '?'}</span>
-						<span class="opacity-80" data-testid="ow-receipt-order">{shortId(r.orderId)}</span>
+						<span class="text-muted" data-testid="ow-receipt-order">{shortId(r.orderId)}</span>
 						<span class="badge badge-xs {r.status === 200 ? 'badge-success' : 'badge-error'}">{r.status}</span>
 						{#if r.sigValid}
 							<span class="badge badge-success badge-xs" data-testid="ow-sig-valid">sig ok</span>
 						{:else}
 							<span class="badge badge-error badge-xs" data-testid="ow-sig-invalid">sig bad</span>
 						{/if}
-						<span class="opacity-50 truncate" title="idempotency-key" data-testid="ow-idem-key">idem: {shortId(r.idempotencyKey)}</span>
+						<span class="text-muted truncate" title="idempotency-key" data-testid="ow-idem-key">idem: {shortId(r.idempotencyKey)}</span>
 					</li>
 				{:else}
-					<li class="opacity-40 text-center py-4" data-testid="ow-receipts-empty">No deliveries yet. Place an order.</li>
+					<li class="text-muted text-center py-4" data-testid="ow-receipts-empty">No deliveries yet. Place an order.</li>
 				{/each}
 			</ul>
-			<p class="text-xs opacity-50">
+			<p class="text-xs text-muted">
 				Newest first, polled every 3s while visible. The sink is a
 				plain HTTP route with no live ctx - it verifies the signature,
 				logs the receipt to Redis, and answers; honest polling instead
@@ -253,12 +253,12 @@
 			<ul class="text-xs font-mono space-y-1" data-testid="ow-dlq">
 				{#each dlqRows as r (r.id)}
 					<li class="flex flex-wrap items-center gap-2" data-testid="ow-dlq-row">
-						<span class="opacity-60 w-20" title="Sender clock">{fmtTs(r.failedAt)}</span>
+						<span class="text-muted w-20" title="Sender clock">{fmtTs(r.failedAt)}</span>
 						<span class="badge badge-ghost badge-xs">{r.event}</span>
-						<span class="opacity-80">{shortId(r.orderId)}</span>
+						<span class="text-muted">{shortId(r.orderId)}</span>
 						<span class="badge badge-warning badge-xs">{r.mode}</span>
-						<span class="opacity-60">attempts: {r.attempts}</span>
-						<span class="opacity-50 truncate flex-1" title={r.error}>{r.error}</span>
+						<span class="text-muted">attempts: {r.attempts}</span>
+						<span class="text-muted truncate flex-1" title={r.error}>{r.error}</span>
 						<button
 							class="btn btn-sm btn-outline pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 							onclick={() => handleReplay([r.id])}
@@ -269,18 +269,18 @@
 						</button>
 					</li>
 				{:else}
-					<li class="opacity-40 text-center py-4" data-testid="ow-dlq-empty">Empty. Place a failing order to fill it.</li>
+					<li class="text-muted text-center py-4" data-testid="ow-dlq-empty">Empty. Place a failing order to fill it.</li>
 				{/each}
 			</ul>
 			{#if lastReplay}
-				<p class="text-xs opacity-70" data-testid="ow-replay-result">
+				<p class="text-xs text-muted" data-testid="ow-replay-result">
 					replayed {lastReplay.replayed} of {lastReplay.total}
 				</p>
 			{/if}
-			<p class="text-xs opacity-50">
+			<p class="text-xs text-muted">
 				The sender records a dead letter after its final attempt ends. The queue uses the sender's clock and receipts use the receiver's clock, so their times can differ across workers.
 			</p>
-			<p class="text-xs opacity-50">
+			<p class="text-xs text-muted">
 				This card is the failure half's API pair: the page reads the
 				queue with <code>getDeadLetter()</code> and replays with
 				<code>replayDeadLetter(ids)</code>. Replay re-fires the
@@ -294,7 +294,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code class="break-all">orderEvents = live.webhooks.outbound(['demos:outbound:orders'],
 			&#123; url, secret, urlMode: 'off', validateUrl, retry, timeoutMs,

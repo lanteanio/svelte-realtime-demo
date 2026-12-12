@@ -317,7 +317,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Kanban: a shared CRDT document</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			One <code>live.doc</code>, zero RPC handlers. A
 			<code>cards</code> map plus one order array per column; every
 			edit applies to the local replica in the same tick and merges
@@ -327,7 +327,7 @@
 			exchange on reconnect - the local replica IS the offline queue.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Editing as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -444,7 +444,7 @@
 								</div>
 							</li>
 						{:else}
-							<li class="text-base-content/70 text-xs text-center py-4">No cards - add one below.</li>
+							<li class="text-muted text-xs text-center py-4">No cards - add one below.</li>
 						{/each}
 					</ul>
 
@@ -474,7 +474,7 @@
 		{/each}
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>export const kanban = live.doc(&#123; topic, guard &#125;)</code>
 			- the whole file. No mutation handlers: document updates travel as

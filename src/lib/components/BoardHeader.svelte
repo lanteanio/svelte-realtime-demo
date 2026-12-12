@@ -88,7 +88,7 @@
 
 	<!-- TTL timer -->
 	{#if !isProtected && settings?.last_activity}
-		<div class="flex items-center gap-1 opacity-70 shrink-0">
+		<div class="flex items-center gap-1 text-muted shrink-0">
 			<Clock size={12} />
 			<CountdownTimer lastActivity={settings.last_activity} />
 		</div>

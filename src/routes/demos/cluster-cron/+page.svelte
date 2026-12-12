@@ -98,7 +98,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Cluster cron: one leader, one tick</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Redis-backed leader election visualised. <code>createLeader</code> elects exactly one worker
 			across the cluster; <code>configureCron(&#123; leader &#125;)</code> gates every cron tick
 			on the lease so a 1Hz <code>live.cron</code> fires once per second cluster-wide instead of
@@ -110,18 +110,18 @@
 		<div class="card-body py-3 space-y-2">
 			<div class="flex flex-wrap gap-3 items-baseline justify-between">
 				<div>
-					<div class="text-xs opacity-60">This instance</div>
+					<div class="text-xs text-muted">This instance</div>
 					<div class="font-mono text-sm" data-testid="self-instance-id">{myInstanceId || (stateUnavailable ? 'Unavailable' : '...')}</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Lease key</div>
+					<div class="text-xs text-muted">Lease key</div>
 					<!-- Quoted so the key's literal value reads as data, not as a
 					     third "leader" status field next to the badge and the
 					     "Current cron leader" cell. -->
-					<div class="font-mono text-xs opacity-80" data-testid="lease-key">{leaseKey ? `'${leaseKey}'` : '...'}</div>
+					<div class="font-mono text-xs text-muted" data-testid="lease-key">{leaseKey ? `'${leaseKey}'` : '...'}</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Leader status</div>
+					<div class="text-xs text-muted">Leader status</div>
 					<div data-testid="self-leader-status">
 						{#if !myInstanceId}
 							<span class="badge badge-ghost">{stateUnavailable ? 'unknown' : 'pending'}</span>
@@ -133,7 +133,7 @@
 					</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Current cron leader</div>
+					<div class="text-xs text-muted">Current cron leader</div>
 					<div class="flex items-center gap-2">
 						<span class="font-mono text-sm" data-testid="current-leader-id">{currentLeaderId ? shortId(currentLeaderId) : '...'}</span>
 						{#if currentLeaderId && currentLeaderId === myInstanceId}
@@ -150,10 +150,10 @@
 			<div class="card-body py-3 space-y-2">
 				<div class="flex justify-between items-baseline">
 					<h2 class="section-title card-title">Recent ticks (newest first)</h2>
-					<span class="text-xs opacity-50">cap {tickCap}</span>
+					<span class="text-xs text-muted">cap {tickCap}</span>
 				</div>
 				{#if sortedTicks.length === 0}
-					<p class="opacity-40 text-xs py-3" data-testid="cluster-cron-ticks-empty">
+					<p class="text-muted text-xs py-3" data-testid="cluster-cron-ticks-empty">
 						Waiting for the first cron tick...
 					</p>
 				{:else}
@@ -161,7 +161,7 @@
 					     words on every row repeated one bit thirty times and was the
 					     exact label that clipped at 320px. The mapping is stated once
 					     in the legend below instead. -->
-					<p class="text-xs opacity-60" data-testid="tick-legend">Highlighted badge = this instance.</p>
+					<p class="text-xs text-muted" data-testid="tick-legend">Highlighted badge = this instance.</p>
 					<!-- The log is one grid and every row a subgrid of it, so the
 					     columns are tracks sized by what they hold instead of fixed
 					     widths squeezed until the row fits. The sequence number is a
@@ -181,8 +181,8 @@
 								data-testid="cluster-cron-tick-row"
 								data-instance-id={tick.instanceId ?? ''}
 							>
-								<span class="font-mono tabular-nums whitespace-nowrap opacity-50 text-right" data-testid="tick-seq">#{tick.seq ?? ''}</span>
-								<span class="font-mono tabular-nums whitespace-nowrap opacity-70" data-testid="tick-time">{fmtTime(tick.ts)}</span>
+								<span class="font-mono tabular-nums whitespace-nowrap text-muted text-right" data-testid="tick-seq">#{tick.seq ?? ''}</span>
+								<span class="font-mono tabular-nums whitespace-nowrap text-muted" data-testid="tick-time">{fmtTime(tick.ts)}</span>
 								<span class="badge badge-sm col-span-2 @md:col-span-1" class:badge-primary={tick.instanceId === myInstanceId} class:badge-ghost={tick.instanceId !== myInstanceId} data-testid="tick-instance-id">
 									{shortId(tick.instanceId)}
 								</span>
@@ -197,7 +197,7 @@
 			<div class="card-body py-3 space-y-2">
 				<h2 class="section-title card-title">Instances seen in the tick log</h2>
 				{#if seenInstanceIds.length === 0}
-					<p class="opacity-40 text-xs">Waiting...</p>
+					<p class="text-muted text-xs">Waiting...</p>
 				{:else}
 					<ul class="space-y-1" data-testid="cluster-cron-instances-list">
 						{#each seenInstanceIds as id (id)}
@@ -219,7 +219,7 @@
 				     writes a tick and that restraint is the demo's whole point. The
 				     caption keeps a healthy N-replica deploy from reading as N-2
 				     dead ones. -->
-				<p class="text-xs opacity-60" data-testid="cluster-cron-instances-note">
+				<p class="text-xs text-muted" data-testid="cluster-cron-instances-note">
 					Only the current leader writes ticks, so replicas that correctly
 					stay silent never appear here. However many replicas a deploy
 					runs, this list shows the leader, you, and any past leaders -
@@ -241,7 +241,7 @@ configureCron(&#123; leader: () => leader.isLeader() &#125;)
 live.cron('* * * * * *', topic, async (ctx) => &#123;
   // fires once per second on the elected leader, cluster-wide
 &#125;)</code></pre>
-			<p class="opacity-80 leading-snug">
+			<p class="text-muted leading-snug">
 				That is the whole surface: one lease, one gate, and every <code>live.cron</code> in the
 				app becomes a cluster singleton. This page's tick handler is registered exactly this way.
 			</p>
@@ -253,12 +253,12 @@ live.cron('* * * * * *', topic, async (ctx) => &#123;
 	<div class="card bg-base-200 border border-base-300" data-testid="cluster-cron-instructions">
 		<div class="card-body py-3 space-y-2 text-xs">
 			<h2 class="section-title card-title">Watch the leader</h2>
-			<p class="opacity-80 leading-snug">
+			<p class="text-muted leading-snug">
 				Open this page in two tabs and compare the latest tick's author. Both tabs see the same author,
 				even when they connect to different replicas. When the leader's lease expires, a surviving replica
 				can take over and the next ticks show its instance ID.
 			</p>
-			<p class="opacity-60 leading-snug">
+			<p class="text-muted leading-snug">
 				The <code>/metrics</code> endpoint exposes <code>leader_acquired_total</code>,
 				<code>leader_renewals_total</code>, <code>leader_lost_total</code>, and
 				<code>svelte_realtime_cron_total&#123;status&#125;</code>. Scrape both servers during the
@@ -271,7 +271,7 @@ live.cron('* * * * * *', topic, async (ctx) => &#123;
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Mechanism: <code>SET &lt;key&gt; &lt;instanceId&gt; NX PX &lt;leaseMs&gt;</code> to acquire,
 			Lua-atomic compare-and-pexpire to renew, Lua-atomic compare-and-delete to release. The

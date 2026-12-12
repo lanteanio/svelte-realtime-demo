@@ -126,7 +126,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Subscribe denials with org switcher</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Two organizations, one identity cookie. Each org's audit log
 			lives on its own topic; subscribes from the wrong org return
 			<code>FORBIDDEN</code> at the wire layer, before any data
@@ -137,7 +137,7 @@
 	<div class="card bg-base-200">
 		<div class="card-body py-3 flex-row items-center justify-between gap-4">
 			<div>
-				<div class="text-xs opacity-60">You are</div>
+				<div class="text-xs text-muted">You are</div>
 				<div data-testid="my-identity">
 					<strong>{me.name ?? '...'}</strong>{#if me.org}, <span class="badge badge-primary uppercase" data-testid="my-org">{me.org}</span> employee{:else} <span class="badge badge-warning">no org</span>{/if}
 				</div>
@@ -168,9 +168,9 @@
 					</button>
 				</div>
 				{#if visitor.temporary}
-					<p class="text-xs opacity-70">Switching organizations requires a saved visitor session.</p>
+					<p class="text-xs text-muted">Switching organizations requires a saved visitor session.</p>
 				{:else if me.org}
-					<p class="text-xs opacity-60">Switch to {ORG_LABELS[otherOrg]} and watch the denial flip sides.</p>
+					<p class="text-xs text-muted">Switch to {ORG_LABELS[otherOrg]} and watch the denial flip sides.</p>
 				{/if}
 				{#if switchError}
 					<p class="text-xs text-error" data-testid="switch-error">{switchError}</p>
@@ -202,19 +202,19 @@
 						<div class="alert alert-error" data-testid="banner-{col.slug}">
 							<div>
 								<div class="font-semibold">{col.error.code ?? 'ERROR'}</div>
-								<div class="text-xs opacity-80">{denialCopy(col.error)}</div>
+								<div class="text-xs">{denialCopy(col.error)}</div>
 							</div>
 						</div>
 					{:else}
 						<ul class="space-y-1 text-xs font-mono mt-2 max-h-72 overflow-y-auto" data-testid="entries-{col.slug}">
 							{#each col.entries as entry (entry.id)}
 								<li class="flex justify-between gap-3">
-									<span class="opacity-60 shrink-0">{fmtTs(entry.ts)}</span>
-									<span class="opacity-60 shrink-0">{entry.actor}</span>
+									<span class="text-muted shrink-0">{fmtTs(entry.ts)}</span>
+									<span class="text-muted shrink-0">{entry.actor}</span>
 									<span class="flex-1">{entry.action}</span>
 								</li>
 							{:else}
-								<li class="opacity-40 text-center py-4">No entries.</li>
+								<li class="text-muted text-center py-4">No entries.</li>
 							{/each}
 						</ul>
 					{/if}
@@ -253,7 +253,7 @@
 				<ul class="text-xs font-mono space-y-1" data-testid="recent-denials">
 					{#each recentDenials as d, i (i + ':' + d.topic + ':' + d.at)}
 						<li class="flex justify-between gap-3">
-							<span class="opacity-60 shrink-0">{fmtTs(d.at)}</span>
+							<span class="text-muted shrink-0">{fmtTs(d.at)}</span>
 							<span class="flex-1 min-w-0 break-all">{d.topic}</span>
 							<span class="badge badge-error badge-xs">{d.reason}</span>
 						</li>
@@ -263,7 +263,7 @@
 		</div>
 	{/if}
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>denialFor(topic, ws)</code> in
 			<code>src/hooks.ws.js</code> matches <code>audit:&#123;org&#125;</code>

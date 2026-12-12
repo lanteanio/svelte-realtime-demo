@@ -91,7 +91,7 @@
 <main class="max-w-xl 2xl:max-w-5xl mx-auto p-8">
 	<header class="mb-10 2xl:max-w-xl 2xl:mx-auto">
 		<h1 class="page-title mb-2">Realtime for SvelteKit, running live</h1>
-		<p class="text-sm text-base-content/70">
+		<p class="text-sm text-muted">
 			A working playground for
 			<a class="link" href="https://github.com/lanteanio/svelte-realtime" target="_blank" rel="noopener" data-testid="framing-link-realtime">svelte-realtime</a>
 			and
@@ -103,7 +103,7 @@
 
 	<section aria-labelledby="boards-heading" data-testid="home-boards">
 		<h2 class="section-title mb-2" id="boards-heading">Boards</h2>
-		<p class="text-sm text-base-content/70 mb-6">Boards you create expire after one hour of inactivity. The shared example stays open and removes notes after 24 hours.</p>
+		<p class="text-sm text-muted mb-6">Boards you create expire after one hour of inactivity. The shared example stays open and removes notes after 24 hours.</p>
 
 		<form onsubmit={handleCreate} class="flex gap-2 mb-6">
 			<label class="sr-only" for="new-board-name">New board name</label>
@@ -138,7 +138,7 @@
 					</div>
 				{/each}
 				{#if sortedBoards.length === 0}
-					<p class="text-center text-base-content/70 py-8 2xl:col-span-2">No boards yet. Create the first one.</p>
+					<p class="text-center text-muted py-8 2xl:col-span-2">No boards yet. Create the first one.</p>
 				{/if}
 			</div>
 		{/if}
@@ -146,7 +146,7 @@
 
 	<section class="mt-12" aria-labelledby="demos-heading" data-testid="home-demos">
 		<h2 class="section-title mb-2" id="demos-heading">Demos</h2>
-		<p class="text-sm text-base-content/70 mb-6">Each tile shows the compatible <code>svelte-realtime</code> version range for that demo.</p>
+		<p class="text-sm text-muted mb-6">Each tile shows the compatible <code>svelte-realtime</code> version range for that demo.</p>
 		<div class="flex items-center gap-2 mb-3">
 			<input
 				type="search"
@@ -157,7 +157,7 @@
 				data-testid="demos-filter"
 				autocomplete="off"
 			/>
-			<span class="text-xs opacity-50 tabular-nums" data-testid="demos-filter-count">
+			<span class="text-xs text-muted tabular-nums" data-testid="demos-filter-count">
 				{filteredDemos.length} / {DEMOS.length}
 			</span>
 		</div>
@@ -167,7 +167,7 @@
 					<div class="card-body">
 						<span class="badge badge-xs badge-outline absolute top-2 right-2 normal-case font-mono" data-testid="tile-version">{d.since ?? '^0.5'}</span>
 						<div class="font-semibold pr-12" data-testid="tile-title">{d.title}</div>
-						<div class="text-xs text-base-content/70" data-testid="tile-desc">{@html d.desc}</div>
+						<div class="text-xs text-muted" data-testid="tile-desc">{@html d.desc}</div>
 					</div>
 				</a>
 			</li>
@@ -180,14 +180,14 @@
 				{#each filteredDemos as d (d.slug)}
 					{@render tile(d)}
 				{:else}
-					<li class="text-base-content/70 text-sm text-center py-6 2xl:col-span-2" data-testid="demos-empty">
+					<li class="text-muted text-sm text-center py-6 2xl:col-span-2" data-testid="demos-empty">
 						No demos match "{demoFilter}".
 					</li>
 				{/each}
 			{:else}
 				{#each DEMO_GROUPS as section (section.label)}
 					<li class="2xl:col-span-2 mt-3 first:mt-0">
-						<h3 class="subsection-title uppercase tracking-wide text-base-content/70" data-testid="demos-home-group">{section.label}</h3>
+						<h3 class="subsection-title uppercase tracking-wide text-muted" data-testid="demos-home-group">{section.label}</h3>
 					</li>
 					{#each section.demos as d (d.slug)}
 						{@render tile(d)}

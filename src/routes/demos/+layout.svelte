@@ -187,13 +187,13 @@
 		padding: 0.25rem 0.5rem;
 		font-size: 0.75rem;
 		line-height: 1rem;
-		opacity: 0.6;
+		color: var(--muted-text);
 	}
-	.demos-home-link:hover { opacity: 1; }
+	.demos-home-link:hover { color: var(--color-base-content); }
 	.demos-section-label {
 		font-size: 0.7rem;
 		line-height: 1rem;
-		opacity: 0.4;
+		color: var(--muted-text);
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
 		padding: 0 0.5rem;
@@ -273,24 +273,6 @@
 		 */
 		container-type: inline-size;
 	}
-	/*
-	 * The closing explainer aside on every demo page is authored text-xs +
-	 * opacity-50 - a metadata treatment applied to dense API teaching copy. At
-	 * 12px that measures about 3.4:1 on light, under the 4.5:1 AA bar; this
-	 * lifts it to roughly 6.5:1 light and 7.9:1 dark. Matched on that utility
-	 * signature rather than blanket-restyling text-xs, so timestamps, compact
-	 * status labels, and other genuine metadata stay compact. Page intro
-	 * paragraphs already ship text-sm + opacity-70 and need no rule.
-	 *
-	 * Component <style> output is unlayered and so beats Tailwind's layered
-	 * utilities regardless of specificity - which is what lets this override
-	 * opacity-50 at all.
-	 */
-	:global(.demos-content aside.text-xs.opacity-50.leading-relaxed) {
-		font-size: 0.875rem;
-		opacity: 0.7;
-	}
-
 	/* Keep the first content link below the sticky, two-row phone switcher
 	   when the keyboard skip link navigates to this fragment. */
 	@media (max-width: 1023px) {

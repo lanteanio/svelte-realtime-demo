@@ -60,7 +60,7 @@
 		grid-column: 1 / -1;
 		text-align: center;
 		font-size: 0.75rem;
-		opacity: 0.7;
+		color: var(--muted-text);
 	}
 
 	/*

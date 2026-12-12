@@ -137,7 +137,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Phases: attach lifecycle + atomic publish batch</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Every stream store exposes its attach machine as a read-only
 			<code>phase</code> store
 			(<code>initialized -&gt; attaching -&gt; attached -&gt; detached | failed</code>)
@@ -147,7 +147,7 @@
 			<code>await</code> retracts publishes issued <em>before</em> it.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Reading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -173,7 +173,7 @@
 			</div>
 
 			{#if transitions.length > 0}
-				<ol class="text-xs font-mono opacity-70 space-y-0.5" data-testid="ph-transitions">
+				<ol class="text-xs font-mono text-muted space-y-0.5" data-testid="ph-transitions">
 					{#each transitions as t (t.id)}
 						<li data-testid="ph-transition-row">{fmtTs(t.at)} {t.from} -&gt; {t.to}</li>
 					{/each}
@@ -184,22 +184,22 @@
 				<ul class="text-xs font-mono space-y-1 min-h-[6rem]" data-testid="ph-feed">
 					{#each entries as e (e.id)}
 						<li class="flex items-center gap-2" data-testid="ph-feed-row">
-							<span class="opacity-60 w-20">{fmtTs(e.at)}</span>
+							<span class="text-muted w-20">{fmtTs(e.at)}</span>
 							<span class="badge badge-ghost badge-xs">{e.half === 1 ? 'first' : 'second'}</span>
 							<span class="flex-1 truncate">{e.label}</span>
-							<span class="opacity-40">{e.id.slice(0, 8)}</span>
+							<span class="text-muted">{e.id.slice(0, 8)}</span>
 						</li>
 					{:else}
-						<li class="opacity-40 text-center py-4" data-testid="ph-feed-empty">Feed is empty. Publish a pair below.</li>
+						<li class="text-muted text-center py-4" data-testid="ph-feed-empty">Feed is empty. Publish a pair below.</li>
 					{/each}
 				</ul>
 				{#if entries.length > 0}
-					<p class="text-xs opacity-60">
+					<p class="text-xs text-muted">
 						<span data-testid="ph-feed-count">{entries.length}</span> entries visible.
 					</p>
 				{/if}
 			{:else}
-				<p class="text-xs opacity-40 min-h-[6rem] flex items-center justify-center" data-testid="ph-feed-hidden">
+				<p class="text-xs text-muted min-h-[6rem] flex items-center justify-center" data-testid="ph-feed-hidden">
 					Feed hidden - the subscription is {$phase}. Attach to render it.
 				</p>
 			{/if}
@@ -207,7 +207,7 @@
 			{#if attachError}
 				<p class="text-xs text-error" data-testid="ph-attach-error">{attachError}</p>
 			{/if}
-			<p class="text-xs opacity-60" data-testid="ph-lifecycle-copy">
+			<p class="text-xs text-muted" data-testid="ph-lifecycle-copy">
 				This page attached for you on load. Press <strong>Detach</strong>,
 				then <strong>Attach</strong> - every hop the machine takes lands
 				in the log above, including the <code>attaching</code> that
@@ -237,7 +237,7 @@
 					Publish pair, fail midway
 				</button>
 				{#if lastPair}
-					<span class="text-xs opacity-70" data-testid="ph-last-pair">
+					<span class="text-xs text-muted" data-testid="ph-last-pair">
 						published <span class="font-mono">{lastPair.first.slice(0, 8)}</span>
 						+ <span class="font-mono">{lastPair.second.slice(0, 8)}</span>
 					</span>
@@ -247,13 +247,13 @@
 				<p class="text-xs text-error" data-testid="ph-batch-error">{batchError}</p>
 			{/if}
 			{#if batchError && retractedAt !== null}
-				<p class="text-xs opacity-70" data-testid="ph-retraction">
+				<p class="text-xs text-muted" data-testid="ph-retraction">
 					The first publish was already buffered when the throw hit -
 					the batch retracted it, so the feed above still shows
 					{retractedAt} {retractedAt === 1 ? 'entry' : 'entries'}.
 				</p>
 			{/if}
-			<p class="text-xs opacity-60">
+			<p class="text-xs text-muted">
 				Both buttons run the same handler:
 				<code>ctx.batch(async () =&gt; &#123; publish first; await;
 				maybe throw; publish second &#125;)</code>. The failing
@@ -266,7 +266,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>feed = live.stream('demos:phases:feed', loader,
 			&#123; merge: 'crud', key: 'id' &#125;)</code> and

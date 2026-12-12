@@ -222,14 +222,14 @@
 	<header>
 
 		<h1 class="page-title mt-2">Notifications: push, reply, schedule</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Open this page in two browsers, pick the other user as recipient,
 			send a message. Their tab pops a card; the value they click comes
 			back as your <code>live.push</code> reply. Or schedule it 3 seconds
 			out and watch the 6-field <code>live.cron</code> tick drain it.
 		</p>
 		{#if visitor.confirmed && me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Sending as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -243,7 +243,7 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Incoming ({incoming.length})</h2>
 			{#if incoming.length === 0}
-				<p class="opacity-70 text-sm" data-testid="inbox-empty">
+				<p class="text-muted text-sm" data-testid="inbox-empty">
 					Nothing yet. When someone pushes you a notification, the card appears here with reply buttons.
 				</p>
 			{:else}
@@ -251,10 +251,10 @@
 					{#each incoming as card (card.id)}
 						<li class="alert alert-info" data-testid="inbox-card">
 							<div class="flex-1">
-								<div class="text-xs opacity-70">
+								<div class="text-xs">
 									<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={card.fromUserColor}></span>
 									<strong data-testid="inbox-card-from">{card.fromUserName}</strong>
-									<span class="opacity-60"> · {timeAgo(card.sentAt)}</span>
+									<span> · {timeAgo(card.sentAt)}</span>
 								</div>
 								<div class="text-sm" data-testid="inbox-card-text">{card.text}</div>
 							</div>
@@ -279,7 +279,7 @@
 			<h2 class="section-title card-title">Send a notification</h2>
 			<div class="flex flex-wrap gap-2 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[14rem]">
-					<span class="opacity-70 text-xs">Recipient</span>
+					<span class="text-muted text-xs">Recipient</span>
 					<select
 						class="select select-bordered select-sm"
 						bind:value={selectedRecipientId}
@@ -296,7 +296,7 @@
 					</select>
 				</label>
 				<label class="flex flex-col gap-1 flex-1 min-w-[10rem]">
-					<span class="opacity-70 text-xs">Schedule ({scheduleSec}s of 30s max)</span>
+					<span class="text-muted text-xs">Schedule ({scheduleSec}s of 30s max)</span>
 					<!-- Compact dress on fine pointers, 44px floor where taps land.
 					     ~10px per stop is untappable; steppers give exact-second control on coarse pointers. -->
 					<div class="flex items-center gap-2">
@@ -328,7 +328,7 @@
 			</div>
 			<form onsubmit={(e) => { e.preventDefault(); handleSend() }} class="flex gap-2 items-end">
 				<label class="flex flex-col gap-1 flex-1">
-					<span class="opacity-70 text-xs">Message</span>
+					<span class="text-muted text-xs">Message</span>
 					<input
 						class="input input-bordered input-sm w-full pointer-coarse:min-h-11"
 						bind:value={text}
@@ -349,7 +349,7 @@
 			{#if pendingReplyFrom}
 				<!-- An up-to-8s silent wait reads as a hang; the reply window
 				     counts itself down instead. -->
-				<p class="text-xs opacity-70" data-testid="push-wait">
+				<p class="text-xs text-muted" data-testid="push-wait">
 					waiting for {pendingReplyFrom}
 					to reply... ({Math.max(0, 8 - Math.floor((nowMs - busyStart) / 1000))}s left)
 				</p>
@@ -370,7 +370,7 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Scheduled ({scheduledList.length})</h2>
 			{#if scheduledList.length === 0}
-				<p class="opacity-70 text-sm" data-testid="scheduled-empty">
+				<p class="text-muted text-sm" data-testid="scheduled-empty">
 					Nothing pending. Set a schedule above to enqueue a notification.
 				</p>
 			{:else}
@@ -378,7 +378,7 @@
 					{#each scheduledList as entry (entry.id)}
 						<li class="flex items-center gap-2" data-testid="scheduled-item">
 							<span class="badge badge-info badge-sm">in {secondsUntil(entry.fireAt)}s</span>
-							<span class="opacity-70">{entry.fromUserName} &rarr; {entry.toUserName}:</span>
+							<span class="text-muted">{entry.fromUserName} &rarr; {entry.toUserName}:</span>
 							<span class="flex-1 truncate">{entry.text}</span>
 							<button
 								class="btn btn-outline btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11"
@@ -398,7 +398,7 @@
 	<section class="card bg-base-100 border border-base-300">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent activity ({activityList.length})</h2>
-			<p class="text-xs opacity-70" data-testid="activity-wiring-note">
+			<p class="text-xs text-muted" data-testid="activity-wiring-note">
 				A fired entry records the scheduler claiming a due notification. A later outcome shows whether the recipient replied.
 				Each entry names the worker that handled that step, and marks how
 				the push reached its recipient. Those are two different pieces of
@@ -413,15 +413,15 @@
 				instance shows one worker id and no relays.)
 			</p>
 			{#if activityList.length === 0}
-				<p class="opacity-70 text-sm" data-testid="activity-empty">Nothing yet.</p>
+				<p class="text-muted text-sm" data-testid="activity-empty">Nothing yet.</p>
 			{:else}
 				<ul class="space-y-1 text-xs font-mono" data-testid="activity-list">
 					{#each activityList as evt (evt.id)}
 						<li class="flex items-center gap-2" data-testid="activity-item">
-							<span class="opacity-50 w-12">{timeAgo(evt.ts)}</span>
+							<span class="text-muted w-12">{timeAgo(evt.ts)}</span>
 							<span class="badge badge-sm {activityClass(evt.kind)}" data-testid="activity-kind">{activityLabel(evt.kind)}</span>
 							{#if evt.instance}
-								<span class="opacity-60" data-testid="activity-instance" title="worker that handled this step">on {evt.instance}</span>
+								<span class="text-muted" data-testid="activity-instance" title="worker that handled this step">on {evt.instance}</span>
 							{/if}
 							<!-- The hop itself, not just the worker that handled the
 							     send. Two ids differing tells you a schedule and its
@@ -443,7 +443,7 @@
 									title="the recipient was connected to this same instance, so no cluster hop was needed"
 								>same instance</span>
 							{/if}
-							<span class="opacity-70 truncate flex-1">
+							<span class="text-muted truncate flex-1">
 								{evt.fromUserName} &rarr; {evt.toUserName}: {evt.text}
 							</span>
 						</li>
@@ -453,7 +453,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>sendNotification</code> calls
 			<code>live.push(&#123; userId &#125;, 'demos:notification', &#123;...&#125;,

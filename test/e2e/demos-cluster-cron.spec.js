@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { waitForWS } from './helpers.js'
+import { expectReadableText, waitForWS } from './helpers.js'
 
 const TICK_CAP = 30
 const TARGET_HOST = new URL(process.env.BASE_URL || 'http://127.0.0.1:3000').hostname
@@ -52,11 +52,7 @@ function expectContinuousNewestFirst(seqs) {
 	}
 }
 
-// Opacity composites down the tree, so an element's own computed value says
-// nothing about how it actually renders inside a dimmed ancestor. The aside
-// that used to hold the only jobs pointer is opacity-50; the link inside it
-// reads 1 on its own and 0.5 in the frame. Multiply the chain to measure what
-// the visitor sees.
+// A translucent ancestor also dims the link.
 function pointerMetrics(locator) {
 	return locator.evaluate((el) => {
 		let opacity = 1
@@ -208,19 +204,11 @@ test.describe('/demos/cluster-cron', () => {
 			const pointer = page.getByTestId('jobs-pointer')
 			await expect(pointer).toBeVisible()
 			const prominent = await pointerMetrics(pointer)
-			const footnote = await pointerMetrics(page.getByRole('link', { name: '/demos/jobs', exact: true }))
-
-			// The instrument has to be able to report a dim element, or "1" below
-			// proves nothing. The aside link is the known-dimmed control on the
-			// same page: if the chain walk were broken both would read 1.
-			expect(footnote.opacity, `aside link opacity at ${viewport.width}px`).toBeLessThan(1)
-			expect(prominent.opacity, `jobs-pointer opacity at ${viewport.width}px`).toBe(1)
-
-			// A normal-size line: body text, not the metadata size. The
-			// footnote being the smallest target on
-			// the page is already handled globally by the demos-layout
-			// rule that lifts every closing aside to 0.875rem, so size parity
-			// here is correct and only the floor is worth pinning.
+			const footnote = page.getByRole('link', { name: '/demos/jobs', exact: true })
+			await expectReadableText(footnote)
+			expect(prominent.opacity).toBe(1)
+			const secondary = await footnote.evaluate(el => getComputedStyle(el).color)
+			await expect(pointer).not.toHaveCSS('color', secondary)
 			expect(prominent.fontSize, `jobs-pointer font-size at ${viewport.width}px`).toBeGreaterThanOrEqual(14)
 			expect(prominent.width).toBeGreaterThan(0)
 			expect(prominent.height).toBeGreaterThan(0)
@@ -233,7 +221,7 @@ test.describe('/demos/cluster-cron', () => {
 				inAside: !!el.closest('aside')
 			}))
 			expect(placement.inRecipe, 'jobs-pointer left the takeover card').toBe(true)
-			expect(placement.inAside, 'jobs-pointer sits inside the dimmed aside').toBe(false)
+			expect(placement.inAside, 'jobs-pointer sits inside the closing aside').toBe(false)
 		}
 	})
 

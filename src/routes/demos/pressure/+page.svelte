@@ -93,7 +93,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Admission-shedding control panel</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Live <code>platform.pressure</code> readout + in-page load
 			generator. When pressure crosses the admission threshold,
 			<code>ctx.shed('background')</code> returns true and the
@@ -123,7 +123,7 @@
 							{snap?.reason ?? '...'}
 						</span>
 						<!-- 0.6: the composite 0..1 pressure scalar behind the reason enum -->
-						<span class="text-xs opacity-70">pressure</span>
+						<span class="text-xs text-muted">pressure</span>
 						<progress
 							class="progress progress-warning w-24"
 							value={snap?.value ?? 0}
@@ -132,7 +132,7 @@
 							title="composite pressure scalar (0..1)"
 						></progress>
 						<span class="text-xs font-mono tabular-nums" data-testid="pressure-scalar">{(snap?.value ?? 0).toFixed(2)} / 1.00</span>
-						<span class="text-xs opacity-60">
+						<span class="text-xs text-muted">
 							WS: <span class="font-mono">{$status}</span>
 						</span>
 					</div>
@@ -141,11 +141,11 @@
 					     two-card row gives each stat real room. -->
 					<dl class="grid grid-cols-2 @5xl:grid-cols-4 gap-2 text-xs mt-2">
 						<div>
-							<dt class="opacity-60">subs/conn</dt>
+							<dt class="text-muted">subs/conn</dt>
 							<dd class="font-bold tabular-nums" data-testid="subscriber-ratio">{(snap?.subscriberRatio ?? 0).toFixed(2)}</dd>
 						</div>
 						<div>
-							<dt class="opacity-60">{snap?.publishRateSource === 'generated-load-dev' ? 'generated/s' : 'publish/s'}</dt>
+							<dt class="text-muted">{snap?.publishRateSource === 'generated-load-dev' ? 'generated/s' : 'publish/s'}</dt>
 							<dd
 								class="font-bold tabular-nums"
 								data-testid="publish-rate"
@@ -153,19 +153,19 @@
 							>{(snap?.publishRate ?? 0).toFixed(0)}</dd>
 						</div>
 						<div>
-							<dt class="opacity-60">V8 arena used</dt>
+							<dt class="text-muted">V8 arena used</dt>
 							<dd class="font-bold tabular-nums" data-testid="heap-pct">{((snap?.heapPct ?? 0) * 100).toFixed(0)}%</dd>
 						</div>
 						<div>
-							<dt class="opacity-60">RSS MB</dt>
+							<dt class="text-muted">RSS MB</dt>
 							<dd class="font-bold tabular-nums" data-testid="memory-mb">{(snap?.memoryMB ?? 0).toFixed(0)}</dd>
 						</div>
 						<div>
-							<dt class="opacity-60">backpressured</dt>
+							<dt class="text-muted">backpressured</dt>
 							<dd class="font-bold tabular-nums" data-testid="backpressured-conns" title="connections with a non-empty outbound socket buffer; maxBufferedBytes is the worst one">{snap?.backpressuredConnections ?? 0}</dd>
 						</div>
 						<div>
-							<dt class="opacity-60">max buffered</dt>
+							<dt class="text-muted">max buffered</dt>
 							<dd class="font-bold tabular-nums" data-testid="max-buffered">{((snap?.maxBufferedBytes ?? 0) / 1024).toFixed(0)}KB</dd>
 						</div>
 						<!-- Linux-only kernel signals (cgroup PSI + CFS quota); null
@@ -174,18 +174,18 @@
 						     them. -->
 						{#if snap?.psi != null}
 							<div>
-								<dt class="opacity-60">PSI cpu-some</dt>
+								<dt class="text-muted">PSI cpu-some</dt>
 								<dd class="font-bold tabular-nums" data-testid="psi-cpu" title="pressure-stall: % of the last 10s some task waited on CPU">{(snap.psi.cpuSome10 ?? 0).toFixed(1)}%</dd>
 							</div>
 						{/if}
 						{#if snap?.cpuThrottle != null}
 							<div>
-								<dt class="opacity-60">CFS throttled</dt>
+								<dt class="text-muted">CFS throttled</dt>
 								<dd class="font-bold tabular-nums" data-testid="cpu-throttle" title="fraction of the sample window the process sat suspended by the scheduler quota">{((snap.cpuThrottle.throttledRatio ?? 0) * 100).toFixed(0)}%</dd>
 							</div>
 						{/if}
 					</dl>
-					<p class="text-xs opacity-60 mt-1">
+					<p class="text-xs text-muted mt-1">
 						Leader replica <span class="font-mono">{shortReplica(snap.instanceId)}</span>
 						reports subscriptions per connection on that worker. V8 arena occupancy can drop
 						after garbage collection. The MEMORY signal measures distance to a memory limit.
@@ -201,7 +201,7 @@
 					(last {SPARK_WINDOW} readings)
 				</h2>
 				{#if history.length}
-					<p class="text-xs opacity-70" data-testid="spark-scale">{sparkMax.toFixed(0)} events/s</p>
+					<p class="text-xs text-muted" data-testid="spark-scale">{sparkMax.toFixed(0)} events/s</p>
 				{/if}
 				<div class="flex items-end h-16 gap-px" data-testid="sparkline">
 					{#each history as { at, rate }, i (at)}
@@ -212,11 +212,11 @@
 							style:opacity={0.5 + (i / Math.max(history.length, 1)) * 0.5}
 						></div>
 					{:else}
-						<div class="opacity-40 text-xs">Waiting for first tick...</div>
+						<div class="text-muted text-xs">Waiting for first tick...</div>
 					{/each}
 				</div>
 				{#if history.length}
-					<p class="flex justify-between gap-2 text-xs opacity-70" data-testid="spark-time">
+					<p class="flex justify-between gap-2 text-xs text-muted" data-testid="spark-time">
 						<span>0 events/s · {fmtTs(history[0].at)}</span><span>{fmtTs(history[history.length - 1].at)}</span>
 					</p>
 				{/if}
@@ -252,7 +252,7 @@
 			{#if lastError}
 				<p class="text-xs text-error" data-testid="load-error">{lastError}</p>
 			{/if}
-			<p class="text-xs opacity-60 mt-2">
+			<p class="text-xs text-muted mt-2">
 				Each button publishes N no-op events on
 				<code>demos:pressure:noise</code>. Small bursts (&le;200)
 				fire in one wire-batched call; larger bursts spread over
@@ -280,7 +280,7 @@
 			     phone viewports with no cue that it exists. -->
 			<ul class="text-xs font-mono space-y-1 overflow-x-auto" data-testid="shed-log">
 				{#if shedRows.length > 0}
-					<li class="grid grid-cols-[6rem_10rem_8rem_10rem_5rem] gap-3 items-center text-[10px] uppercase tracking-wide opacity-40">
+					<li class="grid grid-cols-[6rem_10rem_8rem_10rem_5rem] gap-3 items-center text-[10px] uppercase tracking-wide text-muted">
 						<span>time</span>
 						<span>handler</span>
 						<span>class</span>
@@ -290,20 +290,20 @@
 				{/if}
 				{#each shedRows as e (e.id)}
 					<li class="grid grid-cols-[6rem_10rem_8rem_10rem_5rem] gap-3 items-center" data-testid="shed-row">
-						<span class="opacity-60">{fmtTs(e.ts)}</span>
+						<span class="text-muted">{fmtTs(e.ts)}</span>
 						<span><span class="badge badge-xs">{e.handler}</span></span>
-						<span class="opacity-80">{e.class}</span>
+						<span class="text-muted">{e.class}</span>
 						<span><span class="badge badge-error badge-xs">{e.reason}</span></span>
 						<span><span class="badge badge-ghost badge-xs">{e.source}</span></span>
 					</li>
 				{:else}
-					<li class="text-base-content/70 text-center py-4">No shed decisions yet. Use Simulate shed to see an example.</li>
+					<li class="text-muted text-center py-4">No shed decisions yet. Use Simulate shed to see an example.</li>
 				{/each}
 			</ul>
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>live.admission</code> wired in <code>src/hooks.ws.js</code>
 			classifies <code>background</code> handlers as sheddable on

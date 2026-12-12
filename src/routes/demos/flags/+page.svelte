@@ -135,7 +135,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Feature flags: flip once, everywhere</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Two <code>live.flag</code> declarations on the server. The
 			operator card calls a <code>setFlag</code> RPC that validates
 			and runs <code>flag.set(value)</code>; the new value reaches
@@ -149,7 +149,7 @@
 	<section class="card bg-base-200" data-testid="fl-operator-card">
 		<div class="card-body py-3 space-y-3">
 			<h2 class="section-title card-title">You are the operator</h2>
-			<p class="text-xs opacity-70">Flag edits apply to all visitors. The scheduled demo reset restores the defaults.</p>
+			<p class="text-xs text-muted">Flag edits apply to all visitors. The scheduled demo reset restores the defaults.</p>
 
 			<div class="flex flex-wrap items-end gap-4">
 				<!-- Compact dress on fine pointers, 44px floor where taps land; the
@@ -166,7 +166,7 @@
 					<span class="text-sm">Promo banner</span>
 				</label>
 				<label class="flex flex-col gap-1 flex-1 min-w-[14rem]">
-					<span class="opacity-70 text-xs">Banner text (commits on blur / Enter)</span>
+					<span class="text-muted text-xs">Banner text (commits on blur / Enter)</span>
 					<input
 						class="input input-bordered input-sm pointer-coarse:min-h-11"
 						value={bannerDraft.text}
@@ -191,7 +191,7 @@
 					<span class="text-sm">Dark-launch: new checkout</span>
 				</label>
 				<label class="flex flex-col gap-1 flex-1 min-w-[14rem]">
-					<span class="opacity-70 text-xs">
+					<span class="text-muted text-xs">
 						Rollout: <span class="font-mono" data-testid="fl-rollout-value">{darkDraft.rolloutPct}%</span>
 					</span>
 					<!-- A finger cannot land a 1% stop on the track; steppers give exact-value control on coarse pointers. -->
@@ -228,7 +228,7 @@
 			</div>
 
 			{#if !ready}
-				<p class="text-xs opacity-40" data-testid="fl-loading">Loading flag values...</p>
+				<p class="text-xs text-muted" data-testid="fl-loading">Loading flag values...</p>
 			{/if}
 			{#if opError}
 				<div class="text-xs text-error" data-testid="fl-op-error">{opError}</div>
@@ -246,7 +246,7 @@
 		<div class="card-body py-3 space-y-3">
 			<h2 class="section-title card-title">You are the user</h2>
 			{#if $banner?.changedBy || $darkLaunch?.changedBy}
-				<p class="text-xs opacity-70" data-testid="flags-change-credit">
+				<p class="text-xs text-muted" data-testid="flags-change-credit">
 					{#if $banner?.changedBy}<span>Banner changed by {$banner.changedBy}.</span>{/if}
 					{#if $darkLaunch?.changedBy}<span>Rollout changed by {$darkLaunch.changedBy}.</span>{/if}
 				</p>
@@ -257,7 +257,7 @@
 					<span class="font-semibold">{$banner.text}</span>
 				</div>
 			{:else}
-				<div class="text-xs opacity-40 border border-dashed border-base-300 rounded p-2" data-testid="fl-promo-off">
+				<div class="text-xs text-muted border border-dashed border-base-300 rounded p-2" data-testid="fl-promo-off">
 					No promo running. Toggle the banner flag above.
 				</div>
 			{/if}
@@ -271,13 +271,13 @@
 				<div>
 					{#if showNewCheckout}
 						<div class="font-semibold text-primary">New checkout</div>
-						<div class="text-xs opacity-60">One-click flow, dark-launched to your cohort.</div>
+						<div class="text-xs text-muted">One-click flow, dark-launched to your cohort.</div>
 					{:else}
 						<div class="font-semibold">Old checkout</div>
-						<div class="text-xs opacity-60">The battle-tested three-step flow.</div>
+						<div class="text-xs text-muted">The battle-tested three-step flow.</div>
 					{/if}
 				</div>
-				<div class="text-right text-xs opacity-50">
+				<div class="text-right text-xs text-muted">
 					<div class="whitespace-nowrap">
 						your bucket: <span class="font-mono" data-testid="fl-bucket">{bucket ?? (visitor.temporary ? 'temporary session' : 'waiting for identity')}</span>
 						{#if bucket !== null} (of 0-99){/if}
@@ -285,7 +285,7 @@
 					<div class="whitespace-nowrap">rollout: <span class="font-mono" data-testid="fl-live-rollout">{$darkLaunch?.rolloutPct ?? 0}%</span> {$darkLaunch?.enabled ? '' : '(off)'}</div>
 				</div>
 			</div>
-			<p class="text-xs opacity-50">
+			<p class="text-xs text-muted">
 				Bucketing is client-side demo logic: a stable hash of your
 				identity id into 0-99, shown new when
 				<code>bucket &lt; rolloutPct</code>. The server-pushed part is
@@ -294,7 +294,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>banner = live.flag('demos:flags:banner', &#123; enabled, text &#125;)</code>
 			and <code>darkLaunch = live.flag('demos:flags:dark-launch', &#123; enabled, rolloutPct &#125;)</code>

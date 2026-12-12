@@ -207,7 +207,7 @@ test.describe('Stress Test', () => {
 		const canvasExists = await cursorCanvas.isVisible();
 		console.log(`Cursor canvas:     ${canvasExists ? 'visible' : 'not found'}`);
 
-		const presenceText = await page.locator('.text-xs.opacity-50').filter({ hasText: /^\d+ on this board$/ }).first().textContent().catch(() => 'N/A');
+		const presenceText = await page.getByTestId('board-presence-count').textContent().catch(() => 'N/A');
 		console.log(`Presence display:  ${presenceText}`);
 
 		// Let cursors fly for 10 seconds total

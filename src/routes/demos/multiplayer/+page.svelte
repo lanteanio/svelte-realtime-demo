@@ -238,7 +238,7 @@
 <div class="max-w-4xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Multiplayer lounge: one room, every surface</h1>
-		<p class="text-sm opacity-70 mt-1" data-testid="mp-intro">
+		<p class="text-sm text-muted mt-1" data-testid="mp-intro">
 			A single <code>live.multiplayer</code> export with
 			<code>cursors</code>, <code>typing</code>, <code>locks</code>, and
 			<code>reactions</code> enabled. Move your pointer - or drag a
@@ -249,7 +249,7 @@
 			every surface fan out.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Here as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -271,7 +271,7 @@
 					</li>
 				{/each}
 			</ul>
-			<p class="text-xs opacity-50" data-testid="mp-typing">
+			<p class="text-xs text-muted" data-testid="mp-typing">
 				{typingNames.length > 0 ? `${typingNames.join(', ')} ${typingNames.length === 1 ? 'is' : 'are'} typing...` : 'Nobody is typing.'}
 			</p>
 		</div>
@@ -312,14 +312,14 @@
 					</div>
 				{/each}
 				<p
-					class="absolute bottom-2 left-1/2 -translate-x-1/2 text-xs opacity-60 pointer-events-none whitespace-nowrap"
+					class="absolute bottom-2 left-1/2 -translate-x-1/2 text-xs text-muted pointer-events-none whitespace-nowrap"
 					data-testid="mp-canvas-hint"
 				>
 					Move your pointer - or drag a finger - here. Cursors are volatile sends, one per frame.
 				</p>
 			</div>
 			<div class="flex gap-2 items-center flex-wrap">
-				<span class="text-xs opacity-70">React - it lands on the canvas for everyone:</span>
+				<span class="text-xs text-muted">React - it lands on the canvas for everyone:</span>
 				{#each REACTIONS as r (r.token)}
 					<button
 						class="btn btn-outline btn-sm text-lg pointer-coarse:min-h-11 pointer-coarse:min-w-11"
@@ -338,14 +338,14 @@
 	<section class="card bg-base-200">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Shared headline (advisory lock on focus)</h2>
-			<p class="text-xs opacity-70" data-testid="mp-headline-live-label">Live value - what every visitor sees right now:</p>
+			<p class="text-xs text-muted" data-testid="mp-headline-live-label">Live value - what every visitor sees right now:</p>
 			<p class="text-lg font-semibold" data-testid="mp-headline-display">
 				{headline?.text ?? 'loading...'}
 			</p>
 			{#if headline?.by}
-				<p class="text-xs opacity-50">last set by {headline.by}</p>
+				<p class="text-xs text-muted">last set by {headline.by}</p>
 			{/if}
-			<label class="text-xs opacity-70" for="mp-headline-editor" data-testid="mp-headline-editor-label">
+			<label class="text-xs text-muted" for="mp-headline-editor" data-testid="mp-headline-editor-label">
 				Your editor - focus takes the advisory lock (80 chars max):
 			</label>
 			<form onsubmit={submitHeadline} class="flex gap-2 items-center">
@@ -373,7 +373,7 @@
 					{saving ? 'Saving...' : 'Set headline'}
 				</button>
 			</form>
-			<p class="text-xs opacity-60" data-testid="mp-lock-state">
+			<p class="text-xs text-muted" data-testid="mp-lock-state">
 				{#if lockHolder == null}
 					Lock free.
 				{:else if lockedByOther}
@@ -385,7 +385,7 @@
 			{#if typingNames.length > 0}
 				<!-- The roster's typing line sits a full viewport away on
 				     phones; the echo fires where the typing happens. -->
-				<p class="text-xs opacity-70" data-testid="mp-typing-inline">
+				<p class="text-xs text-muted" data-testid="mp-typing-inline">
 					{typingNames.join(', ')} {typingNames.length === 1 ? 'is' : 'are'} typing...
 				</p>
 			{/if}
@@ -400,7 +400,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>lounge = live.multiplayer(&#123; presence, cursors: true,
 			typing: true, locks: ['headline'], reactions: true, actions:

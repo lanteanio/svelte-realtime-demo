@@ -294,7 +294,7 @@
 <div class="max-w-6xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Collab editor: selections that survive edits</h1>
-		<p class="text-sm opacity-70 mt-1" data-testid="intro">
+		<p class="text-sm text-muted mt-1" data-testid="intro">
 			Both panels edit the <em>same</em> <code>live.doc</code> text; only the
 			selection layer differs. The <strong>Offset</strong> panel declares
 			<code>selections: 'offset'</code>: raw <code>&#123; start, end &#125;</code>
@@ -309,7 +309,7 @@
 			panel of the other tab.)
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Editing as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -317,7 +317,7 @@
 		{/if}
 	</header>
 
-	<ol class="text-sm opacity-80 list-decimal list-inside space-y-0.5" data-testid="collab-steps">
+	<ol class="text-sm text-muted list-decimal list-inside space-y-0.5" data-testid="collab-steps">
 		<li>Open this page in a second tab.</li>
 		<li>Here, select a word in <em>both</em> textareas - each panel publishes its own range.</li>
 		<li>
@@ -326,7 +326,7 @@
 		</li>
 	</ol>
 
-	<div class="flex items-center gap-3 text-xs opacity-60">
+	<div class="flex items-center gap-3 text-xs text-muted">
 		<span data-testid="collab-doc-length">{docLength} chars</span>
 		<span data-testid="collab-doc-synced">{doc.synced ? 'synced' : 'syncing...'}</span>
 		<button
@@ -358,7 +358,7 @@
 					bind:this={textareaRefs[mode]}
 					data-testid="{testPrefix}-textarea"
 				></textarea>
-				<div class="text-xs opacity-60">
+				<div class="text-xs text-muted">
 					{peers.size}
 					{peers.size === 1 ? 'other person' : 'others'} in this room
 				</div>
@@ -372,14 +372,14 @@
 							<div class="flex items-baseline gap-2 flex-wrap">
 								<span class="font-semibold" style:color={row.color}>{row.name}</span>
 								{#if row.local}<span class="badge badge-primary badge-xs">you</span>{/if}
-								<span class="font-mono opacity-60">[{row.start}, {row.end})</span>
+								<span class="font-mono text-muted">[{row.start}, {row.end})</span>
 								{#if row.published !== undefined && row.published !== row.snippet}
-									<span class="truncate opacity-70">selected "{clip(row.published)}"</span>
+									<span class="truncate text-muted">selected "{clip(row.published)}"</span>
 									<span class="text-warning font-medium" data-testid="{testPrefix}-selection-drift">
 										now covers "{clip(row.snippet)}"
 									</span>
 								{:else}
-									<span class="truncate opacity-70">"{clip(row.snippet)}"</span>
+									<span class="truncate text-muted">"{clip(row.snippet)}"</span>
 								{/if}
 							</div>
 							<div class="relative h-2 rounded bg-base-300 overflow-hidden">
@@ -390,7 +390,7 @@
 							</div>
 						</div>
 					{:else}
-						<p class="text-sm opacity-70" data-testid="{testPrefix}-selections-empty">
+						<p class="text-sm text-muted" data-testid="{testPrefix}-selections-empty">
 							Select text in the box above - or open a second tab and select there - and the
 							range lands here as a row.
 						</p>
@@ -405,7 +405,7 @@
 		{@render panel('crdt', 'CRDT selections (glued)', crdtView, 'collab-crdt', crdtRows, crdtPeers)}
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: one <code>live.doc</code> export both panels bind their
 			textarea to (<code>doc.text('body')</code>, persisted as a

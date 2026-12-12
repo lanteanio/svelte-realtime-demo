@@ -203,14 +203,14 @@
 		<div class="navbar-end flex items-center gap-1.5 sm:gap-3 shrink-0 w-auto grow-0 ms-auto">
 			<!-- Global online count (wide desktop only) -->
 			{#if typeof globalCount === 'number' && $onlineStatus === 'connected' && $status === 'open'}
-				<div class="hidden lg:flex items-center gap-1 text-xs opacity-50">
+				<div class="hidden lg:flex items-center gap-1 text-xs text-muted">
 					<Globe size={13} />
 					<span>{globalCount} online</span>
 				</div>
 			{:else if $status === 'open' && $onlineStatus === 'error'}
-				<span class="hidden lg:flex text-xs opacity-70" role="status">Presence unavailable</span>
+				<span class="hidden lg:flex text-xs text-muted" role="status">Presence unavailable</span>
 			{:else if $status === 'connecting' || $status === 'open'}
-				<span class="hidden lg:flex items-center gap-1 whitespace-nowrap text-xs opacity-70" role="status" data-testid="online-loading">
+				<span class="hidden lg:flex items-center gap-1 whitespace-nowrap text-xs text-muted" role="status" data-testid="online-loading">
 					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading presence...
 				</span>
 			{/if}
@@ -241,7 +241,7 @@
 
 				<!-- Note color picker (wide desktop only) -->
 				<div class="hidden lg:flex flex-col items-center gap-0.5" role="group" aria-label="Personal default note color">
-					<span class="text-xs font-semibold leading-none text-base-content/70">Default note color</span>
+					<span class="text-xs font-semibold leading-none text-muted">Default note color</span>
 					<div class="flex items-center gap-1">
 					{#each NOTE_COLORS as color}
 						<button
@@ -263,7 +263,7 @@
 						<span class="size-5 rounded-full border border-base-content/30" style:background={noteColor}></span>
 					</summary>
 					<ul class="dropdown-content z-50 grid grid-cols-3 gap-1 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
-						<li class="col-span-3 whitespace-nowrap px-1 text-xs text-base-content/70">Default note color</li>
+						<li class="col-span-3 whitespace-nowrap px-1 text-xs text-muted">Default note color</li>
 						{#each NOTE_COLORS as color}
 							<li>
 								<button

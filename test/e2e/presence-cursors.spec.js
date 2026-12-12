@@ -24,7 +24,7 @@ test.describe('Presence & Cursors', () => {
 		await page.waitForTimeout(2000);
 
 		// Board header should show "X online"
-		const presenceText = page.locator('.text-xs.opacity-50').filter({ hasText: /online/ });
+		const presenceText = page.locator('.navbar-end').getByText(/^\d+ online$/);
 		await expect(presenceText.first()).toBeVisible();
 
 		// Avatar group should have at least one avatar
@@ -56,7 +56,7 @@ test.describe('Presence & Cursors', () => {
 		await pageA.waitForTimeout(2000);
 
 		// Get initial count text
-		const presenceA = pageA.locator('.text-xs.opacity-50').filter({ hasText: /online/ }).first();
+		const presenceA = pageA.locator('.navbar-end').getByText(/^\d+ online$/).first();
 		const textBefore = await presenceA.textContent();
 		const countBefore = parseInt(textBefore);
 
@@ -168,7 +168,7 @@ test.describe('Presence & Cursors', () => {
 			// Wait for both participants to finish managed board participation so
 			// PresenceBar layout and boardTopic are settled before measuring reallocs.
 			for (const p of [pageA, pageB]) {
-				await expect(p.locator('.text-xs.opacity-50').filter({ hasText: /^2 on this board$/ })).toHaveCount(1, { timeout: 15_000 });
+				await expect(p.getByTestId('board-presence-count')).toHaveText('2 on this board', { timeout: 15_000 });
 			}
 
 			// Wait for CursorOverlay's first draw to size the canvas to the exact

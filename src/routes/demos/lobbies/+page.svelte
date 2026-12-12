@@ -180,7 +180,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Lobbies: browse, own, share</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			<code>live.room()</code> with <code>meta</code> +
 			<code>enumerable</code> gives every export a live lobby browser
 			(<code>lobby.rooms()</code>); <code>owner: true</code> tracks a host
@@ -253,7 +253,7 @@
 								{#if t.meta?.code}
 									<span class="badge badge-sm badge-outline font-mono" data-testid="lob-room-code">{t.meta.code}</span>
 								{/if}
-								<span class="opacity-60 text-xs ml-auto" data-testid="lob-room-count">{t.count}/{t.meta?.cap ?? '-'}</span>
+								<span class="text-muted text-xs ml-auto" data-testid="lob-room-count">{t.count}/{t.meta?.cap ?? '-'}</span>
 								<button
 									class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 									onclick={() => openTable(t.key)}
@@ -265,9 +265,9 @@
 							</li>
 						{:else}
 							{#if joinedId && !streamError}
-								<li class="opacity-60 text-xs py-2">Opening Table {joinedId}...</li>
+								<li class="text-muted text-xs py-2">Opening Table {joinedId}...</li>
 							{:else}
-								<li class="opacity-40 text-xs py-2">
+								<li class="text-muted text-xs py-2">
 									No active tables. A table exists while someone is in it -
 									open one above.
 								</li>
@@ -307,7 +307,7 @@
 							{streamError.code ?? 'ERROR'}: {streamError.message ?? ''}
 						</div>
 					{:else if !joinedReady}
-						<p class="text-sm opacity-70" role="status" data-testid="lob-joining">Joining table...</p>
+						<p class="text-sm text-muted" role="status" data-testid="lob-joining">Joining table...</p>
 					{:else}
 					<ul class="flex flex-wrap gap-1 text-xs" data-testid="lob-presence">
 						{#each presence as user (user.key)}
@@ -324,7 +324,7 @@
 								<span>{msg.text}</span>
 							</li>
 						{:else}
-							<li class="opacity-40 text-xs py-2">
+							<li class="text-muted text-xs py-2">
 								No messages yet. The feed is ephemeral by design - a
 								late joiner starts empty.
 							</li>
@@ -356,14 +356,14 @@
 						Close table (owner only)
 					</button>
 					{#if !isOwner}
-						<p class="text-xs opacity-60">
+						<p class="text-xs text-muted">
 							ownerOnly is enforced server-side - a forged close from a
 							non-owner gets a real FORBIDDEN, not a UI courtesy.
 						</p>
 					{/if}
 					{/if}
 				{:else}
-					<p class="opacity-40 text-sm my-auto text-center">
+					<p class="text-muted text-sm my-auto text-center">
 						Join a table to see its feed, presence, and owner role.
 					</p>
 				{/if}
@@ -371,7 +371,7 @@
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>lobby = live.room()</code> on
 			<code>demos:lobbies:&#123;id&#125;</code> with

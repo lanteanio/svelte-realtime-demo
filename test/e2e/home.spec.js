@@ -12,7 +12,7 @@ import {
 	navbarIdentity,
 	openHome
 } from './home-helpers.js'
-import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { expectReadableText, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
 
 test.describe('home + gallery', () => {
 	test('a hundred home cards share their countdown and board-count subscription', async ({ page }) => {
@@ -512,12 +512,10 @@ test.describe('home + gallery', () => {
 			await expect(heading).toBeVisible({ timeout: 15_000 })
 			const leadWord = (text) => text.trim().split(/[\s:]+/)[0].toLocaleLowerCase()
 			expect(leadWord(await activeLink.innerText()), `${slug} switcher/H1 naming`).toBe(leadWord(await heading.innerText()))
-			const explainer = page.locator('.demo-explainer, aside.text-xs.opacity-50.leading-relaxed')
+			const explainer = page.locator('.demo-explainer')
 			await expect(explainer).toHaveCount(1)
-			expect(await explainer.evaluate((element) => {
-				const style = getComputedStyle(element)
-				return { fontSize: style.fontSize, opacity: style.opacity }
-			})).toEqual({ fontSize: '14px', opacity: '0.7' })
+			await expect(explainer).toHaveCSS('font-size', '14px')
+			await expectReadableText(explainer)
 			await page.locator('.demos-home-link').click()
 			await page.waitForURL(/\/$/)
 		}

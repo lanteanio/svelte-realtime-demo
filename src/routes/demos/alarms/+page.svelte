@@ -123,7 +123,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Durable alarms: one-shot timers that survive restarts</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			One shared room, one pending alarm. <code>ctx.setAlarm(at)</code> arms it;
 			<code>onAlarm</code> runs at the deadline with a fresh server ctx even if every
 			tab is closed. The wow: schedule <strong>+2min</strong>, kill the worker (or
@@ -132,7 +132,7 @@
 			the precise timer and the leader's recovery poll fired it instead.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Scheduling as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -151,7 +151,7 @@
 				<button class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => handleSchedule(120)} disabled={busy} data-testid="al-schedule-120">+2min</button>
 				<form onsubmit={(e) => { e.preventDefault(); handleSchedule(Number(customSeconds)) }} class="flex gap-2 items-end">
 					<label class="flex flex-col gap-1 w-28">
-						<span class="opacity-70 text-xs">Custom (2-600s)</span>
+						<span class="text-muted text-xs">Custom (2-600s)</span>
 						<input
 							type="number"
 							class="input input-bordered input-sm pointer-coarse:min-h-11"
@@ -188,12 +188,12 @@
 						{remainingMs !== null ? fmtCountdown(remainingMs) : ''}
 					</span>
 				</p>
-				<p class="text-xs opacity-50">
+				<p class="text-xs text-muted">
 					Survives worker restarts: the durable row is in the Redis alarm store,
 					not in this process's memory.
 				</p>
 			{:else}
-				<p class="opacity-40 text-sm" data-testid="al-pending-empty">No alarm pending.</p>
+				<p class="text-muted text-sm" data-testid="al-pending-empty">No alarm pending.</p>
 			{/if}
 		</div>
 	</section>
@@ -205,13 +205,13 @@
 			     cannot split "( N ," into fragments or wrap them separately. -->
 			<h2 class="section-title card-title">Fired alarms <span class="font-normal">(<span data-testid="al-log-count">{entries.length}</span>, newest first)</span></h2>
 			{#if entries.length === 0}
-				<p class="opacity-40 text-sm" data-testid="al-log-empty">Nothing has fired yet. Schedule one above.</p>
+				<p class="text-muted text-sm" data-testid="al-log-empty">Nothing has fired yet. Schedule one above.</p>
 			{:else}
 				<ul class="space-y-1 text-xs font-mono" data-testid="al-log-rows">
 					{#each entries as r (r.id)}
 						<li class="flex items-center gap-2 flex-wrap" data-testid="al-log-row" data-at={r.at}>
-							<span class="opacity-50">deadline {fmtTime(r.at)}</span>
-							<span class="opacity-50">fired {fmtTime(r.firedAt)}</span>
+							<span class="text-muted">deadline {fmtTime(r.at)}</span>
+							<span class="text-muted">fired {fmtTime(r.firedAt)}</span>
 							<span class="badge badge-xs badge-ghost" data-testid="al-log-late">+{r.lateMs}ms late</span>
 							{#if r.recovered}
 								<span class="badge badge-xs badge-warning" data-testid="al-log-recovered">recovered</span>
@@ -225,7 +225,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>timers = live.stream(topic, loader, &#123; alarm: &#123; onAlarm &#125;, invalidateOn &#125;)</code>.
 			<code>ctx.setAlarm</code> is bound on the stream's ctx, so the loader is the room's

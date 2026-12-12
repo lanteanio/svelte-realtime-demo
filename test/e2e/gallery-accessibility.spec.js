@@ -1,6 +1,32 @@
 import { expect, test } from '@playwright/test'
 import { freshTableId, joinById } from './lobbies-helpers.js'
-import { contrastOfComputed, waitForWS } from './helpers.js'
+import { contrastOfComputed, expectReadableText, waitForWS } from './helpers.js'
+
+for (const theme of ['light', 'dark']) {
+	test('secondary text keeps its contrast in the ' + theme + ' theme', async ({ page }) => {
+		await page.setViewportSize({ width: 1280, height: 900 })
+		await page.addInitScript(value => localStorage.setItem('theme', value), theme)
+		await page.goto('/')
+		await waitForWS(page)
+		await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+		await expectReadableText(page.getByTestId('demos-filter-count'))
+		await expectReadableText(page.getByTestId('tile-desc').first())
+
+		await page.goto('/demos/todos-rollback')
+		await waitForWS(page)
+		await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+		await expectReadableText(page.getByTestId('demos-nav-group').first())
+		await expectReadableText(page.locator('label strong').filter({ hasText: 'Force fail' }))
+		await expectReadableText(page.getByTestId('tr-mechanism-note'))
+
+		await page.goto('/demos/kanban')
+		await waitForWS(page)
+		await expectReadableText(page.locator('header p').filter({ hasText: 'Editing as' }))
+		await page.goto('/demos/privacy')
+		await waitForWS(page)
+		await expectReadableText(page.locator('p').filter({ hasText: 'Submitting as' }))
+	})
+}
 
 test('a keyboard visitor can skip the navigation on the current demo', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 })

@@ -122,7 +122,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Deterministic chaos</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Seed + drop rate fully determines the decision sequence.
 			Same inputs, same green/red pattern. Use it in tests
 			(<code>createTestEnv(&#123; chaos: &#123; dropRate, seed &#125; &#125;)</code>) to
@@ -134,7 +134,7 @@
 		<div class="card-body py-3 space-y-3">
 			<div class="flex flex-wrap gap-3 items-end">
 				<label class="flex flex-col gap-1">
-					<span class="opacity-70 text-xs">Seed (whole number)</span>
+					<span class="text-muted text-xs">Seed (whole number)</span>
 					<!-- Compact dress on fine pointers, 44px floor where taps land.
 					     Every seed this page produces is a number, so ask for the
 					     digit keypad rather than the full alphabet. -->
@@ -147,7 +147,7 @@
 					/>
 				</label>
 				<label class="flex flex-col gap-1 flex-1 min-w-[12rem]">
-					<span class="opacity-70 text-xs">Drop rate ({(dropRate * 100).toFixed(0)}%)</span>
+					<span class="text-muted text-xs">Drop rate ({(dropRate * 100).toFixed(0)}%)</span>
 					<input
 						type="range"
 						class="range range-sm pointer-coarse:range-lg pointer-coarse:min-h-11"
@@ -168,7 +168,7 @@
 				{/if}
 			</div>
 			<div class="flex flex-wrap gap-2 text-xs">
-				<span class="opacity-60">Presets:</span>
+				<span class="text-muted">Presets:</span>
 				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(1234, 0.3)} disabled={running} data-testid="preset-1234">seed 1234, 30%</button>
 				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(7777, 0.5)} disabled={running} data-testid="preset-7777">seed 7777, 50%</button>
 				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(42, 0.1)} disabled={running} data-testid="preset-42">seed 42, 10%</button>
@@ -209,10 +209,10 @@
 			{#if previousRun}
 				<div class="space-y-1" data-testid="previous-run">
 					<div class="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs">
-						<span class="opacity-60" data-testid="previous-caption">
+						<span class="text-muted" data-testid="previous-caption">
 							Previous run - seed {previousRun.seed}, {(previousRun.dropRate * 100).toFixed(0)}% drop rate
 						</span>
-						<span class="font-mono opacity-60">{previousRun.cells.length} decisions, pinned</span>
+						<span class="font-mono text-muted">{previousRun.cells.length} decisions, pinned</span>
 					</div>
 					<div class="flex gap-px h-6 items-stretch" data-testid="previous-strip">
 						{@render decisionCells(previousRun.cells, 'prev-')}
@@ -222,8 +222,8 @@
 			<!-- Two whole blocks that wrap, not two columns that collide: at 320
 			     these used to interleave into a single garbled line. -->
 			<div class="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs">
-				<span class="opacity-60" data-testid="decisions-label">Decisions ({displayedDecisions.length} of {showOpeningDecisions ? 'first' : 'last'} {STRIP_SLOTS})</span>
-				<span class="font-mono opacity-60" data-testid="counters">
+				<span class="text-muted" data-testid="decisions-label">Decisions ({displayedDecisions.length} of {showOpeningDecisions ? 'first' : 'last'} {STRIP_SLOTS})</span>
+				<span class="font-mono text-muted" data-testid="counters">
 					{deliveredN}/{tickN} delivered ({(empiricalDrop * 100).toFixed(0)}% empirical drop)
 				</span>
 			</div>
@@ -231,13 +231,13 @@
 				{#if displayedDecisions.length}
 					{@render decisionCells(displayedDecisions, '')}
 				{:else}
-					<div class="text-xs opacity-40 self-center mx-auto">
+					<div class="text-xs text-muted self-center mx-auto">
 						{running ? 'Waiting for first tick...' : 'Click Start to begin.'}
 					</div>
 				{/if}
 			</div>
 			{#if previousRun && activeRun}
-				<p class="text-xs opacity-70" data-testid="compare-hint">
+				<p class="text-xs text-muted" data-testid="compare-hint">
 					{#if activeRun.seed === previousRun.seed && activeRun.dropRate === previousRun.dropRate}
 						Same seed and drop rate as the pinned run - the two rows should
 						paint identically, cell for cell.
@@ -251,7 +251,7 @@
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: per-user state holds <code>seed</code>,
 			<code>dropRate</code>, and a Mulberry32 PRNG seeded by it.

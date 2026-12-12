@@ -87,7 +87,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Multi-tenancy: isolated scratchpads</h1>
-		<p class="text-sm opacity-70 mt-1" data-testid="tn-lede">
+		<p class="text-sm text-muted mt-1" data-testid="tn-lede">
 			One scratchpad stream on one literal topic.
 			{#if activeTenant}
 				<b>{tenantLabel(activeTenant)}</b> is active. Its scratchpad lives under
@@ -107,7 +107,7 @@
 		<div class="card-body py-3 space-y-2">
 			<div class="flex flex-wrap items-center justify-between gap-4">
 				<div>
-					<div class="text-xs opacity-60">Active tenant (server-trusted, from <code>ctx.tenantId</code>)</div>
+					<div class="text-xs text-muted">Active tenant (server-trusted, from <code>ctx.tenantId</code>)</div>
 					<div class="mt-1">
 						{#if activeTenant}
 							<span class="badge badge-primary uppercase" data-testid="tn-active-tenant">{activeTenant}</span>
@@ -115,7 +115,7 @@
 							<span class="badge badge-ghost" data-testid="tn-active-tenant">none</span>
 						{/if}
 						{#if !visitor.confirmed}
-							<span class="text-xs opacity-40 ml-1" data-testid="tn-ws-pending">confirming over WS...</span>
+							<span class="text-xs text-muted ml-1" data-testid="tn-ws-pending">confirming over WS...</span>
 						{/if}
 					</div>
 				</div>
@@ -154,7 +154,7 @@
 					</button>
 				</div>
 			</div>
-			<p class="text-xs opacity-60">
+			<p class="text-xs text-muted">
 				Switching reloads the page: the tenant resolver runs once per
 				connection at WebSocket upgrade, never mid-connection.
 			</p>
@@ -176,7 +176,7 @@
 				<div class="text-xs text-error" data-testid="tn-switch-error">{switchError}</div>
 			{/if}
 			{#if visitor.temporary}
-				<p class="text-xs opacity-70">Switching tenants requires a saved visitor session.</p>
+				<p class="text-xs text-muted">Switching tenants requires a saved visitor session.</p>
 			{/if}
 		</div>
 	</div>
@@ -187,10 +187,10 @@
 			<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 				<h2 class="section-title card-title">
 					{activeTenant ? `${tenantLabel(activeTenant)} scratchpad` : 'Public scratchpad'}
-					<span class="text-xs opacity-50 font-normal">last 20 notes, live</span>
+					<span class="text-xs text-muted font-normal">last 20 notes, live</span>
 				</h2>
 				<div class="flex min-w-0 max-w-full items-center gap-1 text-xs" aria-label="Effective wire topic">
-					<span class="opacity-60 shrink-0">wire</span>
+					<span class="text-muted shrink-0">wire</span>
 					<code
 						class="badge badge-outline badge-sm h-auto max-w-full break-all py-1 font-mono"
 						title={effectivePadTopic}
@@ -230,19 +230,19 @@
 				<ul class="space-y-1 text-xs font-mono max-h-80 overflow-y-auto" data-testid="tn-notes-list">
 					{#each notes as note (note.id)}
 						<li class="flex gap-3" data-testid="tn-note-row">
-							<span class="opacity-50 shrink-0">{fmtTs(note.ts)}</span>
-							<span class="opacity-50 shrink-0">{note.author}</span>
+							<span class="text-muted shrink-0">{fmtTs(note.ts)}</span>
+							<span class="text-muted shrink-0">{note.author}</span>
 							<span class="flex-1">{note.text}</span>
 						</li>
 					{:else}
-						<li class="opacity-60 text-center py-4" data-testid="tn-notes-empty">No notes in this scope yet.</li>
+						<li class="text-muted text-center py-4" data-testid="tn-notes-empty">No notes in this scope yet.</li>
 					{/each}
 				</ul>
 			{/if}
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>realtime(&#123; tenant: (user) =&gt; user?.tenant ?? null &#125;)</code>
 			in <code>src/hooks.ws.js</code> derives a server-trusted

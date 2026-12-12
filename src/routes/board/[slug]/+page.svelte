@@ -580,7 +580,7 @@
 	>
 		<PresenceBar topic={boardTopic} />
 	</BoardHeader>
-	<p class="px-3 py-1 text-xs opacity-70" data-testid="board-undo-help">
+	<p class="px-3 py-1 text-xs text-muted" data-testid="board-undo-help">
 		Undo your note deletions for 30 seconds, including after reloading (Ctrl/Cmd+Z outside text fields).
 		Creating, editing, moving and arranging notes are not undone. No redo.
 	</p>

@@ -143,7 +143,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Offline queue: post now, sync later</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			A guestbook whose posts survive losing the network. With
 			<code>offline: &#123; queue: true, persist: true &#125;</code>,
 			an entry posted while disconnected queues in IndexedDB, survives
@@ -151,14 +151,14 @@
 			queue synthesizes an idempotency key per mutation and the
 			server's <code>live.idempotent</code> wrapper dedups the replay.
 		</p>
-		<p class="text-sm opacity-70 mt-2">
+		<p class="text-sm text-muted mt-2">
 			Try it right here: hit <strong>Go offline</strong>, sign the
 			guestbook a few times (each post queues instead of sending), then
 			<strong>Reconnect</strong> and watch the queue replay every entry
 			exactly once. No DevTools needed.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Posting as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -181,7 +181,7 @@
 						replaying...
 					</span>
 				{/if}
-				<span class="opacity-60">
+				<span class="text-muted">
 					checkpoint: seq
 					<span class="font-mono" data-testid="off-checkpoint-seq">{checkpoint.lastUploadedSeq}</span>
 					<span data-testid="off-checkpoint-gloss">(last post the queue uploaded)</span>
@@ -230,7 +230,7 @@
 				/>
 				<button type="submit" class="btn btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={!draft.trim()} data-testid="off-post-button">Post</button>
 			</form>
-			<p class="text-xs opacity-60" data-testid="off-composer-note">
+			<p class="text-xs text-muted" data-testid="off-composer-note">
 				{#if connection === 'simulated'}
 					Posts queue in this tab. Choose Reconnect to send them.
 				{:else if connection === 'online'}
@@ -260,27 +260,27 @@
 				     asking "did this text land exactly once" must not be able to
 				     satisfy itself with a local echo that has not landed at all. -->
 				{#each queued as q (q.token)}
-					<li class="flex items-baseline gap-2 opacity-60" data-queued data-testid="off-queued-row">
-						<span class="opacity-50 text-xs font-mono w-20 shrink-0" data-composed-at={q.at}>{timeOf(q.at)}</span>
+					<li class="flex items-baseline gap-2 text-muted" data-queued data-testid="off-queued-row">
+						<span class="text-muted text-xs font-mono w-20 shrink-0" data-composed-at={q.at}>{timeOf(q.at)}</span>
 						<span class="badge badge-warning badge-xs shrink-0">queued</span>
 						<span class="flex-1 break-words min-w-0">{q.text}</span>
 					</li>
 				{/each}
 				{#each entries as entry (entry.id)}
 					<li class="flex items-baseline gap-2" data-entry data-testid="off-entry-{entry.id}">
-						<span class="opacity-50 text-xs font-mono w-20 shrink-0" data-composed-at={entry.composedAt ?? entry.at}>{timeOf(entry.composedAt ?? entry.at)}</span>
+						<span class="text-muted text-xs font-mono w-20 shrink-0" data-composed-at={entry.composedAt ?? entry.at}>{timeOf(entry.composedAt ?? entry.at)}</span>
 						<span class="font-semibold shrink-0">{entry.by}</span>
 						<span class="flex-1 break-words min-w-0">{entry.text}</span>
 					</li>
 				{/each}
 				{#if entries.length === 0 && queued.length === 0}
-					<li class="opacity-40 text-center py-6">No entries yet. Sign above - even offline.</li>
+					<li class="text-muted text-center py-6">No entries yet. Sign above - even offline.</li>
 				{/if}
 			</ul>
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Client: <code>configure(&#123; offline: &#123; queue: true, persist: true,
 			persistKey &#125; &#125;)</code> queues RPCs while disconnected and

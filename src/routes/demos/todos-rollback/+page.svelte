@@ -144,7 +144,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Optimistic mutate with rollback</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Each add, toggle, and remove applies optimistically and rolls
 			back independently when the server says no. Flip
 			<code>Force fail</code> on, then "Spam x5": five placeholders
@@ -163,7 +163,7 @@
 				/>
 				<!-- daisyUI 5 .label sets white-space: nowrap; without the
 				     override this caption clips mid-word below 640px. -->
-				<span class="opacity-70 whitespace-normal">
+				<span class="text-muted whitespace-normal">
 					<strong>Force fail</strong> - when on, every mutate
 					rejects with <code>LiveError('FORCED')</code>.
 				</span>
@@ -237,7 +237,7 @@
 								data-testid="todo-toggle-{todo.id}"
 							/>
 						</label>
-						<span class:line-through={todo.done} class:opacity-60={todo.done} class="flex-1">
+						<span class:line-through={todo.done} class:text-muted={todo.done} class="flex-1">
 							{todo.text}
 						</span>
 						<button
@@ -250,13 +250,13 @@
 						</button>
 					</li>
 				{:else}
-					<li class="opacity-40 text-center py-6">No todos yet. Add one above.</li>
+					<li class="text-muted text-center py-6">No todos yet. Add one above.</li>
 				{/each}
 			</ul>
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2" data-testid="tr-mechanism-note">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2" data-testid="tr-mechanism-note">
 		<p>
 			Server: each handler is plain <code>live(async (ctx, args) =&gt; ...)</code>.
 			With <code>forceFail</code> in the args, the handler waits {FORCED_FAIL_DELAY_MS}ms and

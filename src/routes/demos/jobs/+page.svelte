@@ -237,7 +237,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Jobs: durable task runner with fence + retry + force-takeover</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Postgres-backed task framework via <code>createTaskRunner</code>. Per-attempt fence in
 			Postgres + an optional Redis mirror via <code>createRedisFence</code>.
 			<code>live.cron</code> runs a 1Hz refresh tick that
@@ -249,14 +249,14 @@
 		<div class="alert alert-warning" data-testid="jobs-stopped">
 			<div>
 				<h2 class="section-title">Jobs unavailable</h2>
-				<p class="text-xs opacity-80" data-testid="jobs-stopped-reason">{stoppedReason}</p>
+				<p class="text-xs" data-testid="jobs-stopped-reason">{stoppedReason}</p>
 			</div>
 		</div>
 	{:else if !available}
 		<div class="alert alert-warning" data-testid="jobs-unavailable">
 			<div>
 				<h2 class="section-title">Postgres required</h2>
-				<p class="text-xs opacity-80">
+				<p class="text-xs">
 					This demo needs <code>DATABASE_URL</code> wired to a running Postgres instance.
 					The repo's <code>.env</code> points at <code>localhost:5434</code>; make sure the
 					<code>srdemo-pg</code> container is up (<code>docker start srdemo-pg</code>).
@@ -267,27 +267,27 @@
 		<div class="card bg-base-200" data-testid="jobs-stats-strip">
 			<div class="card-body py-3 grid grid-cols-2 @2xl:grid-cols-3 @3xl:grid-cols-5 gap-3 text-sm">
 				<div>
-					<div class="text-xs opacity-60">Pending</div>
+					<div class="text-xs text-muted">Pending</div>
 					<div class="font-mono text-lg" data-testid="stat-pending">{lastTickAt ? stats.pending : '-'}</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Running</div>
+					<div class="text-xs text-muted">Running</div>
 					<div class="font-mono text-lg" data-testid="stat-running">{lastTickAt ? stats.running : '-'}</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Committed</div>
+					<div class="text-xs text-muted">Committed</div>
 					<div class="font-mono text-lg" data-testid="stat-committed">{lastTickAt ? stats.committed : '-'}</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Failed</div>
+					<div class="text-xs text-muted">Failed</div>
 					<div class="font-mono text-lg" data-testid="stat-failed">{lastTickAt ? stats.failed : '-'}</div>
 				</div>
 				<div>
-					<div class="text-xs opacity-60">Total</div>
+					<div class="text-xs text-muted">Total</div>
 					<div class="font-mono text-lg" data-testid="stat-total">{lastTickAt ? stats.total : '-'}</div>
 				</div>
 				<!-- Liveness at a glance, even with every counter at zero. -->
-				<div class="col-span-full text-right text-xs opacity-70" data-testid="jobs-last-tick">
+				<div class="col-span-full text-right text-xs text-muted" data-testid="jobs-last-tick">
 					{#if lastTickAt}
 						last tick {fmtTime(lastTickAt)}
 					{:else}
@@ -302,7 +302,7 @@
 				<h2 class="section-title card-title">Enqueue simulate-work</h2>
 				<div class="flex flex-wrap gap-3 items-end">
 					<label class="flex flex-col gap-1 flex-1 min-w-[10rem]">
-						<span class="opacity-70 text-xs">Duration ({durationSec.toFixed(1)}s)</span>
+						<span class="text-muted text-xs">Duration ({durationSec.toFixed(1)}s)</span>
 						<input
 							type="range"
 							class="range range-sm pointer-coarse:range-lg pointer-coarse:min-h-11"
@@ -310,13 +310,13 @@
 							disabled={busy || Boolean(submission && !submission.receipt)} bind:value={durationSec}
 							data-testid="jobs-duration-input"
 						/>
-						<div class="flex justify-between text-[10px] opacity-60">
+						<div class="flex justify-between text-[10px] text-muted">
 							<span>0.4s</span>
 							<span>15s</span>
 						</div>
 					</label>
 					<label class="flex flex-col gap-1 min-w-[12rem]">
-						<span class="opacity-70 text-xs">Mode</span>
+						<span class="text-muted text-xs">Mode</span>
 						<select class="select select-sm select-bordered" disabled={busy || Boolean(submission && !submission.receipt)} bind:value={mode} data-testid="jobs-mode-input">
 							{#each modes as m (m)}
 								<option value={m}>{m}</option>
@@ -332,7 +332,7 @@
 						{busy ? 'Working...' : submission && !submission.receipt ? 'Retry same submission' : 'Enqueue'}
 					</button>
 				</div>
-				<p class="text-xs opacity-60">
+				<p class="text-xs text-muted">
 				Fence mirror in Redis: <span data-testid="fence-status">{fenceEnabled === null ? 'checking' : fenceEnabled ? 'enabled' : 'not configured'}</span>.
 					Retry policy: 3 attempts with linear backoff (250ms x attempt).
 				</p>
@@ -377,7 +377,7 @@
 				{#if !listLoaded}
 					<p class="text-sm" role="status">Loading recent tasks...</p>
 				{:else if list.length === 0}
-					<p class="text-base-content/70 text-xs" data-testid="jobs-list-empty">
+					<p class="text-muted text-xs" data-testid="jobs-list-empty">
 						No tasks yet. Enqueue one above - try a 10s duration so you have
 						time to press Force takeover while it runs.
 					</p>
@@ -392,14 +392,14 @@
 								<span class="badge badge-sm {statusColor(job.status)}" data-testid="jobs-row-status">{job.status}</span>
 								<div class="flex-1 min-w-0">
 									<div class="text-xs flex items-baseline gap-2 flex-wrap">
-										<span class="font-mono opacity-50 text-[10px] truncate">{job.id.slice(0, 8)}</span>
-										<span class="opacity-80">{summarizeInput(job.input)}</span>
+										<span class="font-mono text-muted text-[10px] truncate">{job.id.slice(0, 8)}</span>
+										<span class="text-muted">{summarizeInput(job.input)}</span>
 										<!-- The attempt counter is signal, not chrome. -->
 										<span class="text-xs">attempt {job.attempts}</span>
-										<span class="opacity-40 text-[10px] ml-auto">{fmtTime(job.updatedAt)}</span>
+										<span class="text-muted text-[10px] ml-auto">{fmtTime(job.updatedAt)}</span>
 									</div>
 									{#if job.status === 'committed' && job.result}
-										<div class="text-[11px] opacity-60 mt-0.5" data-testid="jobs-row-result">
+										<div class="text-[11px] text-muted mt-0.5" data-testid="jobs-row-result">
 											ok in {((job.result.finishedAt ?? 0) - (job.createdAt ?? 0))}ms (attempt {job.result.attempt})
 										</div>
 									{/if}
@@ -430,7 +430,7 @@
 			</div>
 		</div>
 
-		<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+		<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 			<p>
 				The page subscribes to <code>demos:jobs:list</code> (the row list, capped at 30) and
 				<code>demos:jobs:stats</code> (status counts). Both publish via <code>merge: 'set'</code> -

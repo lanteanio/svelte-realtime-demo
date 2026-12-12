@@ -160,7 +160,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Pagination: cursor-based load-more</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			A log feed with {state.totalAtBoot} entries served in pages of
 			{state.pageSize}. The server's loader returns
 			<code>&#123; data, hasMore, cursor &#125;</code>; the framework
@@ -174,7 +174,7 @@
 			every viewer's list.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Reading as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -189,7 +189,7 @@
 			<h2 class="section-title card-title">Append a new entry (lands at the bottom of the visible list)</h2>
 			<form onsubmit={(e) => { e.preventDefault(); handleAppend() }} class="flex flex-wrap gap-2 items-end">
 				<label class="flex flex-col gap-1 flex-1 min-w-[8rem]">
-					<span class="opacity-70 text-xs">Severity</span>
+					<span class="text-muted text-xs">Severity</span>
 					<select class="select select-bordered select-sm" bind:value={appendSeverity} disabled={appending} data-testid="append-severity">
 						{#each state.severities as s (s)}
 							<option value={s}>{s}</option>
@@ -197,7 +197,7 @@
 					</select>
 				</label>
 				<label class="flex flex-col gap-1 flex-1 min-w-[14rem]">
-					<span class="opacity-70 text-xs">Message</span>
+					<span class="text-muted text-xs">Message</span>
 					<input class="input input-bordered input-sm" bind:value={appendMessage} maxlength="200" disabled={appending} data-testid="append-message" />
 				</label>
 				<button type="submit" class="btn btn-sm btn-primary" disabled={appending} data-testid="append-submit">
@@ -212,7 +212,7 @@
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Entries <span class="font-normal">(<span data-testid="entries-count">{entries.length}</span>)</span></h2>
 			{#if entries.length === 0}
-				<p class="opacity-40 text-sm" data-testid="entries-empty">loading...</p>
+				<p class="text-muted text-sm" data-testid="entries-empty">loading...</p>
 			{:else}
 				<!-- Each load merges 25 rows ABOVE the button, which used to push
 				     it about a full viewport down the page: exhausting the log
@@ -238,8 +238,8 @@
 							data-entry-id={e.id}
 							data-seq={e.seq}
 						>
-							<span class="opacity-50 w-20" title={new Date(e.ts).toLocaleString()} data-testid="entry-time">{timeOf(e.ts)}</span>
-							<span class="opacity-50 w-12 text-right">#{e.seq}</span>
+							<span class="text-muted w-20" title={new Date(e.ts).toLocaleString()} data-testid="entry-time">{timeOf(e.ts)}</span>
+							<span class="text-muted w-12 text-right">#{e.seq}</span>
 							<span class="badge badge-xs {severityClass(e.severity)}" data-testid="entry-severity">{e.severity}</span>
 							<span class="flex-1 min-w-40 truncate" data-testid="entry-message">{e.message}</span>
 						</li>
@@ -259,10 +259,10 @@
 				>
 					{loading ? 'Loading...' : (hasMore === false ? 'No more entries' : `Load more (next ${state.pageSize})`)}
 				</button>
-				<span class="text-xs opacity-60 font-mono" data-testid="has-more-state">
+				<span class="text-xs text-muted font-mono" data-testid="has-more-state">
 					hasMore: {hasMore === null ? 'waiting for the first page' : String(hasMore)}
 				</span>
-				<span class="text-xs opacity-60 font-mono" data-testid="cursor-state">
+				<span class="text-xs text-muted font-mono" data-testid="cursor-state">
 					next cursor: {hasMore === null ? 'waiting for the first page' : JSON.stringify(cursor)}
 				</span>
 				{#if lastError}
@@ -272,7 +272,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>logFeed = live.stream(topic, async (ctx) =&gt; &#123; ... return &#123; data, hasMore, cursor &#125; &#125;, &#123; merge: 'crud', key: 'id' &#125;)</code>.
 			The loader reads <code>ctx.cursor</code> (null on initial

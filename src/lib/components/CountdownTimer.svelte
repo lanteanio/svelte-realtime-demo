@@ -3,7 +3,7 @@
 
 	Uses DaisyUI's countdown component for the animated digit transition.
 	Updates every second. Changes color as the deadline approaches:
-	- > 10 min: neutral (text-base-content/50)
+	- > 10 min: muted
 	- 5-10 min: warning
 	- < 5 min: error (pulses)
 -->
@@ -28,14 +28,11 @@
 	const minutes = $derived(Math.floor(remaining / 60000))
 	const seconds = $derived(Math.floor((remaining % 60000) / 1000))
 
-	// The resting tint is a theme token at an opacity that clears the
-	// contrast floor in BOTH themes; at /50 the digits disappeared into
-	// the card background in dark.
 	const urgency = $derived(
 		remaining === 0 ? 'text-error' :
 		minutes < 5 ? 'text-error animate-pulse' :
 		minutes < 10 ? 'text-warning' :
-		'text-base-content/70'
+		'text-muted'
 	)
 </script>
 

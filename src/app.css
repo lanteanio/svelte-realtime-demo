@@ -3,6 +3,17 @@
 	themes: light --default, dark;
 }
 
+/* Mix opaque theme colours so a muted caption inside another muted
+ * element keeps the same contrast. Use the surface's own foreground
+ * instead on coloured buttons and alerts. */
+:root, [data-theme] {
+	--muted-text: color-mix(in oklch, var(--color-base-content) 75%, var(--color-base-100));
+}
+
+.text-muted {
+	color: var(--muted-text);
+}
+
 /* Page, section and subsection titles share one scale across the landing
  * page, demos and board. Text and badges within a title keep their own styles.
  * Unlayered on purpose so component utilities cannot silently replace the scale. */

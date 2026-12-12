@@ -21,7 +21,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Chat rooms</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Pick a room. <code>live.room()</code> bundles the message
 			stream and the user-presence list into one declaration.
 			<code>live.idempotent</code> wraps the send RPC so a retry
@@ -47,7 +47,7 @@
 					<div class="card-body flex-row items-center gap-3">
 						<div class="min-w-0">
 							<div class="font-semibold">{room.label}</div>
-							<div class="text-xs opacity-60">{room.desc}</div>
+							<div class="text-xs text-muted">{room.desc}</div>
 							<div class="text-xs" data-testid="room-count-{room.id}">{count} in the room</div>
 						</div>
 						<span class="ml-auto text-lg opacity-50" aria-hidden="true" data-testid="room-enter-{room.id}">&rarr;</span>
@@ -57,7 +57,7 @@
 		{/each}
 	</ul>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>chat = live.room(&#123; topic, init, presence
 			&#125;)</code> - one declaration bundles the durable message

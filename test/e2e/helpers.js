@@ -239,6 +239,37 @@ export function luminanceOfComputed(value) {
 	return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 }
 
+// For text on solid surfaces, composite CSS colours and translucent
+// backgrounds in the browser so daisyUI's colour space and alpha count.
+export async function expectReadableText(locator) {
+	await expect(locator).toBeVisible();
+	const { foreground, background, opacity } = await locator.evaluate(el => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 2;
+		canvas.height = 1;
+		const ctx = canvas.getContext('2d');
+		const layers = [];
+		let opacity = 1;
+		for (let node = el; node; node = node.parentElement) {
+			const style = getComputedStyle(node);
+			layers.push(style.backgroundColor);
+			opacity *= Number(style.opacity);
+		}
+		for (const color of ['white', ...layers.reverse()]) {
+			ctx.fillStyle = color;
+			ctx.fillRect(0, 0, 2, 1);
+		}
+		ctx.fillStyle = getComputedStyle(el).color;
+		ctx.fillRect(0, 0, 1, 1);
+		const pixels = ctx.getImageData(0, 0, 2, 1).data;
+		const rgb = offset => 'rgb(' + pixels.slice(offset, offset + 3).join(', ') + ')';
+		return { foreground: rgb(0), background: rgb(4), opacity };
+	});
+	expect(opacity, String(locator)).toBe(1);
+	expect(contrastOfComputed(foreground, background), String(locator) + ' ' + foreground + ' on ' + background)
+		.toBeGreaterThanOrEqual(4.5);
+}
+
 export function contrastOfComputed(a, b) {
 	const la = luminanceOfComputed(a);
 	const lb = luminanceOfComputed(b);

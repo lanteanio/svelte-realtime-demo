@@ -120,7 +120,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Reconnect-resume with no flicker</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Server ticks every second. Press <strong>Drop the
 			connection</strong> - it severs the WebSocket for {DROP_SECONDS}
 			seconds right here in the page (your browser's offline toggle
@@ -132,16 +132,16 @@
 
 	<div class="card bg-base-200 shadow">
 		<div class="card-body items-center text-center py-10">
-			<div class="text-sm opacity-60">Server tick count</div>
+			<div class="text-sm text-muted">Server tick count</div>
 			<div
 				class="text-7xl font-bold tabular-nums"
-				class:opacity-50={$status !== 'open'}
+				class:text-muted={$status !== 'open'}
 				data-testid="counter"
 				data-hydrated={hydrated}
 			>
 				{$count ?? '...'}
 			</div>
-			<div class="text-xs opacity-60 mt-2">
+			<div class="text-xs text-muted mt-2">
 				WebSocket: <span class="badge badge-xs font-mono {statusBadge($status)}" data-testid="ws-status">{$status}</span>
 			</div>
 			{#if $status !== 'open'}
@@ -164,7 +164,7 @@
 			</button>
 			<button class="btn btn-outline btn-error btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={handleReset} data-testid="reset-button">Reset counter + ledger</button>
 		</div>
-		<p class="text-xs opacity-70 text-center" data-testid="reset-shared-note">
+		<p class="text-xs text-muted text-center" data-testid="reset-shared-note">
 			One counter for everyone: Reset affects every connected visitor.
 		</p>
 	</div>
@@ -172,14 +172,14 @@
 	<div class="card bg-base-100 border border-base-300">
 		<div class="card-body py-4">
 			<h2 class="section-title card-title">Event ledger (newest first)</h2>
-			<p class="text-xs opacity-60">
+			<p class="text-xs text-muted">
 				Each row shows the counter value the browser received. After a gap, the badge names the intervening
 				ticks between the prior value and the received value. Timestamps show when each row arrived.
 			</p>
 			<ul class="text-xs space-y-1 font-mono mt-2 max-h-72 overflow-y-auto" data-testid="ledger">
 				{#each ledger as entry (entry.id)}
 					<li class="flex flex-wrap justify-between gap-x-3 gap-y-1 items-center" data-testid="ledger-row" data-value={entry.value}>
-						<span class="opacity-60">{timeFmt.format(entry.ts)}</span>
+						<span class="text-muted">{timeFmt.format(entry.ts)}</span>
 						{#if entry.gap > 0}
 							<span class="badge badge-warning badge-xs" data-testid="gap-badge" data-gap-size={entry.gap}>
 								{#if entry.gap === 1}Skipped tick {entry.value - 1}{:else}Skipped ticks {entry.value - entry.gap} to {entry.value - 1}{/if}
@@ -189,13 +189,13 @@
 					</li>
 				{/each}
 				{#if ledger.length === 0}
-					<li class="opacity-40 text-center py-2">Waiting for first tick...</li>
+					<li class="text-muted text-center py-2">Waiting for first tick...</li>
 				{/if}
 			</ul>
 		</div>
 	</div>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>setInterval</code> publishes once per second on
 			<code>demos:counter:tick</code>. The publish is captured in the

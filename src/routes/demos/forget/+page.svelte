@@ -172,7 +172,7 @@
 <div class="max-w-3xl mx-auto p-8 space-y-4">
 	<header>
 		<h1 class="page-title mt-2">Right to erasure: <code>live.forget</code></h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			One server call per tenant scope purges what the framework stores about a
 			user - push registry and sessions, presence rosters, rate-limit buckets,
 			idempotency cached results, dead-letter entries - resets aggregates under
@@ -182,7 +182,7 @@
 			never a wire-supplied id).
 		</p>
 		{#if me && identityChanged}
-			<p class="text-xs opacity-50 mt-1" data-testid="fg-identity-earlier">
+			<p class="text-xs text-muted mt-1" data-testid="fg-identity-earlier">
 				This tab opened as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -190,7 +190,7 @@
 				- its connection now belongs to a different visitor, so this page no longer writes, counts or erases anything.
 			</p>
 		{:else if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				You are
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -201,7 +201,7 @@
 			<p role="alert" class="text-sm text-error">{subjectError}</p>
 			<button class="btn btn-sm pointer-coarse:min-h-11" onclick={identify}>Retry connection</button>
 		{:else}
-			<p role="status" class="text-sm opacity-70">Confirming the connected visitor...</p>
+			<p role="status" class="text-sm text-muted">Confirming the connected visitor...</p>
 		{/if}
 	</header>
 
@@ -209,7 +209,7 @@
 	<section class="card bg-base-200" data-testid="fg-traces-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">1. Leave traces</h2>
-			<p class="text-xs opacity-60">
+			<p class="text-xs text-muted">
 				Writes three entries to an app-owned Redis log keyed by your user id (one
 				log per identity, whatever tenant your session carries). The log can hold up to 96 rows or 8 KiB
 				for one hour from its first entry. Visitors who share a network address also share an allowance for new logs.
@@ -231,8 +231,8 @@
 				>
 					<li data-testid="fg-traces-applog">app log: +{traces.added} entries ({traces.total} total for you)</li>
 					<li data-testid="fg-traces-draft">idempotency cache: draft result cached{traces.draftSavedAt ? ` at ${new Date(traces.draftSavedAt).toLocaleTimeString()}` : ''}</li>
-					<li class="opacity-60">presence roster: live entry (from this connection)</li>
-					<li class="opacity-60">push registry: live registration (from the layout)</li>
+					<li class="text-muted">presence roster: live entry (from this connection)</li>
+					<li class="text-muted">push registry: live registration (from the layout)</li>
 				</ul>
 			{/if}
 			{#if lastError && errorStep === 'traces'}
@@ -246,7 +246,7 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="fg-audit-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">2. Audit (app-side)</h2>
-			<p class="text-xs opacity-60">
+			<p class="text-xs text-muted">
 				The app can only count its own storage: your log's total, from every
 				tenant your session has carried. Framework-internal surfaces are not
 				enumerable from app code - the authoritative audit is the surfaces map
@@ -273,13 +273,13 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="fg-forget-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">3. Forget me</h2>
-			<p class="text-sm opacity-70" data-testid="fg-consequence">
+			<p class="text-sm text-muted" data-testid="fg-consequence">
 				With a session cookie, Forget me revokes this identity's session and asks every replica to close its tabs.
 				Without a cookie, only this connection belongs to the identity shown above.
 				In both cases, erasure covers all three scopes (no tenant, Acme and Globex).
 				After the server confirms erasure, this tab asks the browser to clear any matching session cookie.
 			</p>
-			<ul class="text-xs opacity-70 list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
+			<ul class="text-xs text-muted list-disc pl-5 space-y-0.5" data-testid="fg-erased-list">
 				<li>your trace log from step 1</li>
 				<li>your entry in the privacy demo's round of contributors</li>
 				<li>your flash-sale coupon holder record and active auction seller index</li>
@@ -294,7 +294,7 @@
 				<li>the privacy demo's mood totals on the replica that runs the erasure</li>
 			</ul>
 			<details class="text-xs" data-testid="fg-kept">
-				<summary class="cursor-pointer opacity-70">What stays, and for how long</summary>
+				<summary class="cursor-pointer text-muted">What stays, and for how long</summary>
 				<table class="table table-xs mt-1">
 					<thead>
 						<tr><th>what</th><th>holds</th><th>kept</th></tr>
@@ -305,7 +305,7 @@
 						{/each}
 					</tbody>
 				</table>
-				<p class="opacity-60 mt-1">
+				<p class="text-muted mt-1">
 					Shared lists carry your name or id without an index by id, so the
 					erasure cannot find your rows without scanning every list.
 				</p>
@@ -340,7 +340,7 @@
 							<li data-testid="fg-scope-row" data-tenant={scope.tenantId ?? ''}>{scopeLabel(scope.tenantId)}: {scope.rowsAffected} rows</li>
 						{/each}
 					</ul>
-					<p class="text-xs opacity-60">
+					<p class="text-xs text-muted">
 						The framework rows are the sum over the three scopes; each scope's call
 						resolved only after the durable store confirmed. The audit lists the rows removed for this visitor.
 						Shared network allowances follow their normal retention windows.
@@ -380,7 +380,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>await live.forget(ctx.user.id, &#123; tenantId, scope: 'worker', aggregateErasure, onForget &#125;)</code>
 			once for each scope a session can carry, inside a plain <code>live()</code> RPC, on the

@@ -259,7 +259,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<!-- On mobile, controls are always visible (no hover on touch devices) -->
 	<div class="flex shrink-0 items-center gap-1 px-2 py-1" onpointerdown={stopDrag}>
-		<span class="mr-auto min-w-0 truncate text-xs opacity-60">{note.creator_name}</span>
+		<span class="mr-auto min-w-0 truncate text-xs">{note.creator_name}</span>
 		<!-- Compact on fine pointers, 44px where taps land; the color popover trades its row for a grid on coarse pointers so full-size dots still fit the note. -->
 		<button
 			type="button"

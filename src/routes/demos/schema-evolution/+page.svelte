@@ -142,7 +142,7 @@
 		     page was live. Clamped to three lines until the container has room,
 		     with the rest one tap away rather than removed. -->
 		<p
-			class="text-sm opacity-70 mt-1 @2xl:line-clamp-none"
+			class="text-sm text-muted mt-1 @2xl:line-clamp-none"
 			class:line-clamp-3={!introOpen}
 			data-testid="intro"
 			data-clamped={!introOpen}
@@ -159,7 +159,7 @@
 			and merges it by key into each panel.
 		</p>
 		<button
-			class="text-xs link opacity-70 mt-1 @2xl:hidden"
+			class="text-xs link text-muted mt-1 @2xl:hidden"
 			onclick={() => { introOpen = !introOpen }}
 			data-testid="intro-toggle"
 		>
@@ -185,7 +185,7 @@
 			     order the children are drawn in. -->
 			<div class="card-body py-3 gap-4 justify-start @2xl:grid @2xl:grid-rows-subgrid @2xl:row-span-3 @2xl:gap-2">
 				<h2 class="section-title card-title">Live (v2): subscribed normally</h2>
-				<p class="text-xs opacity-60 grow-0 order-last @2xl:order-none">no <code>schemaVersion</code> on the wire; migrate chain skipped.</p>
+				<p class="text-xs text-muted grow-0 order-last @2xl:order-none">no <code>schemaVersion</code> on the wire; migrate chain skipped.</p>
 				<ul class="space-y-2" data-testid="v2-list">
 					{#each v2List as c (c.id)}
 						<li class="flex items-center gap-2" data-testid="v2-card">
@@ -195,7 +195,7 @@
 							<span class="ml-auto font-mono" data-testid="v2-value-{c.id}">{c.value}</span>
 						</li>
 					{:else}
-						<li class="opacity-40 text-xs" data-testid="v2-empty">loading...</li>
+						<li class="text-muted text-xs" data-testid="v2-empty">loading...</li>
 					{/each}
 				</ul>
 			</div>
@@ -204,7 +204,7 @@
 		<div class="card bg-base-100 border border-base-300 @2xl:row-span-3 @2xl:grid @2xl:grid-rows-subgrid" data-testid="v1mig-panel">
 			<div class="card-body py-3 gap-4 justify-start @2xl:grid @2xl:grid-rows-subgrid @2xl:row-span-3 @2xl:gap-2">
 				<h2 class="section-title card-title">subscribeAt &#123; schemaVersion: 1 &#125;: migrate chain ran</h2>
-				<p class="text-xs opacity-60 grow-0 order-last @2xl:order-none">wire envelope claims v1; server runs <code>migrate[1]</code> on the loader output.</p>
+				<p class="text-xs text-muted grow-0 order-last @2xl:order-none">wire envelope claims v1; server runs <code>migrate[1]</code> on the loader output.</p>
 				<ul class="space-y-2" data-testid="v1mig-list">
 					{#each v1List as c (c.id)}
 						<li class="flex items-center gap-2" data-testid="v1mig-card">
@@ -214,7 +214,7 @@
 							<span class="ml-auto font-mono" data-testid="v1mig-value-{c.id}">{c.value}</span>
 						</li>
 					{:else}
-						<li class="opacity-40 text-xs" data-testid="v1mig-empty">loading...</li>
+						<li class="text-muted text-xs" data-testid="v1mig-empty">loading...</li>
 					{/each}
 				</ul>
 			</div>
@@ -226,7 +226,7 @@
 	     above the panels is what decides whether a live row reaches the
 	     first screen of a phone. -->
 	{#if me}
-		<p class="text-xs opacity-50">
+		<p class="text-xs text-muted">
 			Watching as
 			<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 			<strong>{me.name}</strong>
@@ -286,14 +286,14 @@
 					     one ran without ever seeing what it transformed. This is
 					     the real `v1ToV2` applied to a real v1-shaped row on the
 					     server, so it cannot drift from the code it documents. -->
-					<h3 class="subsection-title opacity-70 pt-2">What <code>migrate[1]</code> does to a row</h3>
+					<h3 class="subsection-title text-muted pt-2">What <code>migrate[1]</code> does to a row</h3>
 					<div class="grid @2xl:grid-cols-2 gap-2" data-testid="migrate-sample">
 						<div>
-							<div class="text-xs opacity-60 mb-1">v1 row, as a v1 client stored it</div>
+							<div class="text-xs text-muted mb-1">v1 row, as a v1 client stored it</div>
 							<pre class="text-xs font-mono bg-base-200 p-2 rounded overflow-x-auto" data-testid="migrate-sample-before">{JSON.stringify(state.migrateSample.before, null, 2)}</pre>
 						</div>
 						<div>
-							<div class="text-xs opacity-60 mb-1">after <code>migrate[1]</code>, as this page receives it</div>
+							<div class="text-xs text-muted mb-1">after <code>migrate[1]</code>, as this page receives it</div>
 							<pre class="text-xs font-mono bg-base-200 p-2 rounded overflow-x-auto" data-testid="migrate-sample-after">{JSON.stringify(state.migrateSample.after, null, 2)}</pre>
 						</div>
 					</div>
@@ -303,12 +303,12 @@
 				     answered YET and a call that had failed both rendered the
 				     same empty code box, which is the shape the reader cannot
 				     tell from a demo with nothing to show. -->
-				<p class="text-xs opacity-40" data-testid="state-pending">Loading the registration...</p>
+				<p class="text-xs text-muted" data-testid="state-pending">Loading the registration...</p>
 			{/if}
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: every subscribe-batch wire frame carries an optional
 			<code>schemaVersion</code>. When set and less than the stream's

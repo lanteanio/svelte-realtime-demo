@@ -101,12 +101,12 @@
 <div class="max-w-2xl mx-auto p-8 space-y-4">
 	<header class="flex items-center justify-between">
 		<div>
-			<a href="/demos/chat" class="link link-hover text-sm opacity-60">&larr; Rooms</a>
+			<a href="/demos/chat" class="link link-hover text-sm text-muted">&larr; Rooms</a>
 			<h1 class="page-title mt-2">
 				Chat: <span class="font-mono">{roomId}</span>
 			</h1>
 		</div>
-		<div class="text-xs opacity-60" data-testid="presence-count">
+		<div class="text-xs text-muted" data-testid="presence-count">
 			{presence.length} online
 		</div>
 	</header>
@@ -125,7 +125,7 @@
 		<div class="alert alert-warning" data-testid="room-full-banner">
 			<div>
 				<div class="font-semibold">Chat capacity reached</div>
-				<div class="text-xs opacity-80">
+				<div class="text-xs">
 					Chat limits apply to each visitor, each network and the whole demo.
 					Capacity returns as rooms close and messages expire or are cleared.
 					{#if error?.code === 'FULL'}
@@ -153,7 +153,7 @@
 		<div class="alert alert-warning" data-testid="room-name-banner">
 			<div>
 				<div class="font-semibold">Not a room name</div>
-				<div class="text-xs opacity-80">
+				<div class="text-xs">
 					Room names use letters, digits, - and _, up to 64 characters. Pick one
 					from the <a href="/demos/chat" class="link">room list</a>.
 				</div>
@@ -163,7 +163,7 @@
 		<div class="alert alert-warning">
 			<div>
 				<div class="font-semibold">{error.code ?? 'ERROR'}</div>
-				<div class="text-xs opacity-80">{error.message ?? ''}</div>
+				<div class="text-xs">{error.message ?? ''}</div>
 			</div>
 		</div>
 	{/if}
@@ -179,7 +179,7 @@
 							{user.data?.name ?? 'anon'}
 						</li>
 					{:else}
-						<li class="opacity-40">Nobody else here yet.</li>
+						<li class="text-muted">Nobody else here yet.</li>
 					{/each}
 				</ul>
 			</div>
@@ -190,7 +190,7 @@
 		<div class="card-body py-3">
 			<h2 class="section-title card-title">Messages</h2>
 			{#if !blocked}
-				<p class="text-xs opacity-70" data-testid="chat-retention">
+				<p class="text-xs text-muted" data-testid="chat-retention">
 					Rooms keep up to 100 recent messages. Messages expire after two hours without a post.
 					The demo clears batches periodically, and visitors can erase their own messages sooner.
 				</p>
@@ -200,12 +200,12 @@
 					<li class="flex gap-2 items-baseline">
 						<span class="font-semibold border-s-2 ps-1" style:border-inline-start-color={msg.color}>{msg.name}</span>
 						<span class="min-w-0 [overflow-wrap:anywhere]">{msg.text}</span>
-						<span class="opacity-70 text-xs ml-auto shrink-0">
+						<span class="text-muted text-xs ml-auto shrink-0">
 							{new Date(msg.ts).toLocaleTimeString()}
 						</span>
 					</li>
 				{:else}
-					<li class="opacity-40 text-center py-4">
+					<li class="text-muted text-center py-4">
 						{denied ? 'No access.' : blocked ? 'Messages unavailable.' : 'No messages yet. Be the first.'}
 					</li>
 				{/each}
@@ -242,7 +242,7 @@
 	</form>
 
 	{#if !blocked}
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Server: <code>chat = live.room()</code> with topic
 			<code>demos:chat:&#123;roomId&#125;</code>;
@@ -259,7 +259,7 @@
 			the presence list update as users join and leave.
 		</p>
 		{#if lastSentKey}
-			<p class="font-mono text-[10px] opacity-50">
+			<p class="font-mono text-[10px] text-muted">
 				Last idempotencyKey: {lastSentKey}
 			</p>
 		{/if}

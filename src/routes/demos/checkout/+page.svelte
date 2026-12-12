@@ -73,7 +73,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Idempotency under a retry storm</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			Click "Retry x5 (same key)" to fire five rapid RPCs with the same
 			idempotencyKey. Only the first runs the handler; the other four
 			return the cached result. One intent, one effect.
@@ -84,7 +84,7 @@
 		     primitive. Naming the lockout is the honest system image: the
 		     button below is the demonstration, and the disabling is not the
 		     guarantee. -->
-		<p class="text-sm opacity-70 mt-1" data-testid="checkout-lockout-note">
+		<p class="text-sm text-muted mt-1" data-testid="checkout-lockout-note">
 			Both buttons disable while a call is in flight, so a literal
 			double-click is stopped by the page before it reaches the server -
 			that is UI lockout, not idempotency. The burst above is the honest
@@ -95,7 +95,7 @@
 
 	<div class="card bg-base-200 shadow">
 		<div class="card-body items-center text-center py-10">
-			<div class="text-sm opacity-70">Total orders placed across the shared demo</div>
+			<div class="text-sm text-muted">Total orders placed across the shared demo</div>
 			<div class="text-7xl font-bold tabular-nums" data-testid="checkout-count" data-hydrated={$count !== undefined}>{$count ?? 0}</div>
 		</div>
 	</div>
@@ -130,8 +130,8 @@
 				     brings its own key. -->
 				{#each history as entry (entry.key + entry.label)}
 						<li class="flex justify-between gap-3" data-testid="checkout-history-row">
-							<span class="opacity-60 truncate max-w-[18ch]" title={entry.key}>{entry.key.slice(0, 8)}...</span>
-							<span class="opacity-60" data-testid="checkout-history-label">{entry.label}</span>
+							<span class="text-muted truncate max-w-[18ch]" title={entry.key}>{entry.key.slice(0, 8)}...</span>
+							<span class="text-muted" data-testid="checkout-history-label">{entry.label}</span>
 							<span class="font-bold" data-testid="checkout-history-count">count = {entry.count}</span>
 						</li>
 					{/each}
@@ -140,7 +140,7 @@
 		</div>
 	{/if}
 
-	<aside class="text-xs opacity-50 leading-relaxed">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed">
 		Server: <code>placeOrder = live.idempotent(&#123; ttl: 60 &#125;, ...)</code>.
 		Client: <code>placeOrder.with(&#123; idempotencyKey &#125;)()</code>.
 		The wire envelope carries the key; identical keys within ttl return

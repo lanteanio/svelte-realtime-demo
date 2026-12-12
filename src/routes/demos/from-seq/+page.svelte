@@ -235,7 +235,7 @@
 	<header>
 
 		<h1 class="page-title mt-2">Reconnect: replay buffer or delta.fromSeq gap fill</h1>
-		<p class="text-sm opacity-70 mt-1">
+		<p class="text-sm text-muted mt-1">
 			A 1Hz <code>live.cron</code> publishes numbered events and each row's
 			badge names the path that delivered it. Pause, wait, then resume:
 			the default stream fills short gaps from its replay buffer, and the
@@ -244,7 +244,7 @@
 			the loader.
 		</p>
 		{#if me}
-			<p class="text-xs opacity-50 mt-1">
+			<p class="text-xs text-muted mt-1">
 				Watching as
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
@@ -275,7 +275,7 @@
 				>
 					{fastPath ? 'fromSeq stream' : 'Use the fromSeq stream'}
 				</button>
-				<span class="text-xs opacity-60" data-testid="status">
+				<span class="text-xs text-muted" data-testid="status">
 					{#if subscribed && !streamLoaded}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
 					status: <strong>{displayStatus}</strong>
 					{#if !subscribed}<span class="font-mono ml-2">({pausedFor()}s)</span>{/if}
@@ -292,14 +292,14 @@
 				{/if}
 			</div>
 			<!-- One visible mapping from delivery path to on-row tag, in rest state. -->
-			<p class="text-xs opacity-70" data-testid="tier-legend">
+			<p class="text-xs text-muted" data-testid="tier-legend">
 				connected &rarr; <span class="badge badge-success badge-xs">live</span>;
 				replay buffer &rarr; <span class="badge badge-secondary badge-xs">replay</span>;
 				durable bridge &rarr; <span class="badge badge-warning badge-xs">fromSeq</span>;
 				loader &rarr; <span class="badge badge-info badge-xs">rehydrate</span>
 			</p>
 			{#if fastPath}
-				<p class="text-xs opacity-70" data-testid="fromseq-fast-hint">
+				<p class="text-xs text-muted" data-testid="fromseq-fast-hint">
 					{#if !fastPathReady && subscribed}
 						Waiting for the first live event so the fromSeq stream has a resume cursor...
 					{:else if !subscribed}
@@ -309,9 +309,9 @@
 					{/if}
 				</p>
 			{:else if fromSeqHint}
-				<p class="text-xs opacity-70" data-testid="fromseq-hint">{fromSeqHint}</p>
+				<p class="text-xs text-muted" data-testid="fromseq-hint">{fromSeqHint}</p>
 			{:else}
-				<p class="text-xs opacity-60">
+				<p class="text-xs text-muted">
 					Replay buffer covers up to {state.storeRetain} events
 					(roughly {state.storeRetain} seconds at 1Hz); a longer pause
 					reloads through the loader. Switch to the fromSeq stream to
@@ -336,7 +336,7 @@
 			{#if !streamLoaded}
 				<p class="text-sm" role="status">{subscribed ? 'Loading the event stream...' : 'Resume the subscription to load events.'}</p>
 			{:else if entries.length === 0}
-				<p class="opacity-40 text-sm" data-testid="events-empty">no events yet</p>
+				<p class="text-muted text-sm" data-testid="events-empty">no events yet</p>
 			{:else}
 				<!--
 					The bounded scroller only exists where it cannot capture a page
@@ -355,8 +355,8 @@
 					{#each entries as e (e.id)}
 						{@const tier = displayTier(e)}
 						<li class="grid grid-cols-[max-content_max-content_max-content] @sm:grid-cols-[max-content_max-content_max-content_minmax(0,1fr)] items-center gap-x-2 gap-y-1" data-testid="event-row" data-replayed={tier === 'replay'}>
-							<span class="opacity-50 tabular-nums" data-testid="event-time" data-ts={e.ts}>{timeOf(e.ts)}</span>
-							<span class="opacity-50 whitespace-nowrap text-right">#{e.seq}</span>
+							<span class="text-muted tabular-nums" data-testid="event-time" data-ts={e.ts}>{timeOf(e.ts)}</span>
+							<span class="text-muted whitespace-nowrap text-right">#{e.seq}</span>
 							<span class="badge badge-xs {tierBadgeClass(tier)}" data-testid={'event-tier-' + e.id}>{tier}</span>
 							<span class="col-span-3 @sm:col-span-1 truncate" data-testid="event-message">{messageKind(e.message)}</span>
 						</li>
@@ -366,7 +366,7 @@
 		</div>
 	</section>
 
-	<aside class="text-xs opacity-50 leading-relaxed space-y-2">
+	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
 			Default stream:
 			<code>live.stream(topic, loader, &#123; replay: true &#125;)</code>.

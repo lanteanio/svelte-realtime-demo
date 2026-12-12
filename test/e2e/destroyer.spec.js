@@ -217,8 +217,7 @@ test.describe('Destroyer Test', () => {
 
 				frames = await measureFrames(page);
 
-				presenceText = await page.locator('.text-xs.opacity-50')
-					.filter({ hasText: /^\d+ on this board$/ }).first()
+				presenceText = await page.getByTestId('board-presence-count')
 					.textContent({ timeout: 5000 }).catch(() => 'N/A');
 
 				heapMB = await page.evaluate(() => {

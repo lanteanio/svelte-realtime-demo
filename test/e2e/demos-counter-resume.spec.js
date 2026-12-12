@@ -106,11 +106,13 @@ test.describe('/demos/counter-resume', () => {
 		await open(page)
 		await expect.poll(() => counterValue(page), { timeout: 10_000 }).toBeGreaterThan(1)
 
+		const counter = page.getByTestId('counter')
+		const onlineColor = await counter.evaluate(el => getComputedStyle(el).color)
 		// --- go offline ---
 		await context.setOffline(true)
 		// The layout status leaves 'open' (the socket is dead) and the counter dims.
 		await expect(page.getByTestId('ws-status')).not.toHaveText('open', { timeout: 15_000 })
-		await expect(page.getByTestId('counter')).toHaveClass(/opacity-50/)
+		await expect(counter).not.toHaveCSS('color', onlineColor)
 		// Let any in-flight frame settle, then capture the frozen value.
 		await page.waitForTimeout(300)
 		const frozen = await counterValue(page)
