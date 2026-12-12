@@ -28,9 +28,9 @@
 
 import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
-import { redis } from '$lib/server/redis'
+import { redis, replay } from '$lib/server/redis'
 import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
-import { publishTick } from '$lib/server/from-seq-store'
+import { publishTick, publishReplayRow } from '$lib/server/from-seq-store'
 
 const STORE_RETAIN = 200
 const RECENT_WINDOW = 20
@@ -110,11 +110,8 @@ export const tickEvents = live.cron('* * * * * *', TOPICS.demoFromSeqEvents, asy
 	const now = Date.now()
 	const topic = TOPICS.demoFromSeqEvents
 	await publishTick(redis.redis, NEXT_SEQ_KEY, DURABLE_KEY, 'evt-', now, STORE_RETAIN, PHRASES, async entry => {
-		const platform = ctx.platform
-		if (!platform?.replay) return publishToEveryScope(ctx, topic, 'created', entry)
-		// Wait for each scoped replay write before retiring the reservation.
 		const scopes = [topic, ...DEMO_TENANTS.map(tenant => '@t/' + tenant + '/' + topic)]
-		await Promise.all(scopes.map(wire => platform.replay.publish(platform, wire, 'created', entry)))
+		await publishReplayRow(scopes, wire => replay.publishOutcome(ctx.platform, wire, 'created', entry))
 	})
 
 	// The delta stream has no replay buffer. Its wire sequence is the

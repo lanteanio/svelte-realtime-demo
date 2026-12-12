@@ -301,8 +301,12 @@ test.describe('/demos/from-seq', () => {
 		await expect(page.getByTestId('status')).toContainText('status: paused')
 		const beforeSeqs = await sequences(page)
 		await expect(page.getByTestId('fromseq-hint')).toContainText('200s total')
-		await page.waitForTimeout(3_200)
-		await expect(page.getByTestId('status')).toContainText(/\([23]s\)/)
+		// Observe the countdown while waiting for the real replay gap.
+		// The click starts the timer before the other assertions complete.
+		await Promise.all([
+			expect(page.getByTestId('status')).toContainText(/\([23]s\)/),
+			page.waitForTimeout(3_200)
+		])
 		expect(await sequences(page)).toEqual(beforeSeqs)
 
 		await page.getByTestId('toggle-subscribe').click()

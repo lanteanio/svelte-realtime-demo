@@ -33,3 +33,12 @@ export async function publishTick(store, counter, rows, prefix, ts, retain, phra
 	await publish(JSON.parse(raw))
 	await store.eval(ACK, 1, rows, raw)
 }
+
+// An idle scope can commit without broadcasting. Conversely, local fanout
+// on a storage failure cannot fill the gap for a disconnected visitor.
+export async function publishReplayRow(scopes, write) {
+	const results = await Promise.all(scopes.map(write))
+	if (results.some(result => result.outcome !== 'committed')) {
+		throw new Error('Replay storage did not confirm the tick in every scope')
+	}
+}

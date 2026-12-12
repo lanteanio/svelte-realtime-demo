@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
-import { publishTick } from '../../src/lib/server/from-seq-store.js'
+import { publishReplayRow, publishTick } from '../../src/lib/server/from-seq-store.js'
 
 test('a lost tick reply cannot skip an event or let a late leader remove the next row', async t => {
 	const url = process.env.REDIS_TEST_URL
@@ -30,8 +30,19 @@ test('a lost tick reply cannot skip an event or let a late leader remove the nex
 		await tick(store, 103, second => assert.deepEqual(second, first))
 		await assert.rejects(tick(lost, 104, assert.fail), /lost reservation reply/)
 	})
+	const attempts = []
+	for (const outcome of ['degraded', 'indeterminate', 'storage-rejected']) {
+		await assert.rejects(tick(store, 105, row => publishReplayRow(['public', 'acme', 'globex'], scope => {
+			attempts.push([scope, row.seq])
+			return scope === 'acme' ? { outcome } : { outcome: 'committed', broadcasted: false }
+		})), /every scope/)
+	}
+	assert.deepEqual(attempts, Array(3).fill([['public', 107], ['acme', 107], ['globex', 107]]).flat())
 	const delivered = []
-	for (let ts = 105; ts <= 107; ts++) await tick(store, ts, row => delivered.push(row.seq))
+	for (let ts = 105; ts <= 107; ts++) await tick(store, ts, async row => {
+		await publishReplayRow(['public', 'acme', 'globex'], () => ({ outcome: 'committed', broadcasted: false }))
+		delivered.push(row.seq)
+	})
 	assert.deepEqual(delivered, [107, 108, 109])
 	assert.deepEqual((await store.hkeys(rows)).sort(), ['107', '108', '109'])
 	assert.equal(await store.get(counter), '109')
