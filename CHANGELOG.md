@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The initial gallery count and bidder list include new arrivals even when a previous visitor is still leaving.
+- Auctions check the online list when a seller lists a lot. Sellers see when the list changed or invitations went unanswered. Temporarily unavailable lists retry on the same connection.
+- The shared editor credits a clear when a peer receives the matching text deletion. A refused clear leaves the text and notices unchanged.
+- Kanban removes the undo action for a refused deletion, keeps other undo actions through the cooldown and lets you retry a refused restore.
 - Flash sales shows a notice and retries product, coupon and recent sale subscriptions after temporary refusals.
 - Checkout refreshes storage availability on reconnect so a missed recovery no longer leaves orders disabled.
 - The navbar waits for the connected visitor's name and color, including after a reconnect or when cookies are disabled.
