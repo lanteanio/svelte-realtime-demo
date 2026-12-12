@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The idle traffic report counts simulated views separately from story maintenance and measures elapsed time with a monotonic clock.
 - Cluster tests pan four Arena cameras together, verify that events were missed before resuming the sequence feed and wait for the actual Top K minute boundary. The counter check reports elapsed and wall time separately.
 - The hour-long board check records socket closes and connection health if a note edit fails. It keeps note text and close reasons out of the report.
 - Top K and News publish one update per active second. Each leaderboard still counts individual views, and News preserves the order of views when replacing older entries.

@@ -62,6 +62,10 @@ test('idle cost of the simulation firehoses with nobody watching', async () => {
 	const admin = createRedisClient({ url: process.env.REDIS_URL }).redis
 	const sub = createRedisClient({ url: process.env.REDIS_URL }).redis
 	const counts = { busMessages: 0, firehoseEvents: 0, interestMessages: 0, unreadable: 0 }
+	// News reconciles the story list even when view generation is asleep.
+	// Keep the total source rate comparable across releases and show what
+	// actually contributed to it.
+	const sourceEvents = { viewed: 0, views: 0, retained: 0, retired: 0, other: 0 }
 	/** @type {Map<string, number>} bus events per topic */
 	const topics = new Map()
 	let counting = false
@@ -73,7 +77,10 @@ test('idle cost of the simulation firehoses with nobody watching', async () => {
 		try { envelope = JSON.parse(raw) } catch { counts.unreadable++; return }
 		const entries = Array.isArray(envelope?.batch) ? envelope.batch : [envelope]
 		for (const entry of entries) {
-			if (FIREHOSE_TOPICS.includes(entry?.topic)) counts.firehoseEvents++
+			if (FIREHOSE_TOPICS.includes(entry?.topic)) {
+				counts.firehoseEvents++
+				sourceEvents[Object.hasOwn(sourceEvents, entry.event) ? entry.event : 'other']++
+			}
 			const topic = String(entry?.topic)
 			topics.set(topic, (topics.get(topic) ?? 0) + 1)
 		}
@@ -84,11 +91,11 @@ test('idle cost of the simulation firehoses with nobody watching', async () => {
 		const pids = await replicaPids()
 		const cpu0 = await Promise.all(pids.map(cpuSeconds))
 		const info0 = parseInfo(await admin.info('all'))
-		const t0 = Date.now()
+		const t0 = performance.now()
 		counting = true
 		await new Promise((resolve) => setTimeout(resolve, WINDOW_MS))
 		counting = false
-		const seconds = (Date.now() - t0) / 1000
+		const seconds = (performance.now() - t0) / 1000
 		const info1 = parseInfo(await admin.info('all'))
 		const cpu1 = await Promise.all(pids.map(cpuSeconds))
 		const calls0 = commandCalls(info0)
@@ -108,6 +115,7 @@ test('idle cost of the simulation firehoses with nobody watching', async () => {
 			perCommand,
 			busMessagesPerSec: +(counts.busMessages / seconds).toFixed(2),
 			firehoseEventsPerSec: +(counts.firehoseEvents / seconds).toFixed(2),
+			sourceEvents,
 			interestBroadcastsPerSec: +(counts.interestMessages / seconds).toFixed(2),
 			busTopicsPerSec: Object.fromEntries([...topics]
 				.sort((a, b) => b[1] - a[1])
