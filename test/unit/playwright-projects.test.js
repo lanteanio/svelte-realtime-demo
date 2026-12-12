@@ -43,7 +43,7 @@ function discovered(project) {
 
 test('the cluster project discovers every functional cluster file without diagnostic probes', () => {
 	const expected = specs.filter((name) => name.endsWith('.cluster.spec.js') && !clusterDiagnostics.includes(name))
-	expected.push('cluster-probe.spec.js', 'cluster-bugs-probe.spec.js')
+	expected.push('cluster-probe.spec.js', 'cluster-bugs-probe.spec.js', 'network-budget.spec.js')
 	assert.ok(expected.length > 30, 'the functional inventory must contain the per-page cluster suite')
 	assert.deepEqual(discovered('cluster'), expected.sort())
 })
@@ -62,6 +62,7 @@ test('safe projects exclude all cluster files and diagnostic probes', () => {
 	for (const project of ['main', 'isolated']) {
 		const found = discovered(project)
 		assert.ok(found.length > 0, `${project} must discover tests`)
+		if (project === 'main') assert.ok(found.includes('network-budget.spec.js'), 'network refusals are part of the merge gate')
 		assert.deepEqual(found.filter((name) => name.startsWith('_') || name.endsWith('.cluster.spec.js') ||
 			['cluster-probe.spec.js', 'cluster-bugs-probe.spec.js'].includes(name)), [], project)
 	}

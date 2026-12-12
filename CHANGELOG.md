@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The main browser suite uses the production session renewal interval. Only the renewal test starts a worker on a five-second interval.
 
 - Browser tests check chat room admission and message retry while the server is still counting older rooms.
+- Both the default browser suite and the two-replica suite check that other addresses can still make calls when one network reaches its RPC limit.
 - The host sampler reads the running app's metrics settings and connects over loopback with TLS verification for the deployment hostname.
 - The repository guide maps the live handlers, cleanup tasks and test suites, and documents the default 8 ms cursor interval and deletion undo.
 - The environment reference distinguishes Compose inputs, custom environment files, deployment overrides and direct server settings.
