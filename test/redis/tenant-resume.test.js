@@ -1,22 +1,23 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { WebSocketServer } from 'ws'
+import { createTestServer } from 'svelte-adapter-uws/testing'
+import { TEST_PLATFORM_CONTRACT } from 'svelte-adapter-uws/platform-contract'
 import { connect } from 'svelte-adapter-uws/client'
 import { __stream, configure } from 'svelte-realtime/client'
-import { live, realtime, setCronPlatform } from 'svelte-realtime/server'
+import { createMessage, live, realtime, setCronPlatform } from 'svelte-realtime/server'
 import { createTestEnv } from 'svelte-realtime/testing'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { createPubSubBus } from 'svelte-adapter-uws-extensions/redis/pubsub'
 import { createReplay } from 'svelte-adapter-uws-extensions/redis/replay'
 import { loadNotesModule } from '../helpers/notes-module.js'
 import { loadBoardDatabase } from '../helpers/board-database.js'
 import { boardNotes } from '../../src/lib/client/board-notes.js'
 import { BOARD_LIMITS } from '../../src/lib/server/board-capacity.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
-import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
+import { createNoteSnapshotCache, observeBoardNoteDelivery } from '../../src/lib/server/note-snapshot-cache.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
-import { validateBoardId } from '../../src/lib/server/validate.js'
+import { validateBoardId, validateCoord, validateNoteId } from '../../src/lib/server/validate.js'
 import { publishNoteRow, publishToEveryScope, publishFinalToEveryScope, setTenantScopeTracker } from '../../src/lib/server/tenants.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
@@ -32,7 +33,8 @@ async function waitFor(check) {
 }
 
 /** Resume from the client's sequence and epoch. A bare sequence requests a fresh snapshot. */
-function resume(visitor, path, args, { seq, epoch }) {
+function resume(visitor, path, args, cursor = null) {
+	const { seq, epoch } = cursor ?? {}
 	const id = `resume-${crypto.randomUUID()}`
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => { stop(); reject(new Error(`${path} resume timed out`)) }, 5000)
@@ -104,8 +106,21 @@ test('a visitor resuming in a tenant nobody used meanwhile receives the sequence
 	visitor.disconnect()
 })
 
-test('the board resumes edits and arrangements from an idle tenant in publication order', async t => {
-	realtime({ tenant: user => user?.tenant ?? null })
+// The bus is activated after each worker installs its local delivery hooks.
+async function boardWorker(channel, handler) {
+	const server = await createTestServer({ authorizeWireSubscribe: 'strict', handler })
+	const bus = createPubSubBus(client, { channel, platformContract: TEST_PLATFORM_CONTRACT })
+	return { server, bus }
+}
+
+async function startWorker({ server, bus }, replay) {
+	server.platform.replay = replay
+	await bus.activate(server.platform)
+	return bus.wrap(server.platform)
+}
+
+test('the board handles delayed peer layouts and resumes an idle tenant in publication order', async t => {
+	const hooks = realtime({ tenant: user => user?.tenant ?? null })
 	const board = crypto.randomUUID()
 	const topic = `board:${board}:notes`
 	const acme = `@t/acme/${topic}`
@@ -117,79 +132,114 @@ test('the board resumes edits and arrangements from an idle tenant in publicatio
 	const initial = [original, ...Array.from({ length: BOARD_LIMITS.board.notes - 1 }, () => ({
 		...original, note_id: crypto.randomUUID(), content: 'x'.repeat(750)
 	}))]
+	// Use independent worker caches and an immutable stand-in for the committed
+	// rows. Hold B's clock still so a missed invalidation cannot pass by expiry.
+	let committed = initial
 	let loads = 0
+	const cache = createNoteSnapshotCache({ now: () => 1 })
 	const { withBoardNoteLock } = await loadBoardDatabase()
-	const app = await loadNotesModule({
-		live, TOPICS, validateBoardId, withBoardNoteLock, publishNoteRow, shuffleGrid,
-		boardNoteSnapshots: createNoteSnapshotCache(),
-		listNotes: async () => { loads++; return initial },
-		dbBatchUpdateNotes: async positions => positions,
+	const common = {
+		live, TOPICS, validateBoardId, validateNoteId, validateCoord, withBoardNoteLock, publishNoteRow, shuffleGrid,
 		touchBoard: async () => null, activityEvent: () => ({}), publishToEveryScope() {}
+	}
+	const writer = await loadNotesModule({
+		...common,
+		boardNoteSnapshots: createNoteSnapshotCache(),
+		listNotes: async () => committed,
+		dbBatchUpdateNotes: async positions => {
+			const changes = new Map(positions.map(row => [row.note_id, row]))
+			committed = committed.map(note => ({ ...note, ...changes.get(note.note_id) }))
+			return positions
+		}
 	})
-	env.register('layout', { notes: app.notes })
+	const listNotes = async () => { loads++; return committed }
+	const reader = await loadNotesModule({
+		...common,
+		boardNoteSnapshots: cache, listNotes,
+		dbUpdateNote: async (id, fields) => {
+			committed = committed.map(note => note.note_id === id ? { ...note, ...fields } : note)
+			return committed.find(note => note.note_id === id)
+		}
+	})
+	env.register('layout', { notes: reader.notes })
 
-	// Bridge the adapter client to the dispatcher so the real stream retains
-	// the view, cursor and epoch while the board subscription is released.
-	const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
-	let viewer
-	let socket
-	const previous = setTenantScopeTracker({ isActive: () => Boolean(viewer) })
+	const channel = 'test:' + board
+	const source = await boardWorker(channel, {})
+	const peer = await boardWorker(channel, {
+		upgrade: () => ({ id: 'guest', tenant: 'acme' }),
+		subscribe: hooks.subscribe, subscribeBatch: hooks.subscribeBatch,
+		message: createMessage()
+	})
+	const { server } = peer
+	const watching = () => server.platform.subscribers(acme) > 0
+	const previous = setTenantScopeTracker({ isActive: watching })
 	let stop
 	let connection
-	t.after(() => {
+	t.after(async () => {
 		configure({ resumeGraceMs: 0 })
 		stop?.()
 		connection?.close()
-		socket?.terminate()
-		server.close()
-		viewer?.disconnect()
+		await Promise.all([source.bus.deactivate(), peer.bus.deactivate()])
+		await Promise.all([source.server.close(), server.close()])
 		setTenantScopeTracker(previous)
 		env.cleanup()
 		realtime({ tenant: null })
 	})
-	server.on('connection', ws => {
-		socket = ws
-		ws.on('message', raw => {
-			const message = JSON.parse(String(raw))
-			if (message.type === 'unsubscribe' && message.topic === acme) {
-				viewer.disconnect()
-				viewer = null
-			}
-			if (message.rpc !== 'layout/notes') return
-			viewer = env.connect({ id: 'guest', tenant: 'acme' })
-			viewer.onMessage(frame => ws.send(JSON.stringify(frame)))
-			viewer.sendRaw(Uint8Array.from(raw).buffer)
-		})
-	})
-	await once(server, 'listening')
-	const platform = {
-		replay,
-		publish(wire, event, data, options) {
-			if (wire === acme && viewer) socket.send(JSON.stringify({ topic: wire, event, data, ...options }))
+	observeBoardNoteDelivery(server.platform, cache)
+	// Pause the second layout at B's inbound bus boundary until its own
+	// committed move is visible. The SDK delivers both frames to the socket.
+	const receive = server.platform.deliverReceived.bind(server.platform)
+	let hold = false
+	const delayed = []
+	server.platform.deliverReceived = (wire, event, data, options) => {
+		if (hold && wire === acme && event === 'arranged') {
+			delayed.push(() => receive(wire, event, data, options))
 			return true
 		}
+		return receive(wire, event, data, options)
 	}
+	const remote = { platform: await startWorker(source, replay) }
+	const platform = await startWorker(peer, replay)
 	const publish = (event, data) => publishNoteRow({ platform }, topic, event, data)
 	await publish('created', original)
-	connection = connect({ url: 'ws://127.0.0.1:' + server.address().port })
+	connection = connect({ url: server.wsUrl, auth: false })
 	configure({ resumeGraceMs: 15_000 })
 	const stream = __stream('layout/notes', undefined, true)(board)
-	let rows
+	let rows = []
 	const watch = () => boardNotes(stream).subscribe(value => { rows = value })
 	stop = watch()
 	await waitFor(() => rows?.[0]?.content === 'First')
 	const first = rows
-	const layout = await app.shuffleNotes({ platform }, board)
+	const layout = await writer.shuffleNotes(remote, board)
 	await waitFor(() => rows?.[0]?.x === layout[0].x)
 	assert.deepEqual(rows, initial.map((note, i) => ({ ...note, ...layout[i] })))
 	assert.deepEqual(first, initial)
+	assert.equal(loads, 1, 'ordered layouts do not trigger a full reload')
+	const visitor = env.connect({ id: 'newcomer', tenant: 'acme' })
+	const joined = await resume(visitor, 'layout/notes', [board])
+	visitor.disconnect()
+	assert.equal(joined.seq, 2)
+	assert.deepEqual(joined.data, committed, 'a warm join on B sees the relayed layout')
+	assert.equal(loads, 2)
 	for (const wire of [topic, acme, `@t/globex/${topic}`]) {
 		const history = await replay.read(wire, 0)
 		assert.deepEqual(history.events.map(e => e.event), ['created', 'arranged'])
 	}
+	hold = true
+	const previousLayout = committed
+	await writer.shuffleNotes(remote, board)
+	await waitFor(() => delayed.length === 1)
+	const index = committed.findIndex((note, i) => note.x !== previousLayout[i].x || note.y !== previousLayout[i].y)
+	const moved = await reader.finishNoteMove({ platform }, board, committed[index].note_id, 233, 622)
+	await waitFor(() => rows?.[index]?.x === moved.x && rows[index].y === moved.y)
+	assert.equal(loads, 2, 'the local move needs no extra snapshot')
+	delayed[0]()
+	await waitFor(() => loads === 3 && rows?.every((note, i) => note.x === committed[i].x && note.y === committed[i].y))
+	assert.deepEqual(rows, committed, 'the newer move wins and the rest of the layout is restored')
+
 	const retained = rows.slice(2)
 	stop()
-	await waitFor(() => viewer === null)
+	await waitFor(() => !watching())
 	const readsBeforeResume = loads
 	await publish('deleted', { note_id: initial[1].note_id })
 	await publish('updated', { ...original, content: 'Edited' })

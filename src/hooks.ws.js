@@ -52,7 +52,7 @@ import { isPerFrameRpc } from '$lib/server/rpc-limits'
 import { isBoardDataTopic, usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
 import { createTenantScopeTracker, setTenantScopeTracker } from '$lib/server/tenants'
-import { boardNoteSnapshots } from '$lib/server/note-snapshot-cache'
+import { observeBoardNoteDelivery } from '$lib/server/note-snapshot-cache'
 import { onClose as chaosOnClose } from '$lib/server/chaos-state'
 import { createChatRooms } from '$lib/server/chat-rooms'
 import { startChatRoomRenewal } from '$lib/server/chat-membership'
@@ -83,30 +83,6 @@ process.on('SIGUSR2', () => {
 let stopPressureTicker = () => {}
 let stopChatRoomRenewal = () => {}
 const tenantScopeTracker = createTenantScopeTracker({ redis })
-const _observedSnapshotPlatforms = new WeakSet()
-
-function observeBoardNoteInvalidation(platform) {
-	if (!platform || _observedSnapshotPlatforms.has(platform)) return
-	_observedSnapshotPlatforms.add(platform)
-	if (typeof platform.publish === 'function') {
-		const prevPublish = platform.publish.bind(platform)
-		platform.publish = function publishWithSnapshotInvalidation(topic, event, data, options) {
-			boardNoteSnapshots.invalidateTopic(topic)
-			return prevPublish(topic, event, data, options)
-		}
-	}
-	if (typeof platform.publishBatched === 'function') {
-		const prevPublishBatched = platform.publishBatched.bind(platform)
-		platform.publishBatched = function publishBatchedWithSnapshotInvalidation(messages, options) {
-			if (Array.isArray(messages)) {
-				for (let i = 0; i < messages.length; i++) {
-					boardNoteSnapshots.invalidateTopic(messages[i]?.topic)
-				}
-			}
-			return prevPublishBatched(messages, options)
-		}
-	}
-}
 
 /**
  * Attach rejection reporting only when a hook returns a thenable, keeping
@@ -347,6 +323,7 @@ export async function init({ platform }) {
 	platform.crdt = crdt
 	platform.smooth = smooth
 	platform.topicBroadcast = topicBroadcast
+	observeBoardNoteDelivery(platform)
 	await awaitBestEffort('Redis bus activation', () => bus.activate(platform))
 	// Durable one-shot timers (live.alarm): the Redis store survives worker
 	// restarts; generation-fenced claims coordinate precise timers and the
@@ -424,7 +401,6 @@ export async function init({ platform }) {
 	// fire before the first WS connection (e.g. /demos/topk's firehose) reach
 	// the aggregate watcher.
 	realtimeConfig.init({ platform })
-	observeBoardNoteInvalidation(platform)
 	setTenantScopeTracker(tenantScopeTracker)
 	await awaitBestEffort('tenant scope tracker start', () => tenantScopeTracker.start())
 	wirePublishRateMetrics(platform, metrics, { topN: 20 })

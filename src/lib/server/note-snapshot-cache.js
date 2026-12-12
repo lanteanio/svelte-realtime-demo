@@ -130,3 +130,61 @@ export function createNoteSnapshotCache({
 }
 
 export const boardNoteSnapshots = createNoteSnapshotCache()
+
+const observed = new WeakSet()
+// Enough for the fleet's 256 boards in all three scopes plus churn.
+const MAX_NOTE_TOPICS = 1024
+const gap = { source: 'board-notes', reason: 'out-of-order' }
+function gapOptions(options) {
+	return { ...options, seq: false, epoch: undefined, relay: false, jitterMs: 100 }
+}
+
+/**
+ * Observe the worker's local delivery surface before the bus wraps it.
+ * A local commit can overtake a peer relay even though Redis stored both
+ * in order. A late arrangement may still move other rows, so replace that
+ * delivery with a local snapshot request to recover every affected note.
+ */
+export function observeBoardNoteDelivery(platform, cache = boardNoteSnapshots) {
+	if (!platform || observed.has(platform)) return
+	observed.add(platform)
+	const heads = new Map()
+
+	function needsSnapshot(topic, options) {
+		if (typeof topic !== 'string' || !topic.endsWith(':notes') || !BOARD_NOTES_TOPIC_RE.test(topic)) return false
+		cache.invalidateTopic(topic)
+		const seq = options?.seq
+		if (!Number.isSafeInteger(seq) || seq < 1) return false
+		const epoch = options.epoch
+		const head = heads.get(topic)
+		if (head && head.epoch === epoch && seq < head.seq) return true
+		if (head) heads.delete(topic)
+		else if (heads.size >= MAX_NOTE_TOPICS) heads.delete(heads.keys().next().value)
+		heads.set(topic, { seq, epoch })
+		return Boolean(head && head.epoch !== epoch)
+	}
+
+	for (const method of ['publish', 'deliverReceived']) {
+		if (typeof platform[method] !== 'function') continue
+		const send = platform[method].bind(platform)
+		platform[method] = function (topic, event, data, options) {
+			if (needsSnapshot(topic, options)) return send(topic, '__realtime.gap', gap, gapOptions(options))
+			return send(topic, event, data, options)
+		}
+	}
+	if (typeof platform.publishBatched === 'function') {
+		const publishBatched = platform.publishBatched.bind(platform)
+		platform.publishBatched = function (messages, options) {
+			let local = messages
+			if (Array.isArray(messages)) {
+				for (let i = 0; i < messages.length; i++) {
+					const message = messages[i]
+					if (!needsSnapshot(message?.topic, message?.options)) continue
+					if (local === messages) local = messages.slice()
+					local[i] = { topic: message.topic, event: '__realtime.gap', data: gap, options: gapOptions(message.options) }
+				}
+			}
+			return publishBatched(local, options)
+		}
+	}
+}

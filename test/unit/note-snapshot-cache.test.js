@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
+import { createNoteSnapshotCache, observeBoardNoteDelivery } from '../../src/lib/server/note-snapshot-cache.js'
 
 test('single-flight coalesces concurrent joins and short TTL serves warm reads until expiry', async () => {
 	let clock = 1_000
@@ -118,4 +118,49 @@ test('invalidate clears both snapshots and inflight entries and bypassTtl still 
 	assert.equal((await bypassA)[0].version, 2)
 	assert.equal((await bypassB)[0].version, 2)
 	assert.equal((await afterInvalidate)[0].version, 3)
+})
+
+test('worker delivery tracks each notes scope independently and recovers only disordered rows', async () => {
+	const cache = createNoteSnapshotCache({ now: () => 1 })
+	const id = '12345678-1234-4123-8123-123456789abc'
+	const publicTopic = `board:${id}:notes`
+	const topic = `@t/acme/${publicTopic}`
+	const messages = []
+	const platform = {
+		publish(wire, event, data, options) { return messages.push({ topic: wire, event, data, options }) },
+		deliverReceived(wire, event, data, options) { return messages.push({ topic: wire, event, data, options }) },
+		publishBatched(frames) { return messages.push(...frames) }
+	}
+	observeBoardNoteDelivery(platform, cache)
+	observeBoardNoteDelivery(platform, cache)
+	let reads = 0
+	const load = () => cache.load(id, async () => [++reads])
+	assert.deepEqual(await load(), [1])
+	const moved = { note_id: 'n1', x: 10 }
+	assert.equal(platform.publish(topic, 'updated', moved, { epoch: 5, seq: 12 }), 1)
+	assert.deepEqual(await load(), [2])
+	const layout = { positions: [['n1', 13, 14, 1]] }
+	const incoming = [
+		{ topic: publicTopic, event: 'arranged', data: layout, options: { epoch: 5, seq: 11 } },
+		{ topic, event: 'arranged', data: layout, options: { epoch: 5, seq: 11 } },
+		{ topic, event: 'updated', data: moved, options: { epoch: 5, seq: 13 } }
+	]
+	assert.equal(platform.publishBatched(incoming), 4)
+	assert.deepEqual(await load(), [3])
+	assert.equal(messages[1], incoming[0])
+	assert.equal(messages[3], incoming[2])
+	assert.equal(incoming[1].event, 'arranged', 'the source payload remains intact for the bus')
+	const gap = messages[2]
+	assert.equal(gap.event, '__realtime.gap')
+	assert.equal(gap.topic, topic)
+	assert.equal(gap.options.seq, false)
+	assert.equal(gap.options.epoch, undefined)
+	assert.equal(gap.options.relay, false)
+
+	platform.deliverReceived(topic, 'updated', moved, { epoch: 8, seq: 1 })
+	platform.deliverReceived(topic, 'updated', moved, { epoch: 8, seq: 2 })
+	assert.deepEqual(messages.slice(-2).map(row => row.event), ['__realtime.gap', 'updated'])
+	assert.deepEqual(await load(), [4])
+	platform.deliverReceived(`board:${id}:moves`, 'set', moved, { seq: false })
+	assert.deepEqual(await load(), [4])
 })
