@@ -281,6 +281,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fresh Linux checkouts can run `./scripts/deploy.sh` and the reset and certificate commands directly.
 - Successful deployments save the revision image and replica count in `.env` for subsequent Compose commands, or print the export command for custom environments. Failed scale changes roll back to the previous running count.
 - The deployment guide explains how to recover from a failed rollout, including a manual rollback to a local revision image.
+- `scripts/host/verify-backup.sh --create` captures and checks the standard Compose deployment. `--restore-empty` restores it to fresh volumes before the application starts.
 
 
 

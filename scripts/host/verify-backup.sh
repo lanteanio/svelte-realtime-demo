@@ -1,8 +1,78 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
+
+create_backup() {
+  test -f .env && test ! -L .env || { echo 'Expected a regular deployment .env' >&2; exit 1; }
+  install -d -m 700 /root/.maintenance-backups
+  backup=$(mktemp -d "/root/.maintenance-backups/$(date -u +%FT%H%M%SZ)-XXXXXXXX")
+  echo "backup=$backup"
+  docker compose -f docker-compose.yml exec -T postgres pg_dump -U postgres -Fc stickynotes > "$backup/database.dump"
+  docker compose -f docker-compose.yml exec -T postgres pg_dumpall -U postgres --globals-only > "$backup/roles.sql"
+  docker compose -f docker-compose.yml exec -T redis sh -ec '
+    export REDISCLI_AUTH="$REDIS_PASSWORD"
+    test "$(redis-cli --raw SAVE)" = OK
+    cat /data/dump.rdb
+  ' > "$backup/redis.rdb"
+  git rev-parse HEAD > "$backup/revision"
+  docker compose -f docker-compose.yml run --rm -T --no-deps --entrypoint tar certbot -C /etc/letsencrypt -cf - . > "$backup/letsencrypt.tar"
+  tar -czf "$backup/configuration.tgz" .env -C "$backup" revision letsencrypt.tar
+  rm -- "$backup/letsencrypt.tar" "$backup/revision"
+}
+
+# Restore only to a new project with fresh volumes. Keep the initialized
+# database under another name and apply role attributes to the bootstrap roles.
+restore_empty() {
+  test -f "$backup-result/result.json"
+  for name in database.dump roles.sql redis.rdb configuration.tgz; do
+    sha256sum -- "$backup/$name"
+  done | cmp - "$backup-result/input-sha256.txt"
+  if [ -e .env ] || [ -L .env ]; then echo 'Recovery needs a fresh checkout without .env' >&2; exit 1; fi
+  test "$(git rev-parse HEAD)" = "$(tar -xOzf "$backup/configuration.tgz" revision)"
+  (set -C; tar -xOzf "$backup/configuration.tgz" .env > .env)
+  targets=$(docker compose -f docker-compose.yml config --format json |
+    python3 -c 'import json,sys; print(*(v["name"] for v in json.load(sys.stdin)["volumes"].values()), sep="\n")')
+  test -n "$targets"
+  volumes=$(docker volume ls -q)
+  while IFS= read -r volume; do
+    if grep -Fxq "$volume" <<< "$volumes"; then echo "Existing volume: $volume" >&2; exit 1; fi
+  done <<< "$targets"
+  tar -xOzf "$backup/configuration.tgz" letsencrypt.tar |
+    docker compose -f docker-compose.yml run --rm -T --no-deps --entrypoint tar certbot -C /etc/letsencrypt -xf -
+  docker compose -f docker-compose.yml up -d --wait postgres
+  sed -e '/^CREATE ROLE postgres;$/d' -e '/^CREATE ROLE stickynotes_app;$/d' "$backup/roles.sql" |
+    docker compose -f docker-compose.yml exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres
+  docker compose -f docker-compose.yml exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c 'ALTER DATABASE stickynotes RENAME TO empty_before_restore'
+  docker compose -f docker-compose.yml exec -T postgres pg_restore -U postgres --exit-on-error --create -d postgres < "$backup/database.dump"
+  timeout 150 docker compose -f docker-compose.yml run --rm -T --no-deps --entrypoint sh redis -ec '
+    test -z "$(ls -A /data)"
+    cat > /data/dump.rdb
+    redis-check-rdb /data/dump.rdb >/dev/null
+    redis-server --port 0 --unixsocket /tmp/load.sock --dir /data --appendonly no --daemonize yes --logfile /tmp/load.log
+    cli() { redis-cli -s /tmp/load.sock --raw "$@"; }
+    for n in $(seq 1 60); do [ "$(cli PING 2>/dev/null)" = PONG ] && break; sleep 1; done
+    test "$(cli CONFIG SET appendonly yes)" = OK
+    for n in $(seq 1 60); do cli INFO persistence | grep -q "^aof_rewrite_in_progress:0" && break; sleep 1; done
+    cli INFO persistence | grep -q "^aof_rewrite_in_progress:0"
+    cli INFO persistence | grep -q "^aof_last_bgrewrite_status:ok"
+    cli SHUTDOWN SAVE
+  ' < "$backup/redis.rdb"
+  docker compose -f docker-compose.yml up -d --wait redis
+}
+
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-if [ "$#" -ne 2 ]; then echo 'usage: verify-backup.sh ABSOLUTE_BACKUP_DIRECTORY NEW_RESULT_DIRECTORY' >&2; exit 64; fi
+mode=verify
+if [ "${1:-}" = --create ] && [ "$#" -eq 1 ]; then
+  create_backup
+  set -- "$backup" "$backup-result"
+elif [ "${1:-}" = --restore-empty ] && [ "$#" -eq 2 ]; then
+  mode=restore
+  set -- "$2" "$2-restored"
+elif [ "$#" -ne 2 ]; then
+  echo 'usage: verify-backup.sh ABSOLUTE_BACKUP_DIRECTORY NEW_RESULT_DIRECTORY | --create | --restore-empty ABSOLUTE_BACKUP_DIRECTORY' >&2
+  exit 64
+fi
 backup=$1
 work=$2
 test "$(realpath -e -- "$backup")" = "$backup"
@@ -16,6 +86,7 @@ done
 mkdir -m 700 -- "$work"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$work/started-at.txt"
 test "$(realpath -e -- "$work")" = "$work"
+if [ "$mode" = restore ]; then restore_empty; fi
 stamp=$(cat /proc/sys/kernel/random/uuid)
 pg_name=maintenance-pg-$stamp
 redis_name=maintenance-redis-$stamp

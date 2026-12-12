@@ -100,6 +100,37 @@ class BackupShellTests(unittest.TestCase):
                 result = self.run_shell(setup + setup_case + '\n' + code)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
 
+    def test_recovery_refuses_existing_installations(self):
+        setup = """
+cd "$FIXTURE"
+backup="$PWD/backup"
+mkdir -p backup backup-result
+touch backup-result/result.json backup/{roles.sql,database.dump,redis.rdb}
+echo DOMAIN=example.test > .env
+echo abc > revision
+tar -czf backup/configuration.tgz .env revision
+for name in database.dump roles.sql redis.rdb configuration.tgz; do
+  sha256sum -- "$backup/$name"
+done > backup-result/input-sha256.txt
+git() { echo abc; }
+docker() {
+  case "$*" in
+    'compose -f docker-compose.yml config --format json') echo '{"volumes":{"pgdata":{"name":"demo_pgdata"}}}';;
+    'volume ls -q') echo demo_pgdata;;
+    *) touch unexpected-docker-call; exit 78;;
+  esac
+}
+"""
+        if os.name == 'nt':
+            setup += 'python3() { python "$@"; }\n'
+        restore = SCRIPT.split('script_dir=', 1)[0] + '\nrestore_empty\n'
+        for action, error in [('', 'fresh checkout'), ('rm .env', 'Existing volume: demo_pgdata')]:
+            with self.subTest(error=error):
+                result = self.run_shell(setup + action + '\n' + restore)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertFalse((self.directory / 'unexpected-docker-call').exists())
+
     def test_backup_paths_cannot_change_mount_options(self):
         code = between('\nscript_dir=', 'mkdir -m 700').split('\n', 1)[1]
         for name in ['normal', 'b,ro', 'b\nro']:

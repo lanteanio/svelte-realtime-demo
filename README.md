@@ -572,7 +572,70 @@ sudo ip6tables -S DEMO-FORWARD
 sudo sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication|x11forwarding|allowtcpforwarding|maxauthtries|pubkeyauthentication|permitrootlogin|port) '
 ```
 
-### Backup restore verification
+### Backups and recovery
+
+For the standard deployment, run a backup nightly and before migrations or
+host maintenance. No scheduler is installed automatically. As root in the
+clean deployment checkout with a regular `.env`, the intended Git revision
+running and both data services healthy, run:
+
+```bash
+bash scripts/host/verify-backup.sh --create
+```
+
+This writes a new private directory under `/root/.maintenance-backups` and
+verifies it into a sibling directory ending in `-result`. It uses
+`pg_dump -Fc`, `pg_dumpall --globals-only`, Redis `SAVE` and a copy of the
+certificate volume, `.env` and Git revision. `SAVE` blocks Redis while it
+writes. The snapshots are sequential. For a common recovery point, stop
+writers first (`docker compose -f docker-compose.yml stop app`), then start
+them again after capture (`docker compose -f docker-compose.yml start app`).
+Avoid certificate renewal or deployments during capture. Save any external
+configuration separately.
+
+Keep both directories together with the matching source and image, encrypted
+off-host. A suggested rotation is seven nightly sets and four weekly sets.
+Keep the last verified recovery point until its replacement passes. Remove
+expired copies from every location. These archives include visitor data, role
+credentials and private keys.
+
+#### Recover on a fresh Linux host
+
+Use trusted backups only. Verify authenticity independently before restoring
+SQL or configuration. Retain the old host and volumes offline. Copy the pair
+back to the original absolute paths, set `backup` to the backup directory,
+and check out the revision printed by
+`tar -xOzf "$backup/configuration.tgz" revision`. Use a fresh checkout with
+no `.env`, no exported configuration overrides and no existing Compose
+volumes for this project. Keep traffic off the new host during recovery.
+
+```bash
+bash scripts/host/verify-backup.sh --restore-empty "$backup"
+```
+
+This checks the saved hashes, restores `.env` and certificates, applies the
+role dump to the initialized cluster and restores the database. It renames
+the initial empty database to `empty_before_restore`. Redis loads the RDB and
+builds the append-only files before the regular service starts. The command
+then runs the isolated check below into `$backup-restored`. Require
+`full_restore_check=passed` and all three `current_source_*` matches. On
+failure, keep the partial recovery isolated and retry with fresh paths and
+volumes after diagnosis. Check certificate validity and account for deletions,
+revoked sessions and key rotations since the backup before restoring access.
+
+Load the saved app image under its original tag or rebuild it from that exact
+checkout with `docker compose -f docker-compose.yml build app`. Start the app
+with its normal migration and health checks, then test the restored host
+using its public name (override local DNS for the test). Resume certificate
+renewal once that domain points to the host.
+
+```bash
+docker compose -f docker-compose.yml up --no-build -d --wait app
+node scripts/deployment-smoke.mjs https://your-domain.example
+docker compose -f docker-compose.yml up -d certbot
+```
+
+#### Backup restore verification
 
 On the Linux Docker host, from the deployment checkout, run:
 
