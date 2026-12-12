@@ -510,8 +510,8 @@ export function open(ws, ctx) {
 	// Put the connection into the pub/sub bus's `systemChannel`
 	// subscriber set via `platform.subscribe` (which bypasses the
 	// wire-level `__`-deny gate). Without this, the bus publishes
-	// degraded / recovered events into an empty set and the layout's
-	// `{#if $health === 'degraded'}` banner is silently dead. Required
+	// degraded / recovered events into an empty set and the layout
+	// never receives the storage notices. Required
 	// as of `svelte-adapter-uws-extensions@0.5.0-next.13`.
 	bestEffort('Redis bus open hook', () => bus.hooks.open(ws, ctx), ws)
 	bestEffort('gallery presence open hook', () => galleryPresence.open(ws), ws)

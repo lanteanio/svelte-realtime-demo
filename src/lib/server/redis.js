@@ -37,7 +37,7 @@ import { metrics } from '$lib/server/metrics'
 import { createGalleryPresence } from '$lib/server/gallery-presence'
 import { redisConnectionOptions } from '$lib/server/redis-options'
 import { observeRedisCommandRejections } from '$lib/server/redis-command-safety'
-import { realtimeBreaker } from '$lib/server/redis-breakers'
+import { degradationPolicy, realtimeBreaker } from '$lib/server/redis-breakers'
 import { DOCUMENT_BYTE_BUDGET, documentBudgetKey } from '$lib/server/document-limits'
 import { RPC_SOURCE_BUDGET, rpcBudgetKey, rpcSourceBudgetKey } from '$lib/server/rpc-budget-key'
 
@@ -69,7 +69,7 @@ redis.redis.on('error', () => {})
 export const breaker = realtimeBreaker
 
 /** Pub/sub bus for broadcasting events across server instances. */
-export const bus = createPubSubBus(redis, { breaker })
+export const bus = createPubSubBus(redis, { breaker, degradationPolicy })
 
 /**
  * Charge 100 calls per visitor every 10 seconds, then check the shared

@@ -175,7 +175,7 @@ test('two-peer board interaction across tab visibility and reconnect', async ({ 
 						closes: window['__boardSocketCloses'],
 						lastClose: window['__boardLastClose'] ?? null,
 						connected: !!document.querySelector('[aria-label="Connection status: Live updates connected"]'),
-						degraded: document.body.innerText.includes('Real-time updates paused, reconnecting...'),
+						degraded: !!document.querySelector('[data-degraded="true"]'),
 						visible: document.visibilityState === 'visible'
 					})).catch(() => null)))
 					await log({ type: 'edit-failure', minute: minute + 1, phase, sequence, author: from + 1,

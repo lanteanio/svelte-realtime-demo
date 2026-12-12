@@ -17,7 +17,8 @@
 	import '../app.css'
 	import { status, failure } from 'svelte-adapter-uws/client'
 	import { onlineCount } from '$live/gallery'
-	import { health } from 'svelte-realtime/client'
+	import { degradation, health } from 'svelte-realtime/client'
+	import { serviceNotice } from '$lib/service-notice'
 	import { configureApp } from '$lib/configure-app'
 	import { provideVisitorIdentity, sessionHelp } from '$lib/visitor-identity'
 	import { myIdentity } from '$live/visitor'
@@ -37,6 +38,21 @@
 	// The app-wide options (resume grace, protocol version) and their
 	// rationale live in $lib/configure-app.js.
 	configureApp()
+
+	let notice = $state.raw({ active: false, text: '' })
+	onMount(() => {
+		let timer
+		const unsubscribe = degradation.subscribe(detail => {
+			const next = serviceNotice(notice, detail)
+			if (next === notice) return
+			clearTimeout(timer)
+			notice = next
+			if (!next.active) {
+				timer = setTimeout(() => { notice = { active: false, text: '' } }, 6000)
+			}
+		})
+		return () => { clearTimeout(timer); unsubscribe() }
+	})
 
 	const onlineStatus = onlineCount.status
 	let globalCount = $state(/** @type {number | undefined} */ (undefined))
@@ -311,12 +327,17 @@
 				Reload
 			</button>
 		</div>
-	{:else if $health === 'degraded'}
-		<div class="alert alert-warning rounded-none border-x-0 border-t-0 py-2">
+	{:else if $health === 'degraded' && !notice.active}
+		<div class="alert alert-warning rounded-none border-x-0 border-t-0 py-2" data-degraded="true">
 			<TriangleExclamationPoint size={16} />
 			<span class="text-sm">Real-time updates paused, reconnecting...</span>
 		</div>
 	{/if}
+
+	<div id="service-notice" role="status" aria-live="polite" aria-atomic="true"
+		data-degraded={notice.active}
+		class={notice.text ? `alert ${notice.active ? 'alert-warning' : 'alert-success'} rounded-none border-x-0 border-t-0 py-2 text-sm` : 'sr-only'}
+	>{notice.text}</div>
 
 	{#if temporaryIdentity}
 		<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" role="status" data-testid="temporary-identity">

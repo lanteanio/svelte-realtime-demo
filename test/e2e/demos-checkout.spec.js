@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { confirmAndClick, dismissConfirmation, waitForWS } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
+import { degradationPolicy } from '../../src/lib/server/redis-breakers.js'
 
 // Exhaustive human-like coverage for /demos/checkout - the idempotency demo.
 // Drives Place Order, Retry x5 (same key), Reset, and asserts REAL outcomes:
@@ -28,6 +29,76 @@ async function open(page) {
 }
 
 test.describe('/demos/checkout idempotency', () => {
+	test('storage notices pause checkout once and preserve focus through recovery', async ({ page }) => {
+		let client
+		const calls = []
+		await page.routeWebSocket(/\/ws(\?|$)/, ws => {
+			client = ws
+			const server = ws.connectToServer()
+			ws.onMessage(frame => {
+				if (/demos\/checkout\/(placeOrder|reset)"/.test(String(frame))) calls.push(frame)
+				server.send(frame)
+			})
+		})
+		await open(page)
+		const send = (event, data) => client.send(JSON.stringify({ topic: '__realtime', event, data }))
+		const down = degradationPolicy.onDegraded({ from: 'closed', to: 'open' })
+		const up = degradationPolicy.onRecovered({ from: 'half-open', to: 'closed' })
+		const notice = page.locator('#service-notice')
+		await expect(notice).toHaveAttribute('role', 'status')
+		await expect(notice).toHaveAttribute('aria-live', 'polite')
+		await notice.evaluate(node => {
+			const updates = []
+			new MutationObserver(() => {
+				if (node.textContent) updates.push(node.textContent)
+				node.dataset.updates = JSON.stringify(updates)
+			}).observe(node, { childList: true, subtree: true, characterData: true })
+		})
+		const place = page.getByTestId('checkout-place')
+		const reset = page.getByTestId('checkout-reset')
+		const retry = page.getByTestId('checkout-retry')
+		await place.focus()
+		send('recovered', up)
+		send('degraded', down)
+		await expect(notice).toBeVisible()
+		await expect(notice).toHaveText(/^Checkout is paused because shared storage is unavailable\. Check again after .+\.$/)
+		const reason = await notice.textContent()
+		await expect(place).toBeFocused()
+		await expect(place).toHaveAccessibleDescription(reason)
+		for (const button of [place, reset, retry]) await expect(button).toBeDisabled()
+		await page.keyboard.press('Enter')
+		await retry.evaluate(button => button.click())
+		await reset.evaluate(button => button.click())
+		await expect(page.getByRole('dialog')).toHaveCount(0)
+		send('degraded', { mitigation: { ...down.mitigation, retryAfterMs: 120000 } })
+		send('protocol-stale', { client: 1, server: 2 })
+		await expect(page.getByTestId('outdated-banner')).toBeVisible()
+		await expect(notice).toHaveText(reason)
+		send('recovered', up)
+		const restored = 'Shared storage is back. You can use checkout again.'
+		await expect(notice).toHaveText(restored)
+		await expect(place).toBeFocused()
+		await expect(place).toBeEnabled()
+		send('recovered', up)
+		await reset.click()
+		await expect(page.getByRole('dialog')).toBeVisible()
+		send('degraded', { mitigation: { messageKey: 'unknown', bannerCopy: 'Raw text', rpcs: ['demos/checkout/reset'] } })
+		const fallback = 'Some actions are paused while the service is unavailable.'
+		await expect(notice).toHaveText(fallback)
+		await page.getByTestId('reset-confirm').click()
+		await expect(reset).toBeDisabled()
+		await expect(place).toBeEnabled()
+		send('recovered', { recovery: { messageKey: 'unknown' } })
+		await expect(notice).toHaveText('Service restored.')
+		await expect(notice).toHaveAttribute('data-updates', JSON.stringify([reason, restored, fallback, 'Service restored.']))
+		await expect(page.getByTestId('outdated-banner')).toBeVisible()
+		await expect(reset).toBeEnabled()
+		expect(calls).toEqual([])
+		await place.click()
+		await expect(page.getByTestId('checkout-history-row')).toHaveCount(1)
+		expect(calls).toHaveLength(1)
+	})
+
 	test('the source link leaves the live demo open', async ({ context, page }) => {
 		const source = 'https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/checkout.js'
 		await context.route(source, route => route.fulfill({ contentType: 'text/plain', body: 'Checkout source' }))

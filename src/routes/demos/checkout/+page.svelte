@@ -17,6 +17,11 @@
 	import { resetNotice, count, placeOrder, reset } from '$live/demos/checkout'
 	import { confirmDestructive } from '$lib/confirm-destructive'
 	import { retryFive } from '$lib/retry-five'
+	import { degradation } from 'svelte-realtime/client'
+	import { orderRpc, resetRpc, unavailable } from '$lib/service-notice'
+
+	const ordersPaused = $derived(unavailable($degradation, orderRpc))
+	const resetPaused = $derived(unavailable($degradation, resetRpc))
 
 	let history = $state([])
 	let pending = $state('')
@@ -24,7 +29,7 @@
 	let warning = $state('')
 
 	async function fireOne() {
-		if (busy) return
+		if (busy || ordersPaused) return
 		pending = 'order'
 		warning = ''
 		try {
@@ -42,7 +47,7 @@
 	let settled = $state(0)
 
 	async function fireFive() {
-		if (busy) return
+		if (busy || ordersPaused) return
 		pending = 'retry'
 		settled = 0
 		warning = ''
@@ -63,8 +68,9 @@
 	}
 
 	async function handleReset() {
-		if (busy) return
+		if (busy || resetPaused) return
 		if (!await confirmDestructive('Reset the checkout counter and history?')) return
+		if (busy || resetPaused) return
 		pending = 'reset'
 		warning = ''
 		try {
@@ -117,13 +123,16 @@
 	     increments the counter and demonstrates nothing about idempotency. A
 	     visitor could click, get feedback, and leave having seen none of it. -->
 	<div class="flex flex-wrap gap-3 justify-center">
-		<button class="btn btn-primary" onclick={fireFive} disabled={busy} data-testid="checkout-retry">
+		<button class="btn btn-primary aria-disabled:opacity-60" onclick={fireFive} disabled={busy} data-testid="checkout-retry"
+			aria-disabled={ordersPaused || undefined} aria-describedby={ordersPaused ? 'service-notice' : undefined}>
 			{pending === 'retry' ? `Retry x5 (${settled}/5 settled)` : 'Retry x5 (same key)'}
 		</button>
-		<button class="btn btn-outline" onclick={fireOne} disabled={busy} data-testid="checkout-place">
+		<button class="btn btn-outline aria-disabled:opacity-60" onclick={fireOne} disabled={busy} data-testid="checkout-place"
+			aria-disabled={ordersPaused || undefined} aria-describedby={ordersPaused ? 'service-notice' : undefined}>
 			Place Order
 		</button>
-		<button class="btn btn-outline btn-error" onclick={handleReset} disabled={busy} data-testid="checkout-reset">Reset</button>
+		<button class="btn btn-outline btn-error aria-disabled:opacity-60" onclick={handleReset} disabled={busy} data-testid="checkout-reset"
+			aria-disabled={resetPaused || undefined} aria-describedby={resetPaused ? 'service-notice' : undefined}>Reset</button>
 	</div>
 
 	{#if warning}

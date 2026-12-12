@@ -80,6 +80,19 @@ Set `E2E_CLUSTER_REPLICAS=4` when running the cluster or diagnostics tier to sta
 
 The normal target is always a dynamically allocated loopback port. The safe gate also starts a fresh, collection-enabled instance for the browser field-performance and HTTP contract tests. Run that stage alone with `npm run test:e2e:field`. Other `_*.spec.js` probes run only in the explicit diagnostics project, including probes whose filenames end in `.cluster.spec.js`. Select one with `npm run test:e2e:diagnostics -- _mp-cursor-trailing-probe.cluster.spec.js`; the harness supplies separate replica targets. Functional cluster assertions remain in the cluster gate, including `cluster-probe.spec.js` and `cluster-bugs-probe.spec.js`. To point a low-level Playwright command at a remote test environment, set both `BASE_URL` and `ALLOW_REMOTE_E2E=1`; without that opt-in the configuration refuses any non-loopback host. Never enable the opt-in for production.
 
+### Checking checkout during a storage outage
+
+Run `node scripts/run-local-e2e.mjs main demos-checkout.spec.js` with Docker
+running. The browser test sends the demo's Redis breaker notices through the
+live socket while the database stays available. It checks that no order or
+reset leaves the tab while that action is paused, even if the visitor opened
+the reset dialog before the outage.
+
+The status message gives one local retry time per outage. Passing that time
+does not enable the buttons. Recovery enables them without moving focus or
+submitting an order. The test counts changes to the polite live region and
+checks the fallback text for an unknown message key.
+
 ### Observing a board for an hour
 
 The main suite includes the [three-minute board traffic check](../FEATURE-QUALITY.md#board-traffic-during-sustained-movement). Run `npm run observe:board-hour` separately to watch two Chromium visitors on a disposable board across two local replicas. This command uses the shipped connection limits and accepts only loopback targets.

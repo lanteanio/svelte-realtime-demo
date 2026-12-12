@@ -1,6 +1,23 @@
 import { CircuitBrokenError, createCircuitBreaker } from 'svelte-adapter-uws-extensions/breaker'
+import { createDegradationPolicy } from 'svelte-adapter-uws-extensions/degradation'
+import { orderRpc, resetRpc } from '../service-notice.js'
 
 export const REDIS_BREAKER_RESET_MS = 30_000
+export const degradationPolicy = createDegradationPolicy({
+	mitigation: {
+		messageKey: 'demo.storage.unavailable',
+		messageParams: { action: 'checkout' },
+		rpcs: [orderRpc, resetRpc],
+		retryAfterMs: REDIS_BREAKER_RESET_MS
+	},
+	// Pause submissions immediately. Recovery never resubmits an order.
+	jitterMs: 0,
+	recovery: {
+		messageKey: 'demo.storage.restored',
+		messageParams: { action: 'checkout' }
+	}
+})
+
 const BREAKER_OPTIONS = {
 	failureThreshold: 5,
 	resetTimeout: REDIS_BREAKER_RESET_MS
