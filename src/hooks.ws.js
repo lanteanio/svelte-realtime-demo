@@ -505,7 +505,7 @@ export function open(ws, ctx) {
 	// `{#if $health === 'degraded'}` banner is silently dead. Required
 	// as of `svelte-adapter-uws-extensions@0.5.0-next.13`.
 	bestEffort('Redis bus open hook', () => bus.hooks.open(ws, ctx), ws)
-	galleryPresence.open(ws)
+	bestEffort('gallery presence open hook', () => galleryPresence.open(ws), ws)
 	// Register the connection in realtime's local push registry (so
 	// live.push routes via platform.request) and in the cluster registry
 	// (so cross-instance pushes find this user via Redis).
@@ -631,7 +631,7 @@ export const close = connectionMetricsHook(metrics, (ws, ctx) => {
 	// session. A socket refused before that point has nothing to tear down.
 	if (!sourceCapacity.close(ws)) return
 	tenantScopeTracker.close(ws)
-	galleryPresence.close(ws)
+	bestEffort('gallery presence close hook', () => galleryPresence.close(ws), ws)
 	sessionRenewal.untrack(sessionOf(ws.getUserData()), ws)
 	sessionRevocation.untrack(ws)
 	bestEffort('presence close hook', () => presence.hooks.close(ws, ctx), ws)

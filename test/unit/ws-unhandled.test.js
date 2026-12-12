@@ -2,6 +2,25 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { registerDiagnosticSocket, reportSocketDiagnostic } from '../../src/lib/server/socket-diagnostics.js'
+
+// Replay accepted connections in process, with only the gallery membership
+// dependency failing. Keep registration and warning dispatch in the real hook.
+function extractOpen(galleryPresence) {
+	const source = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
+	const ast = /** @type {any} */ (parseAst(source))
+	const body = ast.body.map(node => node.type === 'ExportNamedDeclaration' ? node.declaration : node)
+		.filter(node => node?.type === 'FunctionDeclaration' && ['bestEffort', 'open'].includes(node.id?.name))
+		.map(node => source.slice(node.start, node.end)).join('\n')
+	const hooks = { open() {} }
+	const deps = {
+		registerDiagnosticSocket, reportSocketDiagnostic, galleryPresence, sourceCapacityRefusal: Symbol(),
+		sourceCapacity: { open: () => true }, env: {}, sourceAddressBucket() {},
+		sessionRevocation: { track: () => true }, sessionRenewal: { track() {} }, sessionOf() {},
+		tenantScopeTracker: hooks, bus: { hooks }, realtimeConfig: hooks, registry: { hooks }
+	}
+	return new Function(...Object.keys(deps), body + '\nreturn open')(...Object.values(deps))
+}
 
 function extractOnUnhandled(deps) {
 	const source = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
@@ -28,6 +47,49 @@ function encodeFrame(obj) {
 	const bytes = new TextEncoder().encode(JSON.stringify(obj))
 	return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
 }
+
+test('four presence failures and a missing message type correlate to their accepted sockets without logging input', t => {
+	const warn = t.mock.method(console, 'warn', () => {})
+	const enter = extractOpen({
+		open(ws) {
+			if (ws.fail) throw Object.assign(new Error('private-error'), { code: 'WS_CLOSED' })
+		}
+	})
+	const onUnhandled = extractOnUnhandled({
+		sessionRevocation: { refuses: () => false }, reportSocketDiagnostic,
+		cursor: { hooks: { message() {} } }, presence: { hooks: { message() {} } }
+	})
+	function connect(index, fail) {
+		const ws = { fail, getUserData: () => ({ id: 'private-user-' + index, tenant: index === 2 ? 'acme' : 'private-tenant' }) }
+		const platform = { requestId: 'private-request-' + index }
+		enter(ws, { platform })
+		return frame => onUnhandled(ws, encodeFrame(frame), platform)
+	}
+	const normal = connect(0, false)
+	normal({ type: 'cursor', topic: 'private-topic' })
+	normal({ type: 'presence-update', topic: 'private-topic' })
+	assert.equal(warn.mock.callCount(), 0)
+	const connections = [1, 2, 3, 4].map(index => connect(index, true))
+	connections[1]({ action: 'subscribe', topic: 'private-topic' })
+	const warnings = warn.mock.calls.map(call => call.arguments[1])
+	assert.equal(warnings.length, 5)
+	const joins = warnings.slice(0, 4)
+	for (const entry of joins) {
+		assert.equal(entry.operation, 'gallery presence open hook')
+		assert.equal(entry.event, 'realtime.hook.failure')
+		assert.equal(entry.reason, 'socket_closed')
+		assert.match(entry.request, /^[a-f0-9]{24}$/)
+	}
+	assert.equal(new Set(joins.map(entry => entry.connection)).size, 4)
+	assert.equal(new Set(joins.map(entry => entry.request)).size, 4)
+	const invalid = warnings[4]
+	assert.equal(invalid.event, 'realtime.frame.invalid')
+	assert.equal(invalid.reason, 'missing_message_type')
+	assert.equal(invalid.tenant, 'acme')
+	assert.equal(invalid.request, joins[1].request)
+	assert.equal(invalid.connection, joins[1].connection)
+	assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(call => call.arguments)), /private-|subscribe/)
+})
 
 test('onUnhandled routes cursor, viewport, snapshot, and presence frames directly without cross-plugin dispatch', async () => {
 	const events = []
