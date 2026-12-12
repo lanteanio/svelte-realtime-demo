@@ -214,9 +214,11 @@
 			// receives is byte-identical to the one the fresh claim got - pool
 			// number included. Only a read taken now distinguishes them.
 			let heldBefore = state.alreadyClaimed
+			let checkedGeneration = salesGeneration
 			try {
 				const authoritative = await myFlashState()
 				if (acceptGeneration(authoritative.salesGeneration)) {
+					checkedGeneration = authoritative.salesGeneration
 					heldBefore = authoritative.alreadyClaimed
 					state = { ...state, ...authoritative }
 				} else heldBefore = false
@@ -225,7 +227,7 @@
 				// right for the single-tab case.
 			}
 			const result = await claimCoupon()
-			if (result.salesGeneration > salesGeneration) heldBefore = false
+			if (result.salesGeneration !== checkedGeneration) heldBefore = false
 			if (!acceptGeneration(result.salesGeneration)) return
 			couponResult = heldBefore
 				? { kind: 'duplicate', code: result.code, poolRemaining: result.poolRemaining }

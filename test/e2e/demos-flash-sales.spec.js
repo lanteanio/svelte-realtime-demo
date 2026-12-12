@@ -434,12 +434,42 @@ test.describe('/demos/flash-sales', () => {
 		}
 	})
 
+	test('a claim held across a reset uses membership in the new sale', async ({ browser, page }) => {
+		const other = await browser.newPage()
+		let release
+		let claims = 0
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(raw => {
+				let frame
+				try { frame = JSON.parse(String(raw)) } catch { /* forward other frames */ }
+				if (frame?.rpc === 'demos/flash-sales/claimCoupon' && ++claims === 2) {
+					release = () => server.send(raw)
+				} else server.send(raw)
+			})
+		})
+		try {
+			await reset(other)
+			await openSale(page)
+			await page.getByTestId('coupon-claim').click()
+			await expect(page.getByTestId('coupon-result')).toHaveText(/^Claimed:.*SAVE20/)
+			await page.getByTestId('coupon-claim').click()
+			await expect.poll(() => claims).toBe(2)
+			await confirmSaleReset(other)
+			await expect(page.getByTestId('coupon-pool')).toHaveText('50')
+			await expect(page.getByTestId('coupon-result')).toHaveCount(0)
+			release()
+			await expect(page.getByTestId('coupon-pool')).toHaveText('49')
+			await expect(page.getByTestId('coupon-result')).toHaveText(/^Claimed:.*SAVE20/)
+		} finally { await other.close() }
+	})
+
 	test('a reset made elsewhere clears this visitor\'s claimed badge, not only the pool', async ({ browser }) => {
 		// The half a pool number cannot carry: a reset wipes every claim
 		// server-side, and the other browser used to receive the pool going
 		// back to full while its own green Claimed badge stayed - the shared
-		// value updated and the per-visitor flag lied beside it. The reset
-		// event now carries the one bit that distinguishes it from a claim,
+		// value updated and the per-visitor flag lied beside it. The sale
+		// generation distinguishes a reset from a claim,
 		// and this pins that the OTHER browser's badge and button both return
 		// to their unclaimed state without a reload.
 		const first = await browser.newContext()
