@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cluster cron uses the shared sequence to identify the latest tick and its publisher even when worker clocks disagree.
 - Chat and checkout now send five distinct requests when you choose Retry x5. The requests share one idempotency key and the controls stay locked until all five settle.
 - Counter resume now explains that reset changes everyone's count and clears only the current visitor's ledger.
 - Rollback checks now wait for the app to listen within the same timeout used for the page and WebSocket upgrade.

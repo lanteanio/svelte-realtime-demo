@@ -9,6 +9,10 @@ async function openPeer({ scoped }) {
 	])
 	await expect(flags.page.getByTestId('fl-banner-toggle')).toBeEnabled()
 	await expect(schema.page.getByTestId('v1mig-card')).toHaveCount(3)
+	await expect(schema.page.getByTestId('v2-provenance')).toHaveText(['loader', 'loader', 'loader'])
+	for (const id of ['alpha', 'beta', 'gamma']) {
+		await expect(schema.page.getByTestId('v1mig-provenance-' + id)).toHaveText('migrate[1]')
+	}
 	await expect(cron.page.getByTestId('self-instance-id')).toHaveText(/^[0-9a-f]{16}$/)
 	await expect(cron.page.getByTestId('tick-seq').first()).toHaveText(/^#\d+$/)
 	return { flags: flags.page, schema: schema.page, cron: cron.page, streams: { flags, schema, cron } }
@@ -62,13 +66,16 @@ test('flag text, both schema versions and the elected ticker agree across tenant
 				// Compare the same sequence even if another tick arrives
 				// between the two reads. Every intervening tick must agree.
 				await expect.poll(async () => (await ticks(writer.cron))[0]?.seq, { timeout: 8000 }).toBeGreaterThan(previous)
-				const latest = (await ticks(writer.cron)).filter(row => row.seq > previous)
+				const history = await ticks(writer.cron)
+				expect(history.length).toBeLessThanOrEqual(30)
+				const latest = history.filter(row => row.seq > previous)
 				expect(latest.map(row => row.seq)).toEqual(latest.map((_, i) => previous + latest.length - i))
 				for (const row of latest) expect(row.leader).toMatch(/^[0-9a-f]{16}$/)
 				const end = latest[0].seq
 				await expect.poll(async () => (await ticks(reader.cron)).filter(row => row.seq > previous && row.seq <= end)).toEqual(latest)
 				previous = end
 			})
+			for (const peer of peers) await expect(peer.cron.getByTestId('cluster-cron-tick-row')).toHaveCount(30)
 			for (const { flags, schema, cron } of samples) {
 				for (const { sent, received } of [flags, schema]) {
 					expect(sent.frames / pairs).toBeLessThanOrEqual(4)

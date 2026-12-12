@@ -48,8 +48,10 @@
 		return () => { current = false }
 	})
 
+	// Redis assigns the sequence when it stores the tick. Worker clocks
+	// can disagree during a handover, so use timestamps only for display.
 	const sortedTicks = $derived(
-		[...ticks].sort((a, b) => (b?.ts ?? 0) - (a?.ts ?? 0))
+		[...ticks].sort((a, b) => (b?.seq ?? 0) - (a?.seq ?? 0))
 	)
 
 	const latestTick = $derived(sortedTicks[0] ?? null)

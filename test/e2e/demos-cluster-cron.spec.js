@@ -52,6 +52,28 @@ function expectContinuousNewestFirst(seqs) {
 	}
 }
 
+test('the tick sequence stays newest first when the publisher clock runs backwards', async ({ page }) => {
+	let changed = 0
+	await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+		const server = socket.connectToServer()
+		server.onMessage(message => {
+			if (typeof message !== 'string' || !message.includes('"instanceId"')) return socket.send(message)
+			const data = JSON.parse(message, (_, value) => {
+				if (value?.instanceId && Number.isInteger(value.seq) && Number.isFinite(value.ts)) {
+					value.ts = Date.UTC(2026, 0, 1) - value.seq * 1000
+					changed++
+				}
+				return value
+			})
+			socket.send(JSON.stringify(data))
+		})
+	})
+	await openClusterCron(page)
+	await expect.poll(async () => (await tickSeqs(page)).length).toBeGreaterThanOrEqual(2)
+	expect(changed).toBeGreaterThanOrEqual(2)
+	expectContinuousNewestFirst(await tickSeqs(page))
+})
+
 // A translucent ancestor also dims the link.
 function pointerMetrics(locator) {
 	return locator.evaluate((el) => {
