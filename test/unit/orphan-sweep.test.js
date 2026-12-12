@@ -15,6 +15,14 @@ test('projects keep separate output and only a repeat of their tier retires evid
 	assert.deepEqual(expiredResults(listed, 'safe', alive), [])
 })
 
+test('a board-hour rerun cleans only its own expired evidence', () => {
+	const old = 'srd-build-123-456-board-hour'
+	const names = [old, 'srd-build-789-456-board-hour', 'srd-build-123-456-board',
+		'srd-build-123-456-board-hour-extra', old + '.jsonl', 'other-board-hour']
+	assert.deepEqual(expiredResults(names, 'board-hour', pid => pid === 789), [old])
+	assert.deepEqual(expiredResults([old], 'hour', dead), [])
+})
+
 test('a container whose owning run is gone is swept', () => {
 	const names = ['srd-test-postgres-64708-1785482486622', 'srd-test-redis-64708-1785482486622']
 	assert.deepEqual(selectOrphans(names, dead), names)

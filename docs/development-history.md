@@ -2183,6 +2183,9 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Added
 
+- Repeating the hour-long board check clears its previous Playwright artifacts while keeping
+  live runs and separately saved observations.
+
 - The sequence feed test checks that replacing the replay buffer triggers one reload and that the
   next pause recovers through replay.
 

@@ -27,9 +27,11 @@ export function projectOutput(run, project) {
 
 /** Only a repeat of the same tier can retire its previous evidence. */
 export function expiredResults(names, tier, isAlive = pidAlive) {
+	const suffix = `-${tier}`
 	return names.filter((name) => {
-		const match = /^srd-build-(\d+)-\d+-([a-z]+)$/.exec(name)
-		return match && match[2] === tier && !isAlive(Number(match[1]))
+		if (!name.endsWith(suffix)) return false
+		const match = HARNESS_BUILD_DIR.exec(name.slice(0, -suffix.length))
+		return match && !isAlive(Number(match[1]))
 	})
 }
 
