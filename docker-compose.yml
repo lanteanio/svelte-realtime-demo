@@ -3,14 +3,9 @@ services:
     # deploy.sh replaces this with a revision-specific tag. The fallback keeps
     # ad-hoc `docker compose build/up` workflows working for local operators.
     image: ${APP_IMAGE:-svelte-realtime-demo-app:local}
-    build:
+    build: &app-build
       context: .
       args:
-        # Build-time stub - vite's analyze step imports news.js which throws
-        # at module load when NODE_ENV=production and the secret is unset.
-        # The stub satisfies the check during build; the runtime value below
-        # is what actually verifies webhook signatures in production.
-        DEMO_NEWS_WEBHOOK_SECRET: build-stub
         # Only needed when the deployment answers to more than one hostname.
         # Unset leaves the adapter on its same-origin default, pinned to the
         # runtime ORIGIN below.
@@ -150,10 +145,7 @@ services:
   # records checksums, then exits before any app replica is eligible to start.
   migrate:
     image: ${APP_IMAGE:-svelte-realtime-demo-app:local}
-    build:
-      context: .
-      args:
-        DEMO_NEWS_WEBHOOK_SECRET: build-stub
+    build: *app-build
     network_mode: host
     environment:
       DATABASE_URL: postgres://stickynotes_app:${STICKYNOTES_APP_PASSWORD:?required}@127.0.0.1:5432/stickynotes

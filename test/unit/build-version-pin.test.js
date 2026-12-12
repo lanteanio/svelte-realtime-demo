@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, posix, relative, resolve } from 'node:path'
+import { join, posix, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseAst } from 'vite'
@@ -593,170 +593,8 @@ function commandsReachedBy(run, scripts) {
 	return reached
 }
 
-// Read only block mappings at the named indentation. Values and nested lines
-// outside the build declarations are not interpreted. Quoted keys, aliases,
-// merges and flow mappings at these levels fail instead of hiding a build.
-function composeEntries(lines, indent, location) {
-	const entries = new Map()
-	let entry
-	for (const line of lines) {
-		if (!line.trim() || line.trimStart().startsWith('#')) continue
-		assert.ok(!/^\s*\t/.test(line), `${location}: tabs in indentation are not supported`)
-		const depth = line.length - line.trimStart().length
-		if (depth > indent) {
-			assert.ok(entry, `${location}: unexpected nested line`)
-			entry.lines.push(line)
-			continue
-		}
-		const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line.slice(indent).trimEnd())
-		assert.ok(depth === indent && match, `${location}: expected a plain block-mapping key: ${line}`)
-		assert.ok(!entries.has(match[1]), `${location}: duplicate key ${match[1]}`)
-		entry = { value: (match[2] ?? '').replace(/\s+#.*$/, '').trim(), lines: [] }
-		entries.set(match[1], entry)
-	}
-	return entries
-}
-
-function composePath(value, location) {
-	const match = /^(?:((?:[A-Za-z]:)?[A-Za-z0-9._/-]+)|'((?:[A-Za-z]:)?[A-Za-z0-9._/ -]+)'|"((?:[A-Za-z]:)?[A-Za-z0-9._/ -]+)")$/.exec(value)
-	assert.ok(match, `${location}: expected a literal path without interpolation or YAML escapes`)
-	return posix.normalize(match[1] ?? match[2] ?? match[3])
-}
-
-function rootContextDockerfiles(read = readRepoFile, root = fileURLToPath(new URL('../../', import.meta.url))) {
-	const files = new Set()
-	const builds = new Map()
-	for (const name of ['docker-compose.yml', 'docker-compose.rollback.yml']) {
-		const text = read(name).replaceAll('\r\n', '\n')
-		assert.ok(!/[\r\u0085\u2028\u2029]/.test(text),
-			`${name}: only LF and CRLF line breaks are supported`)
-		const top = composeEntries(text.split('\n'), 0, name)
-		assert.ok(!top.has('include'), `${name}: included Compose files must be checked explicitly`)
-		const services = top.get('services')
-		assert.ok(services && services.value === '', `${name}: services must be a block mapping`)
-		for (const [service, declaration] of composeEntries(services.lines, 2, `${name} services`)) {
-			const location = `${name} service ${service}`
-			assert.equal(declaration.value, '', `${location}: service must be a block mapping`)
-			const fields = composeEntries(declaration.lines, 4, location)
-			assert.ok(!fields.has('extends'), `${location}: extended services must be checked explicitly`)
-			const build = fields.get('build')
-			if (!build) continue
-			assert.ok(build.value === '' || build.lines.length === 0, `${location}: a short build context cannot have nested lines`)
-			const declared = build.value === '' ? composeEntries(build.lines, 6, `${location} build`)
-				: new Map([['context', { value: build.value }]])
-			// Compose merges build mappings by service: a rollback context can
-			// change while its Dockerfile stays inherited from the base file.
-			const options = new Map([...(builds.get(service) ?? []), ...declared])
-			builds.set(service, options)
-			assert.ok(!options.has('dockerfile_inline'), `${location}: inline Dockerfiles are not supported by this check`)
-			for (const key of ['context', 'dockerfile']) {
-				assert.ok(!options.get(key)?.lines?.length, `${location} ${key}: expected a single-line literal path`)
-			}
-			const context = composePath(options.get('context')?.value || '.', `${location} context`)
-			if (relative(root, resolve(root, context)) !== '') continue
-			const dockerfile = composePath(options.get('dockerfile')?.value || 'Dockerfile', `${location} dockerfile`)
-			assert.ok(!posix.isAbsolute(dockerfile) && !/^[A-Za-z]:/.test(dockerfile) && dockerfile !== '..' && !dockerfile.startsWith('../'),
-				`${location}: Dockerfile must be inside the repository`)
-			files.add(dockerfile)
-		}
-	}
-	assert.ok(files.size > 0, 'Compose must declare at least one repository-root build context')
-	return files
-}
-
-test('Compose build contexts include equivalent root paths and inherited Dockerfiles', QUICK, () => {
-	const root = resolve('/compose-fixtures/demo')
-	const absoluteRoot = resolve(root).replaceAll('\\', '/')
-	for (const context of ['.', './', 'nested/../', "'.'", '"./"', `../${basename(root)}`, `'${absoluteRoot}'`]) {
-		const base = `services:
-  app:
-    build: .
-  database:
-    build:
-      context: nested
-      dockerfile: Dockerfile.database
-`
-		const rollback = `services:
-  database:
-    build:
-      context: ${context}
-`
-		const read = (name) => name === 'docker-compose.yml' ? base : rollback
-		assert.deepEqual([...rootContextDockerfiles(read, root)], ['Dockerfile', 'Dockerfile.database'],
-			`rollback context ${context} must retain its inherited Dockerfile`)
-	}
-})
-
-test('Compose root aliases are checked in both short and mapping build forms', QUICK, () => {
-	const root = resolve('/compose-fixtures/demo')
-	for (const context of [`../${basename(root)}`, `'${root.replaceAll('\\', '/')}'`]) {
-		for (const build of [`build: ${context}`, `build:\n      context: ${context}\n      dockerfile: Dockerfile.postgres`]) {
-			const read = (name) => name === 'docker-compose.yml'
-				? `services:\n  postgres:\n    ${build}\n` : 'services:\n  postgres:\n    image: postgres\n'
-			assert.deepEqual([...rootContextDockerfiles(read, root)], [build.includes('dockerfile:') ? 'Dockerfile.postgres' : 'Dockerfile'])
-		}
-	}
-	const read = (name) => name === 'docker-compose.yml'
-		? 'services:\n  app:\n    build: .\n  migrations:\n    build:\n      context: ./migrations\n      dockerfile: Dockerfile.migrations\n'
-		: 'services:\n  app:\n    image: app\n'
-	assert.deepEqual([...rootContextDockerfiles(read)], ['Dockerfile'])
-})
-
-test('Compose context and Dockerfile scalars cannot hide on nested lines', QUICK, () => {
-	for (const name of ['docker-compose.yml', 'docker-compose.rollback.yml']) {
-		const read = (file) => file === name
-			? 'services:\n  postgres:\n    build: migrations\n      /..\n'
-			: 'services:\n  app:\n    build: .\n  postgres:\n    build:\n      context: migrations\n      dockerfile: Dockerfile.postgres\n'
-		assert.throws(() => rootContextDockerfiles(read), /a short build context cannot have nested lines/)
-	}
-	for (const [key, path] of [['dockerfile', 'Dockerfile.postgres'], ['context', './migrations']]) {
-		for (const name of ['docker-compose.yml', 'docker-compose.rollback.yml']) {
-			const read = (file) => file === name
-				? `services:\n  postgres:\n    build:\n      ${key}:\n        ${path}\n`
-				: 'services:\n  postgres:\n    build: .\n'
-			assert.throws(() => rootContextDockerfiles(read), new RegExp(`${key}: expected a single-line literal path`))
-		}
-	}
-})
-
-test('Compose declarations cannot hide after unsupported line breaks in comments', QUICK, () => {
-	for (const name of ['docker-compose.yml', 'docker-compose.rollback.yml']) {
-		for (const separator of ['\r', '\u0085', '\u2028', '\u2029']) {
-			for (const declaration of ['# build note' + separator + '    build: .', 'build:\n      context: .\n      # image note' + separator + '      dockerfile: Dockerfile.alt']) {
-				const read = (file) => file === name
-					? `services:\n  app:\n    ${declaration}\n`
-					: 'services:\n  app:\n    build: .\n'
-				assert.throws(() => rootContextDockerfiles(read), /only LF and CRLF line breaks are supported/,
-					`${name}, separator U+${separator.charCodeAt(0).toString(16)}, ${declaration}`)
-			}
-		}
-		const read = (file) => file === name
-			? 'services:\r\n  app:\r\n    # build note\r\n    build:\r\n      context: .\r\n      dockerfile: Dockerfile.alt\r\n'
-			: 'services:\n  app:\n    build: .\n'
-		assert.ok(rootContextDockerfiles(read).has('Dockerfile.alt'), `${name}: CRLF declarations are read`)
-	}
-})
-
-test('Compose Dockerfiles cannot use drive-letter paths', QUICK, () => {
-	for (const name of ['docker-compose.yml', 'docker-compose.rollback.yml']) {
-		const read = (file) => file === name
-			? 'services:\n  postgres:\n    build:\n      context: .\n      dockerfile: C:/Dockerfile.postgres\n'
-			: 'services:\n  postgres:\n    build: .\n'
-		assert.throws(() => rootContextDockerfiles(read), /Dockerfile must be inside the repository/)
-	}
-})
-
-// The rule for leaving the top-level directory `dir` out of the Docker build
-// context, checked as written and failing closed:
-// - for each repository-root build in docker-compose.yml and
-//   docker-compose.rollback.yml, no <dockerfile>.dockerignore exists (Docker
-//   reads it in place of .dockerignore); omitted dockerfile means Dockerfile
-//   unless inherited by the merged rollback build mapping;
-// - literal build contexts resolve against the checkout directory, including
-//   parent-relative and absolute aliases; nested context/dockerfile scalars
-//   require reader support rather than silently falling back to defaults;
-// - Compose input uses LF or CRLF line breaks; other YAML line separators
-//   are refused before comments and declarations are read;
+// The host tests render both Compose models to confirm Docker uses the
+// root ignore file for each build. Check its exclusion rules here:
 // - .dockerignore holds only printable ASCII, tabs and line breaks, a
 //   byte-order mark at the very start aside;
 // - a trimmed line is exactly `dir`, `/dir`, `./dir`, `dir/`, `/dir/` or
@@ -774,11 +612,6 @@ test('Compose Dockerfiles cannot use drive-letter paths', QUICK, () => {
 // `dir` out. A `*` in a later segment of a `!` pattern is not looked at:
 // the path it matches still starts with the first segment's name.
 function assertContextLeavesOut(dir) {
-	for (const dockerfile of rootContextDockerfiles()) {
-		const override = `${dockerfile}.dockerignore`
-		assert.equal(existsSync(new URL(`../../${override}`, import.meta.url)), false,
-			`there may be no ${override}, which Docker reads in place of .dockerignore`)
-	}
 	const read = readRepoFile('.dockerignore')
 	const text = read.charCodeAt(0) === 0xfeff ? read.slice(1) : read
 	const odd = /[^\t\r\n -~]/.exec(text)
