@@ -29,7 +29,7 @@ Open the page, get a random name, drop notes on a shared canvas. Every note, cur
 | Input validation | server | Board titles, note content, colors, and coordinates are validated and bounded |
 | Rate limiting | extensions | 100 action RPCs per 10 seconds per visitor and 800 per network across replicas |
 | Presence | extensions | Who's online globally and on each board, with heartbeat + maxAge cleanup |
-| Cursors | extensions | Live cursor overlay with per-topic throttle (~60 broadcasts/sec) |
+| Cursors | extensions | Live cursor overlay with an 8 ms per-topic interval by default |
 | Cursor snapshots | extensions | Joining users instantly see existing cursor positions |
 | Circuit breaker | extensions | Redis failures degrade gracefully instead of blocking |
 | Real-time unsubscribe | adapter 0.4.0 | Presence and cursors clean up immediately on page navigation |
@@ -256,7 +256,7 @@ Key optimizations:
 - **Canvas 2D** instead of SVG for cursors (zero DOM diffing per frame)
 - **Bitmap label cache** -- user names rendered to offscreen canvases once, then `drawImage()` per frame
 - **rAF cursor throttle** -- outbound cursor moves coalesced to one per animation frame
-- **Per-topic broadcast budget** -- server caps cursor broadcasts at ~60/sec per board regardless of user count
+- **Per-topic broadcast budget** -- each replica sends up to 1,024 movers per board every 8 ms by default (up to 125 ticks per second)
 - **RAF event batching** -- incoming WebSocket events coalesced into one Svelte store update per frame
 - **Batched publish** -- arrangement actions publish all note updates + activity in a single `ctx.batch()` call instead of N+1 individual publishes
 - **Batch SQL** -- arrangement actions update all notes in a single `unnest()` query instead of N+1
@@ -1260,7 +1260,7 @@ The copy holds the tracked files of the commit `HEAD` names when the run starts.
 |---|---|
 | `unit` | `npm run test:unit` |
 | `integration` | `npm run test:integration` |
-| `crud` | Main-tier specs for board and note operations, realtime sync, undo and redo, and the todos and pagination demos: `board`, `board-settings`, `note-operations`, `note-color-selection`, `realtime-sync`, `undo-redo`, `demos-todos-rollback`, `demos-pagination` |
+| `crud` | Main-tier specs for board and note operations, realtime sync, deletion undo, todos and pagination (`board`, `board-settings`, `note-operations`, `note-color-selection`, `realtime-sync`, `undo-redo`, `demos-todos-rollback`, `demos-pagination`) |
 | `presence` | Main-tier specs for board presence and its roster, lobbies, multiplayer and chat room occupancy: `board-presence.redis`, `demos-lobbies`, `demos-multiplayer`, `demos-chat` |
 | `cursors` | Main-tier specs for board cursors: `presence-cursors`, `board-participation`, `board` |
 | `clustered-smooth` | Cluster specs of the demos built on smoothed entity state, on four replicas: `demos-shooter.cluster`, `demos-arena.cluster`, `demos-arena-four.cluster` |
@@ -1377,46 +1377,53 @@ source per worker in shipped builds. Setting it in `.env` has no effect.
 
 ## Project structure
 
-```
-scripts/                            -- build, migrate, deploy, cert + reset helpers, test runners
-migrations/                         -- ordered, checksummed SQL (see Database)
-test/
-├── e2e/                            -- Playwright specs: board app + one per demo page
-└── unit/                           -- unit tests (run via scripts/run-unit.mjs)
+```text
+migrations/                         -- Ordered, checksummed SQL
+scripts/                            -- Build, migration, deployment and test runners
+└── host/                           -- Firewall, disk capacity and backup verification
 src/
-├── hooks.ws.js                     -- WebSocket lifecycle: identity, presence, cursors,
-│                                      tenant resolver, admin plane, coordinator wiring
-├── hooks.server.js                 -- Stress-board bootstrap, Host check, framing header,
-│                                      error handler
-├── app.html                        -- HTML shell with Svelte favicon
-├── app.css                         -- Tailwind + DaisyUI setup
-├── routes/
-│   ├── +layout.svelte              -- Navbar, connection status, 'outdated bundle' reload banner
-│   ├── +layout.server.js           -- Identity cookie: read or generate
-│   ├── +page.svelte                -- Home: board list + searchable demo catalog
-│   ├── board/[slug]/               -- The sticky-notes board (canvas, FAB menu)
-│   ├── demos/                      -- One page per demo, shared sidebar layout
-│   ├── api/demos/                  -- Webhook sink + inbound news webhook + org/tenant switchers
-│   ├── healthz/                    -- Dependency-aware health (readiness is the adapter's /readyz)
-│   └── metrics/                    -- Prometheus-style metrics
+├── app.css                         -- Tailwind and DaisyUI setup
+├── app.html                        -- HTML shell
+├── env.js                          -- SvelteKit environment variables
+├── hooks.server.js                 -- Host check, response headers and error handling
+├── hooks.ws.js                     -- Identity, origin policy and WebSocket lifecycle
 ├── lib/
-│   ├── names.js                    -- Random name/color/slug generator
-│   ├── configure-app.js            -- App-wide realtime client options, merged under page options
-│   ├── protocol-version.js         -- Shared wire/contract version (server + client)
-│   ├── server/
-│   │   ├── db.js                   -- Postgres + in-memory (touch, delete, stale cleanup)
-│   │   ├── redis.js                -- Redis client, pub/sub bus, coordinators (CRDT, smooth,
-│   │   │                              alarms, dead-letter, webhook controls), presence, breaker
-│   │   ├── topics.js               -- Topic registry: single source of truth for every topic
-│   │   ├── demo-purge.js           -- Cron purge of demo user-content
-│   │   ├── tasks.js                -- Durable task runner (jobs demo)
-│   │   ├── validate.js             -- Input validation (UUID, bounds, allowlist)
-│   │   └── ...                     -- identity sessions, readiness, metrics, upload staging
-│   └── components/                 -- Board UI (StickyNote, Canvas, CursorOverlay, ...)
-└── live/
-    ├── boards.js + boards/         -- Board CRUD, notes, activity, settings, cursors
-    └── demos/                      -- One module per demo page; game demos add pure
-                                       .shared.js sim modules shared client/server
+│   ├── client/                     -- Cursor overlay and deletion undo
+│   ├── components/                 -- Shared Svelte components
+│   ├── configure-app.js            -- Realtime client options
+│   ├── demo-catalog.js             -- Demo navigation and descriptions
+│   └── server/
+│       ├── db.js                   -- PostgreSQL and in-memory board stores
+│       ├── identity-session.js      -- Visitor sessions
+│       ├── redis.js                -- Presence, cursors, pub/sub and coordinators
+│       ├── tasks.js                -- Durable job runner
+│       └── topics.js               -- Realtime topic names
+├── live/
+│   ├── _purge.js                   -- Scheduled demo cleanup
+│   ├── boards.js                   -- Board list and operations
+│   ├── boards/                     -- Notes, activity, settings and cursors
+│   ├── demos/                      -- Demo handlers and shared simulation code
+│   ├── gallery.js                  -- Presence counts and push recipients
+│   └── visitor.js                  -- Connected visitor profile
+└── routes/
+    ├── +layout.server.js           -- Session cookie and visitor profile
+    ├── +layout.svelte              -- Navigation and connection status
+    ├── +page.svelte                -- Board list and searchable demo catalog
+    ├── api/demos/                  -- Webhooks and session switches
+    ├── api/field-performance/      -- Optional measurements and exports
+    ├── board/[slug]/               -- Sticky notes board
+    ├── demos/                      -- Demo pages and shared sidebar
+    ├── healthz/                    -- Dependency health
+    └── metrics/                    -- Prometheus metrics
+static/                             -- Browser assets
+test/
+├── e2e/                            -- Playwright browser and cluster tests
+├── fixtures/                       -- Test inputs
+├── helpers/                        -- Shared test utilities
+├── host/                           -- Python tests for host operations
+├── integration/                    -- PostgreSQL integration tests
+├── redis/                          -- Redis integration tests
+└── unit/                           -- Node unit tests
 ```
 
 ---
