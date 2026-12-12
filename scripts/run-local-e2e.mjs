@@ -26,7 +26,7 @@ const postgresName = `srd-test-postgres-${suffix}`
 const redisName = `srd-test-redis-${suffix}`
 // The build this run serves, owned by this run alone. Inside the repo rather
 // than the OS temp dir on purpose: the built server imports bare specifiers
-// (uWebSockets.js, svelte-realtime/server, the extensions entry points), so it
+// (the adapter's native loader, svelte-realtime/server, the extensions entry points), so it
 // only resolves from a directory that has this checkout's node_modules above
 // it. `srd-build-<pid>-<timestamp>` matches the container naming, which is
 // what lets the startup sweep reclaim one left by a killed run.

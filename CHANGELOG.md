@@ -162,6 +162,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Both Docker stages use Node 22.24.0 on Debian trixie and install dependencies without Git. CI runs on Ubuntu 24.04.
+
 - The app runs on svelte-adapter-uws 0.6.0-next.99, svelte-adapter-uws-extensions 0.6.0-next.66 and svelte-realtime 0.6.0-next.93, with every other dependency at its current release. uWebSockets.js 20.69.0 comes bundled with the adapter instead of as a direct dependency, and the icons come from `@lucide/svelte`, which replaces the deprecated `lucide-svelte`.
 - Every replica arms strict wire-subscribe authorization at startup and does not boot when the adapter cannot confirm it. The privacy demo's reset windows take their generation from one Redis store shared by all replicas, so every replica re-keys its noise the same way. On shutdown, RPC and cron work already running gets up to five seconds to finish before the stores close.
 - PostgreSQL migration `012_demo_jobs_pending_capacity.sql` (required by readiness and the deploy check) brings the jobs tables to the task runner's current schema: pending-task counts kept by statement triggers, the pending-age index, deferred claim settlement and the sampler lease table. It counts the jobs already pending when it runs, and workers of the previous release keep running jobs against it. The migration text guard accepts a plpgsql function pinned to `pg_catalog`.
@@ -222,7 +224,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Readiness requires migrations `009_job_receipt_admission.sql` and `010_board_source_capacity.sql`. Job admission limits concurrent checks per source before taking a database connection. Rolling back to the old receipt cleanup can allow a retry to create a second job after its original receipt is removed.
 - Chat passive renewal follows the opening network. During the initial inventory invalid historic room names are unlinked, and appending may be refused while unattributed history could exceed 64 KiB per visitor or over 200 custom rooms remain. The after-drain rebuild reports a temporary storage-check refusal while it runs. Until it has run, totals can stay overstated when an older image removed stored data without refunding its source charge.
 
-- `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.97`, `0.6.0-next.65`, `0.6.0-next.92`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
+- `svelte-adapter-uws`, `svelte-adapter-uws-extensions` and `svelte-realtime` are declared at exact versions (`0.6.0-next.99`, `0.6.0-next.66`, `0.6.0-next.93`). With caret ranges a fresh resolution could pick a later prerelease than the three that were tested together.
 
 - The `/demos/topk` and `/demos/news` firehoses pause without leaderboard watchers and wake for visitors on any replica. Workers retry failed subscriptions to the shared watcher counts with a 1 to 5 second backoff while they have watchers. While a worker still holds the cron lease, the watcher gate allows events if its subscription is unavailable or the Redis breaker is unhealthy. Losing the lease stops the cron. The leader trims news stories whether the view firehose is active or idle.
 

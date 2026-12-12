@@ -4,9 +4,7 @@
 # subsequent rebuild. Bump the digest manually when the operator decides to
 # pull in upstream security fixes (the existing `docker compose build` does
 # not auto-resolve to newer image versions once pinned).
-FROM node:22-trixie-slim@sha256:19e006436508fe491c9f9f0e673b3bf9a68a6946b5d273088c1dc207574ae4ed AS build
-
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+FROM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1 AS build
 
 WORKDIR /app
 
@@ -35,7 +33,7 @@ RUN npm run build
 
 # --- Production stage ---
 # Same digest as the build stage. Bump in lockstep.
-FROM node:22-trixie-slim@sha256:19e006436508fe491c9f9f0e673b3bf9a68a6946b5d273088c1dc207574ae4ed
+FROM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 
 # gosu lets the entrypoint drop from root to the `node` user after the
 # cert-copy step. The official node image already ships a `node` UID 1000.
@@ -59,12 +57,7 @@ WORKDIR /app
 # identically to the build stage. Slight cost: a second npm install during
 # rebuilds; offset by a meaningfully smaller image and zero devDeps shipped.
 COPY package.json package-lock.json ./
-RUN apt-get update \
-	&& apt-get install -y --no-install-recommends git \
-	&& npm ci --omit=dev \
-	&& npm cache clean --force \
-	&& apt-get purge -y --auto-remove git \
-	&& rm -rf /var/lib/apt/lists/*
+RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=build /app/build ./build
 COPY scripts/entrypoint.sh ./
