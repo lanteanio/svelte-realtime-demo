@@ -937,9 +937,10 @@ const box = await locator.boundingBox();
  * requests seen for `rpc` (with their times) and the app sockets opened.
  */
 export async function refuseRpc(page, rpc, /** @type {{ times?: number, code?: string, retryAfter?: number }} */ { times = 1, code = 'SERVICE_UNAVAILABLE', retryAfter } = {}) {
-	const seen = { attempts: 0, at: /** @type {number[]} */ ([]), connections: 0 };
+	const seen = { attempts: 0, at: /** @type {number[]} */ ([]), connections: 0, disconnect: async () => {} };
 	await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 		seen.connections++;
+		seen.disconnect = () => socket.close({ code: 1012 });
 		const server = socket.connectToServer();
 		socket.onMessage((payload) => {
 			if (typeof payload !== 'string') return server.send(payload);

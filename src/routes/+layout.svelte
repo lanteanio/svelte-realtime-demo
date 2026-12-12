@@ -75,7 +75,6 @@
 	let connectedVisitor = $state(/** @type {(import('$lib/visitor-identity').Visitor & {temporary: boolean}) | null} */ (null))
 	const identity = $derived(connectedVisitor ?? data.identity)
 	const temporaryIdentity = $derived(connectedVisitor?.temporary ?? data.temporaryIdentity)
-	const waitingForTemporaryName = $derived(temporaryIdentity && !connectedVisitor)
 	provideVisitorIdentity({
 		get current() { return identity },
 		get temporary() { return temporaryIdentity },
@@ -235,8 +234,14 @@
 			<!-- Identity -->
 			{#if identity}
 				<div class="flex items-center gap-1 text-sm" data-testid="navbar-identity">
-					<User size={14} class="shrink-0" style="color: {identity.color}" />
-					<span class="font-medium max-w-24 break-words leading-tight sm:max-w-none" data-testid="visitor-name">{waitingForTemporaryName ? 'Temporary visitor' : identity.name}</span>
+					<!-- The browser can decline a session that the document just issued. -->
+					{#if connectedVisitor}
+						<User size={14} class="shrink-0" style="color: {connectedVisitor.color}" />
+						<span class="font-medium max-w-24 break-words leading-tight sm:max-w-none" data-testid="visitor-name">{connectedVisitor.name}</span>
+					{:else}
+						<User size={14} class="shrink-0" />
+						<span>Visitor</span>
+					{/if}
 				</div>
 
 				<!-- Note color picker (wide desktop only) -->
