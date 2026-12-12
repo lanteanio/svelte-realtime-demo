@@ -164,13 +164,17 @@ test.describe('FAB arrangements on a large board', () => {
 	const BULK = 290;
 	const AUTHORS = 41;
 
-	async function query(text, params) {
+	function harnessDatabase() {
 		const raw = process.env.DATABASE_URL;
 		if (!raw) throw new Error('DATABASE_URL is not set; the local e2e harness provides it');
 		if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(raw).hostname)) {
 			throw new Error(`refusing a non-loopback Postgres: ${new URL(raw).host}`);
 		}
-		const client = new pg.Client({ connectionString: raw, connectionTimeoutMillis: 5000 });
+		return new pg.Client({ connectionString: raw, connectionTimeoutMillis: 5000 });
+	}
+
+	async function query(text, params) {
+		const client = harnessDatabase();
 		await client.connect();
 		try {
 			return await client.query(text, params);
@@ -180,7 +184,7 @@ test.describe('FAB arrangements on a large board', () => {
 	}
 
 	/** Charge seeded notes to the board creator and retire the fixture after the check. */
-	async function withSeededBoard(page, verify) {
+	async function withSeededBoard(page, verify, { bulk = BULK, authors = AUTHORS, contentLength = 0 } = {}) {
 		// The UI's create action immediately opens the empty board. Direct SQL
 		// sends no mutation to invalidate that snapshot, so seed before the
 		// first board subscription using the same visitor's creation RPC.
@@ -196,18 +200,18 @@ test.describe('FAB arrangements on a large board', () => {
 			slug = board.slug;
 			const seeded = await query(`
 				INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner)
-				SELECT b.board_id, '', 200, 200,
+				SELECT b.board_id, repeat('x', $4::int), 200, 200,
 				       CASE WHEN g <= $2 THEN '#fef08a' ELSE '#bfdbfe' END,
 				       CASE WHEN g <= $2 THEN 'Bulk Author' ELSE 'Author ' || g END,
 				       0, b.capacity_owner
 				  FROM board AS b, generate_series(1, $2::int + $3::int) AS g
 				 WHERE b.slug = $1 AND b.capacity_owner IS NOT NULL
-			`, [slug, BULK, AUTHORS]);
-			expect(seeded.rowCount, 'notes seeded under the board creator').toBe(BULK + AUTHORS);
+			`, [slug, bulk, authors, contentLength]);
+			expect(seeded.rowCount, 'notes seeded under the board creator').toBe(bulk + authors);
 			await page.goto(`/board/${slug}`);
 			await waitForBoardReady(page);
-			await expect(getNotes(page)).toHaveCount(BULK + AUTHORS);
-			await verify(slug);
+			await expect(getNotes(page)).toHaveCount(bulk + authors);
+			await verify(slug, { ws, boardId: board.board_id });
 		} finally {
 			for (const socket of sockets) socket.close();
 			if (slug) await query('DELETE FROM board WHERE slug = $1', [slug]);
@@ -252,6 +256,86 @@ test.describe('FAB arrangements on a large board', () => {
 			});
 		});
 	}
+
+	// Together these notes are larger than one replay entry may be, so a
+	// visitor sees the arrangement only if each moved note travels on its own.
+	test('an arrangement of a content-heavy board reaches every visitor', async ({ page, browser }) => {
+		test.setTimeout(90_000);
+		const NOTES = 150;
+		await withSeededBoard(page, async (slug) => {
+			const observerContext = await browser.newContext();
+			try {
+				const observer = await observerContext.newPage();
+				await observer.goto(`/board/${slug}`);
+				await waitForBoardReady(observer);
+				await expect(getNotes(observer)).toHaveCount(NOTES);
+
+				await clickFabAction(page, 'Shuffle notes');
+				await expect.poll(async () => new Set((await storedPositions(slug)).map(({ x, y }) => `${x},${y}`)).size,
+					{ timeout: 15_000, message: 'stored positions' }).toBe(NOTES);
+				const stored = await storedPositions(slug);
+				await verifyRenderedPositions(observer, stored);
+				await verifyRenderedPositions(page, stored);
+				await expect(page.getByTestId('arrange-error')).toHaveCount(0);
+			} finally {
+				await observerContext.close();
+			}
+		}, { bulk: NOTES, authors: 0, contentLength: 2000 });
+	});
+
+	// Hold the arrangement after its read and verify a simultaneous create
+	// waits on the board lock, then reaches both visitors after the layout.
+	test('a note added while an arrangement runs stays on every board view', async ({ page, browser }) => {
+		test.setTimeout(60_000);
+		const SEEDED = 4;
+		await withSeededBoard(page, async (slug, { ws, boardId }) => {
+			const observerContext = await browser.newContext();
+			const blocker = harnessDatabase();
+			await blocker.connect();
+			let holding = false;
+			try {
+				const observer = await observerContext.newPage();
+				await observer.goto(`/board/${slug}`);
+				await waitForBoardReady(observer);
+				await expect(getNotes(observer)).toHaveCount(SEEDED);
+
+				await blocker.query('BEGIN');
+				holding = true;
+				await blocker.query('SELECT 1 FROM note WHERE board_id = $1 ORDER BY created_at, note_id LIMIT 1 FOR UPDATE', [boardId]);
+				await clickFabAction(page, 'Re-arrange by color');
+				// The arrangement's transaction holds a 5 s lock timeout from here on.
+				await expect.poll(async () => Number((await blocker.query(
+					'SELECT count(*) AS waiting FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))'
+				)).rows[0].waiting), { timeout: 3_000, message: 'arrangement waits on the held note' }).toBe(1);
+
+				const content = `Added mid-arrangement ${crypto.randomUUID().slice(0, 8)}`;
+				const creating = callRpc(ws, 'boards/notes/createNote', [boardId, { content, x: 600, y: 300 }], { idempotencyKey: crypto.randomUUID() });
+				await expect.poll(async () => Number((await blocker.query(`
+					SELECT count(*) AS waiting FROM pg_locks
+					WHERE locktype = 'advisory' AND classid = 7319 AND objid = hashtext($1)::oid AND NOT granted
+				`, [boardId])).rows[0].waiting), { timeout: 2_000, message: 'creation waits on the arrangement' }).toBe(1);
+				await blocker.query('COMMIT');
+				holding = false;
+				await creating;
+
+				const seededPositions = async () => (await query(
+					"SELECT x, y FROM note WHERE board_id = $1 AND content = ''", [boardId])).rows;
+				await expect.poll(async () => new Set((await seededPositions()).map(({ x, y }) => `${x},${y}`)).size,
+					{ timeout: 10_000, message: 'arranged positions' }).toBe(SEEDED);
+				const arranged = await seededPositions();
+				for (const view of [page, observer]) {
+					await verifyRenderedPositions(view, arranged);
+					await expect(getNotes(view)).toHaveCount(SEEDED + 1);
+					await expect(getNotes(view).filter({ hasText: content })).toHaveCount(1);
+				}
+				await expect(page.getByTestId('arrange-error')).toHaveCount(0);
+			} finally {
+				if (holding) await blocker.query('ROLLBACK').catch(() => {});
+				await blocker.end();
+				await observerContext.close();
+			}
+		}, { bulk: SEEDED, authors: 0 });
+	});
 
 	test('a failed arrangement is shown, not left to the console', async ({ page }) => {
 		const path = await createBoard(page, `FAB Error ${Date.now()}`);

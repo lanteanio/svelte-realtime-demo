@@ -13,6 +13,36 @@ after(async () => {
 	await external.end()
 })
 
+test('a session lock spans committed delivery and never survives rollback or a failed publication', async () => {
+	const board = await db.createBoard({ title: 'Committed delivery', slug: crypto.randomUUID() })
+	const id = board.board_id
+	const lockCount = async () => Number((await external.query(`
+		SELECT count(*) AS locks FROM pg_locks WHERE locktype = 'advisory'
+		  AND classid = 7319 AND objid = hashtext($1)::oid AND granted
+	`, [id])).rows[0].locks)
+	let deliveries = 0
+	await assert.rejects(db.withBoardNoteLock(id, async (_client, afterCommit) => {
+		afterCommit(() => { deliveries++ })
+		throw new Error('transaction failed')
+	}), /transaction failed/)
+	assert.equal(deliveries, 0)
+	assert.equal(await lockCount(), 0)
+	await assert.rejects(db.withBoardNoteLock(id, async (client, afterCommit) => {
+		const note = await db.createNote({
+			boardId: id, content: 'Visible before delivery', x: 100, y: 100, color: '#fef08a', creatorName: 'Visitor'
+		}, client)
+		afterCommit(async () => {
+			assert.equal(await lockCount(), 1)
+			const seen = await external.query('SELECT content FROM note WHERE note_id = $1', [note.note_id])
+			assert.equal(seen.rows[0].content, note.content)
+			deliveries++
+			throw new Error('publication failed')
+		})
+	}), /publication failed/)
+	assert.equal(deliveries, 1)
+	assert.equal(await lockCount(), 0)
+})
+
 test('a pool of one completes every nested note-window mutation on the lock client', async () => {
 	const board = await db.createBoard({ title: 'Single connection lock', slug: crypto.randomUUID() })
 	const note = await db.createNote({
@@ -28,6 +58,11 @@ test('a pool of one completes every nested note-window mutation on the lock clie
 	try {
 		await Promise.race([
 			db.withBoardNoteLock(board.board_id, async client => {
+				const created = await db.createNote({
+					boardId: board.board_id, content: 'Nested create', x: 100, y: 100,
+					color: '#fef08a', creatorName: 'Visitor', ownerId: actorId
+				}, client)
+				assert.equal(created.content, 'Nested create')
 				const updated = await db.updateNote(note.note_id, { x: 200, y: 220 }, client)
 				assert.equal(updated.x, 200)
 				const [batched] = await db.batchUpdateNotes([{ note_id: note.note_id, x: 300, y: 320, z_index: 4 }], client)

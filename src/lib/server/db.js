@@ -108,25 +108,59 @@ async function boardTransaction(write) {
 const BOARD_OWNER_LOCK_NS = 2271
 const BOARD_NOTE_LOCK_NS = 7319
 
-/** Serialize a board's note mutations and their publish invocation across replicas. */
+/**
+ * A session lock keeps the next writer out until publication, even after
+ * COMMIT. Only committed changes reach subscribers. If release is uncertain,
+ * destroy this pool connection so the next borrower cannot inherit the lock.
+ */
 async function pgWithBoardNoteLock(boardId, write) {
-	return boardTransaction(async client => {
+	const key = [BOARD_NOTE_LOCK_NS, boardId]
+	const client = await pool.connect()
+	const publications = []
+	let locked = false
+	let transaction = false
+	let discard = false
+	try {
+		await client.query('BEGIN')
+		transaction = true
 		await client.query("SET LOCAL lock_timeout = '5s'")
-		await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [BOARD_NOTE_LOCK_NS, boardId])
-		return write(client)
-	})
+		await client.query('SELECT pg_advisory_lock($1, hashtext($2))', key)
+		locked = true
+		const result = await write(client, fn => publications.push(fn))
+		await client.query('COMMIT')
+		transaction = false
+		for (const publish of publications) await publish()
+		return result
+	} catch (error) {
+		if (!locked) discard = true
+		if (transaction) {
+			try { await client.query('ROLLBACK') } catch { discard = true }
+		}
+		throw error
+	} finally {
+		if (locked && !discard) {
+			try {
+				const { rows } = await client.query('SELECT pg_advisory_unlock($1, hashtext($2)) AS released', key)
+				discard = rows[0]?.released !== true
+			} catch { discard = true }
+		}
+		client.release(discard)
+	}
 }
 
 // Check the session after any previous erasure of this owner and before
 // taking shared storage locks. A later erasure waits for this write to commit.
-async function withBoardOwner(ownerId, verifyActive, write) {
-	if (!ownerId) return write(pool)
-	return boardTransaction(async client => {
+async function withBoardOwner(ownerId, verifyActive, write, lockedClient = null) {
+	if (!ownerId) return write(lockedClient ?? pool)
+	async function checkedWrite(client) {
 		await client.query("SET LOCAL lock_timeout = '2s'")
 		await client.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [BOARD_OWNER_LOCK_NS, ownerId])
 		if (verifyActive) await verifyActive()
 		return write(client)
-	})
+	}
+	// A note creation already holds the board lock. Reusing its transaction
+	// avoids waiting for a second pool slot while the first one is held.
+	return lockedClient ? checkedWrite(lockedClient) : boardTransaction(checkedWrite)
 }
 
 function pgGetBoard(boardId) {
@@ -269,12 +303,12 @@ function pgListNotes(boardId, queryable = pool) {
 	`, [boardId, BOARD_LIMITS.board.notes], queryable)
 }
 
-function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null, sourceId = null, verifyActive = undefined }) {
+function pgCreateNote({ boardId, content, x, y, color, creatorName, ownerId = null, sourceId = null, verifyActive = undefined }, lockedClient = null) {
 	return withBoardOwner(ownerId, verifyActive, client => sql(`
 		INSERT INTO note (board_id, content, x, y, color, creator_name, z_index, capacity_owner, capacity_source)
 		VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8)
 		  RETURNING note_id, board_id, content, x, y, color, creator_name, z_index
-	`, [boardId, content, x, y, color, creatorName, ownerId, sourceId], client).then(rows => rows[0]))
+	`, [boardId, content, x, y, color, creatorName, ownerId, sourceId], client).then(rows => rows[0]), lockedClient)
 }
 
 /** Update specific fields on a note. Same allowlist pattern as pgUpdateBoard. */
@@ -600,7 +634,12 @@ export const deleteStaleBoards = pool ? pgDeleteStaleBoards : memDeleteStaleBoar
 export const listNotes = pool ? pgListNotes : memListNotes
 export const createNote = pool ? pgCreateNote : memCreateNote
 export const updateNote = pool ? pgUpdateNote : memUpdateNote
-export const withBoardNoteLock = pool ? pgWithBoardNoteLock : async (_boardId, write) => write(null)
+export const withBoardNoteLock = pool ? pgWithBoardNoteLock : async (_boardId, write) => {
+	const publications = []
+	const result = await write(null, fn => publications.push(fn))
+	for (const publish of publications) await publish()
+	return result
+}
 export const batchUpdateNotes = pool ? pgBatchUpdateNotes : memBatchUpdateNotes
 export const ensureBoard = pool ? pgEnsureBoard : memEnsureBoard
 export const deleteNote = pool ? pgDeleteNote : memDeleteNote

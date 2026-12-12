@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
-import { BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
+import { BOARD_LIMITS, BOARD_WINDOW_EVENTS } from '../../src/lib/server/board-capacity.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
-import { publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
+import { publishNoteRow, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers(overrides = {}) {
 	let row = { note_id: 'note', board_id: 'board', content: 'Saved', x: 10, y: 20, color: '#fef08a', creator_name: 'Visitor', z_index: 0 }
@@ -29,16 +29,18 @@ async function handlers(overrides = {}) {
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const boardNoteSnapshots = createNoteSnapshotCache({ ttlMs: 150 })
 	const deps = {
-		live, LiveError, BOARD_WINDOW_EVENTS, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope,
+		live, LiveError, BOARD_WINDOW_EVENTS, publishNoteRow, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope,
 		boardNoteSnapshots,
 		withBoardNoteLock: async (_boardId, write) => {
 			const before = row
 			const txClient = { locked: true }
-			const result = await write(txClient)
+			const publications = []
+			const result = await write(txClient, fn => publications.push(fn))
 			if (commitBehavior) {
 				try { await commitBehavior() }
 				catch (error) { row = before; throw error }
 			}
+			for (const publish of publications) await publish()
 			return result
 		},
 		boardWrite: async write => await write(), boardOwnerBinding: ctx => ({ ownerId: ctx.user.id }),
@@ -166,7 +168,10 @@ test('arrangement does not deadlock on a pending timer flush waiting for the boa
 			}
 			lockHeld = true
 			try {
-				return await write({ locked: true })
+				const publications = []
+				const result = await write({ locked: true }, fn => publications.push(fn))
+				for (const publish of publications) await publish()
+				return result
 			} finally {
 				lockHeld = false
 				lockWaiters.shift()?.()
@@ -391,22 +396,24 @@ test('deletion waits for an in-flight position write before snapshotting', async
 	assert.equal(h.calls.snapshots[0].row.x, 410)
 })
 
-test('hydration and each arrangement emit one refreshed snapshot per active scope in hydration order and flush only their board', async () => {
+test('each arrangement emits an updated row per moved note in every scope in hydration order and flushes only its board', async () => {
 	const boards = ['a', 'a', 'b']
-	const rows = boards.map((board_id, index) => ({ board_id, note_id: 'n' + index, x: index, y: index, color: 'blue', creator_name: 'visitor' }))
+	const rows = boards.map((board_id, index) => ({ board_id, note_id: 'n' + index, content: 'Note ' + index, x: index, y: index, color: 'blue', creator_name: 'visitor', z_index: 0 }))
 	const byId = new Map(rows.map(row => [row.note_id, row]))
 	const writes = []
 	const batches = []
+	let beforeBatch = []
 	const h = await handlers({
-		dbGetNote: async id => byId.get(id),
-		listNotes: async id => rows.filter(row => row.board_id === id),
-		dbUpdateNote: async (id, fields) => { writes.push(id); return Object.assign(byId.get(id), fields) },
+		dbGetNote: async id => ({ ...byId.get(id) }),
+		listNotes: async id => rows.filter(row => row.board_id === id).map(row => ({ ...row })),
+		dbUpdateNote: async (id, fields) => { writes.push(id); return { ...Object.assign(byId.get(id), fields) } },
 		dbBatchUpdateNotes: async updates => {
+			beforeBatch = rows.filter(row => row.board_id === 'a').map(row => ({ ...row }))
 			batches.push(updates.map(update => update.note_id))
 			// Deliberately return rows in reversed order to verify snapshot order preservation.
-			return updates.map(update => Object.assign(byId.get(update.note_id), update)).reverse()
+			return updates.map(update => ({ ...Object.assign(byId.get(update.note_id), update) })).reverse()
 		},
-		cascadeColumns: groups => [...groups].flat().map(note => ({ note_id: note.note_id, x: 0, y: 0 })),
+		cascadeColumns: groups => [...groups].flat().map(note => ({ note_id: note.note_id, x: 0, y: 0, z_index: note.z_index })),
 		reconcileBatchPosition: (_entry, _version, fresh) => fresh
 	})
 	assert.deepEqual((await h.module.notes(h.ctx, 'a')).map(note => note.note_id), ['n0', 'n1'])
@@ -420,17 +427,67 @@ test('hydration and each arrangement emit one refreshed snapshot per active scop
 		const emitted = h.calls.deliveries.slice(beforePubs)
 		const noteEvents = emitted.filter(call => call.topic === 'notes:a')
 		const activityEvents = emitted.filter(call => call.topic === 'activity:a')
-		// Flush emitted 3 'updated' (n0), then arrangement emitted 3 'refreshed' (one per scope), never N per-note updates.
-		const refreshed = noteEvents.filter(call => call.event === 'refreshed')
-		assert.equal(refreshed.length, 3, 'one refreshed event per active scope')
-		for (const call of refreshed) {
-			assert.deepEqual(call.data.map(note => note.note_id), ['n0', 'n1'])
+		assert.equal(noteEvents.some(call => call.event === 'refreshed'), false, 'an arrangement never replaces the client list')
+		// The locked flush first settles the buffered drag of n0 in every scope.
+		assert.deepEqual(noteEvents.slice(0, 3).map(call => [call.event, call.data.note_id, call.data.x, call.data.y]),
+			[['updated', 'n0', 20, 10], ['updated', 'n0', 20, 10], ['updated', 'n0', 20, 10]])
+		const held = new Map(beforeBatch.map(row => [row.note_id, row]))
+		const moved = result.filter(position => {
+			const row = held.get(position.note_id)
+			return row.x !== position.x || row.y !== position.y || row.z_index !== position.z_index
+		}).map(position => position.note_id)
+		for (const scope of [null, 'acme', 'globex']) {
+			const updates = noteEvents.slice(3).filter(call => call.scope === scope)
+			assert.deepEqual(updates.map(call => call.event), moved.map(() => 'updated'))
+			assert.deepEqual(updates.map(call => call.data.note_id), moved, 'one updated row per moved note, in hydration order')
+			for (const call of updates) {
+				assert.deepEqual(call.data, byId.get(call.data.note_id), 'each event carries the whole stored row')
+			}
 		}
+		assert.equal(noteEvents.length, 3 + moved.length * 3)
 		assert.equal(activityEvents.length, 3, 'one activity event per active scope')
 		assert.deepEqual(writes.splice(0), ['n0'])
+		for (const position of result) {
+			assert.deepEqual(Object.keys(position).sort(), ['note_id', 'x', 'y', 'z_index'], 'the reply carries positions, not note content')
+		}
 	}
+
+	// Nothing moves on a repeated tidy, so no note event goes out.
+	await h.module.tidyNotes(h.ctx, 'a')
+	const beforeRepeat = h.calls.deliveries.length
+	await h.module.tidyNotes(h.ctx, 'a')
+	const repeated = h.calls.deliveries.slice(beforeRepeat)
+	assert.equal(repeated.filter(call => call.topic === 'notes:a').length, 0)
+	assert.equal(repeated.filter(call => call.topic === 'activity:a').length, 3)
+
 	await h.flush()
 	assert.ok(writes.includes('n2'), 'the independent timer still persists the other board drag')
+})
+
+test('arranging a content-heavy board publishes no note event above the replay entry limit', async () => {
+	const REPLAY_ENTRY_LIMIT = 262_144
+	const maximum = BOARD_LIMITS.board.notes
+	const rows = Array.from({ length: maximum }, () => ({
+		note_id: crypto.randomUUID(), board_id: 'board', content: 'x'.repeat(750),
+		x: 200, y: 200, color: '#fef08a', creator_name: 'Visitor', z_index: 0
+	}))
+	const byId = new Map(rows.map(row => [row.note_id, row]))
+	assert.ok(Buffer.byteLength(JSON.stringify(rows)) > REPLAY_ENTRY_LIMIT, 'the board as one payload exceeds the replay entry limit')
+	const h = await handlers({
+		listNotes: async () => rows.map(row => ({ ...row })),
+		dbBatchUpdateNotes: async updates => updates.map(update => ({ ...Object.assign(byId.get(update.note_id), update) })),
+		cascadeColumns: groups => [...groups].flat().map((note, index) => ({ note_id: note.note_id, x: 10 + index, y: 10, z_index: 0 }))
+	})
+	const result = await h.module.rearrangeNotes(h.ctx, 'board')
+	assert.equal(result.length, maximum)
+	const noteEvents = h.calls.deliveries.filter(call => call.topic === 'notes:board')
+	assert.equal(noteEvents.length, maximum * 3, 'every moved note reaches every scope once')
+	assert.equal(noteEvents.reduce((bytes, call) => bytes + Buffer.byteLength(JSON.stringify(call.data)), 0),
+		3 * rows.reduce((bytes, note) => bytes + Buffer.byteLength(JSON.stringify(note)), 0))
+	for (const call of noteEvents) {
+		assert.equal(call.event, 'updated')
+		assert.ok(Buffer.byteLength(JSON.stringify(call.data)) < REPLAY_ENTRY_LIMIT / 64)
+	}
 })
 
 test('concurrent notes stream joins coalesce onto a single listNotes query and invalidate on mutation', async () => {
@@ -460,6 +517,69 @@ test('concurrent notes stream joins coalesce onto a single listNotes query and i
 	assert.equal(listCalls, 2, 'mutation invalidates the cached snapshot')
 	release()
 	assert.equal((await afterMutation)[0].content, 'v2')
+})
+
+test('failed commits publish neither a new note nor an arrangement', async () => {
+	const h = await handlers({ dbBatchUpdateNotes: async rows => rows })
+	h.onCommit(async () => { throw new Error('commit failed') })
+	await assert.rejects(h.module.createNote(h.ctx, 'board', {}), /commit failed/)
+	await assert.rejects(h.module.shuffleNotes(h.ctx, 'board'), /commit failed/)
+	assert.deepEqual(h.calls.deliveries, [])
+})
+
+test('a failed creation relay still attempts all scopes and returns the committed note', async t => {
+	const h = await handlers()
+	const warning = t.mock.method(console, 'warn', () => {})
+	const publish = t.mock.fn((_platform, topic) => {
+		if (topic === '@t/acme/notes:board') throw new Error('test relay unavailable')
+	})
+	const ctx = { ...h.ctx, platform: { replay: { publish } } }
+	const result = await h.module.createNote(ctx, 'board', {})
+	assert.equal(result.note_id, 'note')
+	assert.equal(publish.mock.callCount(), 3)
+	assert.equal(warning.mock.callCount(), 1)
+})
+
+test('creation holds the lock until each replay scope has the row an arrangement can update', async () => {
+	const published = []
+	let release = () => {}
+	const delayed = new Promise(resolve => { release = () => resolve(undefined) })
+	let reached
+	const started = new Promise(resolve => { reached = resolve })
+	let locked = false
+	const h = await handlers({
+		withBoardNoteLock: async (_boardId, write) => {
+			locked = true
+			try {
+				const publications = []
+				const result = await write('locked-client', fn => publications.push(fn))
+				for (const publish of publications) await publish()
+				return result
+			}
+			finally { locked = false }
+		},
+		dbCreateNote: (_input, client) => {
+			assert.equal(client, 'locked-client')
+			return { note_id: 'created', board_id: 'board' }
+		}
+	})
+	const ctx = {
+		...h.ctx,
+		platform: { replay: { publish: async (_platform, topic, event, data) => {
+			published.push([topic, event, data.note_id])
+			if (topic === '@t/globex/notes:board') {
+				reached()
+				await delayed
+			}
+		} } }
+	}
+	const creating = h.module.createNote(ctx, 'board', {})
+	await started
+	assert.equal(locked, true)
+	release()
+	await creating
+	assert.equal(locked, false)
+	assert.deepEqual(published, ['notes:board', '@t/acme/notes:board', '@t/globex/notes:board'].map(topic => [topic, 'created', 'created']))
 })
 
 test('note creation passes the actual writer identity to synchronous fallback storage', async () => {

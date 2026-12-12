@@ -16,7 +16,7 @@
  * The arrangement actions (tidy, rearrange, shuffle, groupByAuthor)
  * update all notes in a single batch SQL query instead of one-by-one,
  * turning N+1 queries into 2 queries (1 read + 1 batch write), and emit one
- * refreshed snapshot per active scope instead of N per-note updates.
+ * `updated` row per note whose position or stacking changed.
  */
 
 import { live, LiveError } from 'svelte-realtime/server'
@@ -38,7 +38,7 @@ import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
-import { publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '$lib/server/tenants'
+import { publishNoteRow, publishToEveryScope, publishFinalToEveryScope, publishTransientToEveryScope } from '$lib/server/tenants'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
 import { boardNoteSnapshots } from '$lib/server/note-snapshot-cache'
 import { cascadeColumns, shuffleGrid } from '$lib/server/board-layout'
@@ -106,7 +106,7 @@ async function missingNoteError(noteId, boardId, client) {
  */
 export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { content, x, y, color }) => {
 	validateBoardId(boardId)
-	const note = await writeBoardData(() => dbCreateNote({
+	const input = {
 		boardId,
 		content: validateNoteContent(content ?? ''),
 		x: validateCoord(x ?? 200, 'x'),
@@ -114,9 +114,15 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
 		color: validateNoteColor(color ?? '#fef08a'),
 		creatorName: ctx.user.name,
 		...boardOwnerBinding(ctx)
+	}
+	const note = await writeBoardData(() => withBoardNoteLock(boardId, async (client, afterCommit) => {
+		const created = await dbCreateNote(input, client)
+		afterCommit(() => {
+			boardNoteSnapshots.invalidate(boardId)
+			return publishNoteRow(ctx, TOPICS.notes(boardId), 'created', created)
+		})
+		return created
 	}))
-	boardNoteSnapshots.invalidate(boardId)
-	publishToEveryScope(ctx, TOPICS.notes(boardId), 'created', note)
 	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'added a note'))
 	touch(ctx, boardId)
 	return note
@@ -210,7 +216,7 @@ function _ensureFlushTimer() {
 	if (_flushTimer.unref) _flushTimer.unref()
 }
 
-async function _flushNoteCache(boardEntries = null, client = null) {
+async function _flushNoteCache(boardEntries = null, client = null, afterCommit = null) {
 	const now = Date.now()
 	const dirtyEntries = []
 	const inFlight = []
@@ -251,23 +257,27 @@ async function _flushNoteCache(boardEntries = null, client = null) {
 			const version = entry.version
 			const recoveryContext = entry.ctx
 			const { x, y } = entry.note
-			const write = async txClient => {
+			const write = async (txClient, defer) => {
+				if (_getCachedNote(boardId, id) !== entry || entry.version !== version) return entry.note
 				const fresh = await dbUpdateNote(id, { x, y }, txClient, boardId)
-				if (_getCachedNote(boardId, id) !== entry || !fresh) return fresh
-				acknowledgeNoteFlush(entry, version, fresh)
-				boardNoteSnapshots.invalidate(boardId)
-				if (entry.ctx) {
-					const failures = publishFinalToEveryScope(entry.ctx, TOPICS.notes(boardId), 'updated', entry.note, true)
-					entry.ctx = null
-					if (failures.length > 0) {
-						console.warn('[notes] periodic position publication incomplete', { scopes: failures.map(failure => failure.scope) })
+				if (!fresh) return fresh
+				defer(() => {
+					if (_getCachedNote(boardId, id) !== entry) return
+					acknowledgeNoteFlush(entry, version, fresh)
+					boardNoteSnapshots.invalidate(boardId)
+					if (entry.ctx) {
+						const failures = publishFinalToEveryScope(entry.ctx, TOPICS.notes(boardId), 'updated', entry.note, true)
+						entry.ctx = null
+						if (failures.length > 0) {
+							console.warn('[notes] periodic position publication incomplete', { scopes: failures.map(failure => failure.scope) })
+						}
 					}
-				}
+				})
 				return fresh
 			}
 			// Arrangement callers already hold the lock. Timer and loader flushes
 			// acquire it here so recovery publishes in database mutation order.
-			const flushPromise = client ? write(client) : withBoardNoteLock(boardId, write)
+			const flushPromise = client ? write(client, afterCommit) : withBoardNoteLock(boardId, write)
 			const ownsFlushSlot = !client
 			if (ownsFlushSlot) entry.flushPromise = flushPromise
 			try {
@@ -316,7 +326,7 @@ function _mergeNoteCache(boardId, note) {
 	return entry.note
 }
 
-async function arrangementNotes(boardId, client) {
+async function arrangementNotes(boardId, client, afterCommit) {
 	const notes = await listNotes(boardId, client)
 	const boardEntries = _noteCache.get(boardId)
 	const versions = new Map()
@@ -328,7 +338,7 @@ async function arrangementNotes(boardId, client) {
 	}
 	if (!entries.size) return { allNotes: notes, versions }
 	// Restrict this public operation to the visible notes on its own board.
-	await _flushNoteCache(entries, client)
+	await _flushNoteCache(entries, client, afterCommit)
 	for (const id of entries.keys()) {
 		const current = _getCachedNote(boardId, id)
 		if (current) versions.set(id, current.version)
@@ -351,9 +361,9 @@ function _reconcileBatchCache(boardId, updated, versions) {
 }
 
 /**
- * Preserve the snapshot's hydration order (`created_at, note_id`) when emitting
- * a `refreshed` arrangement snapshot, because batch UPDATE ... RETURNING order
- * is not guaranteed by Postgres.
+ * Preserve the snapshot's hydration order (`created_at, note_id`) for the
+ * arrangement's events and reply, because batch UPDATE ... RETURNING order is
+ * not guaranteed by Postgres.
  */
 function orderLikeSnapshot(allNotes, updated) {
 	const byId = new Map()
@@ -422,17 +432,19 @@ export const finishNoteMove = live(async (ctx, boardId, noteId, x, y) => {
 	const entry = _getCachedNote(boardId, noteId)
 	if (entry?.flushPromise) await Promise.resolve(entry.flushPromise).catch(() => {})
 
-	return withBoardNoteLock(boardId, async (client) => {
+	return withBoardNoteLock(boardId, async (client, afterCommit) => {
 		const note = await dbUpdateNote(noteId, { x: cx, y: cy }, client, boardId)
 		if (!note) throw await missingNoteError(noteId, boardId, client)
-		_cancelColdMoves(boardId, noteId)
-		const current = _getCachedNote(boardId, noteId)
-		if (current && (!entry || current === entry)) _deleteCachedNote(boardId, noteId)
-		boardNoteSnapshots.invalidate(boardId)
-		const failures = publishFinalToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note, true)
-		if (failures.length > 0) {
-			console.warn('[notes] final position publication incomplete', { scopes: failures.map(failure => failure.scope) })
-		}
+		afterCommit(() => {
+			_cancelColdMoves(boardId, noteId)
+			const current = _getCachedNote(boardId, noteId)
+			if (current && (!entry || current === entry)) _deleteCachedNote(boardId, noteId)
+			boardNoteSnapshots.invalidate(boardId)
+			const failures = publishFinalToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note, true)
+			if (failures.length > 0) {
+				console.warn('[notes] final position publication incomplete', { scopes: failures.map(failure => failure.scope) })
+			}
+		})
 		return note
 	})
 })
@@ -452,13 +464,15 @@ export const editNote = live.lock(
 		validateBoardId(boardId)
 		const clean = validateNoteFields(fields)
 		if (Object.keys(clean).length === 0) throw new LiveError('VALIDATION', 'No valid fields to update')
-		const merged = await withBoardNoteLock(boardId, async (client) => {
+		const merged = await withBoardNoteLock(boardId, async (client, afterCommit) => {
 			const note = await writeBoardData(() => dbUpdateNote(noteId, clean, client, boardId))
 			if (!note) throw await missingNoteError(noteId, boardId, client)
-			boardNoteSnapshots.invalidate(boardId)
-			const current = _mergeNoteCache(boardId, note)
-			publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', current)
-			return current
+			afterCommit(() => {
+				boardNoteSnapshots.invalidate(boardId)
+				Object.assign(note, _mergeNoteCache(boardId, note))
+				publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note)
+			})
+			return note
 		})
 		if (clean.content !== undefined) {
 			publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'edited a note'))
@@ -484,13 +498,15 @@ export const focusNote = live(async (ctx, boardId, noteId, zIndexInput) => {
 	validateNoteId(noteId)
 	validateBoardId(boardId)
 	const zIndex = validateZIndex(zIndexInput)
-	return withBoardNoteLock(boardId, async (client) => {
+	return withBoardNoteLock(boardId, async (client, afterCommit) => {
 		const note = await dbUpdateNote(noteId, { z_index: zIndex }, client, boardId)
 		if (!note) throw await missingNoteError(noteId, boardId, client)
-		boardNoteSnapshots.invalidate(boardId)
-		const merged = _mergeNoteCache(boardId, note)
-		publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', merged)
-		return merged
+		afterCommit(() => {
+			boardNoteSnapshots.invalidate(boardId)
+			Object.assign(note, _mergeNoteCache(boardId, note))
+			publishToEveryScope(ctx, TOPICS.notes(boardId), 'updated', note)
+		})
+		return note
 	})
 })
 
@@ -522,13 +538,15 @@ export const deleteNote = live(async (ctx, boardId, noteId) => {
 		// Keep the latest drag position even when its timer has not flushed yet.
 		if (detached?.flushPromise) await Promise.resolve(detached.flushPromise).catch(() => {})
 		if (detached?.dirty) await dbUpdateNote(noteId, { x: detached.note.x, y: detached.note.y }, undefined, boardId)
-		receipt = await withBoardNoteLock(boardId, async (client) => {
+		receipt = await withBoardNoteLock(boardId, async (client, afterCommit) => {
 			const result = await writeBoardData(() => deleteNoteWithUndo(boardId, noteId, ctx.user.id, client))
 			if (!result) throw await missingNoteError(noteId, boardId, client)
-			_cancelColdMoves(boardId, noteId)
-			_deleteCachedNote(boardId, noteId)
-			boardNoteSnapshots.invalidate(boardId)
-			publishNoteWindow(ctx, boardId, result, 'deleted', { note_id: noteId })
+			afterCommit(() => {
+				_cancelColdMoves(boardId, noteId)
+				_deleteCachedNote(boardId, noteId)
+				boardNoteSnapshots.invalidate(boardId)
+				publishNoteWindow(ctx, boardId, result, 'deleted', { note_id: noteId })
+			})
 			return result
 		})
 	} catch (error) {
@@ -552,12 +570,14 @@ export const pendingNoteDeletions = live(async (ctx, boardId) => {
 export const undoNoteDeletion = live(async (ctx, boardId, token) => {
 	validateBoardId(boardId)
 	validateNoteId(token)
-	const note = await withBoardNoteLock(boardId, async (client) => {
+	const note = await withBoardNoteLock(boardId, async (client, afterCommit) => {
 		const restored = await writeBoardData(() => restoreDeletedNote(boardId, token, ctx.user.id, client))
 		if (!restored) throw new LiveError('CONFLICT', 'Undo expired, was already used, or the note already exists')
-		_deleteCachedNote(boardId, restored.note_id)
-		boardNoteSnapshots.invalidate(boardId)
-		publishNoteWindow(ctx, boardId, restored, 'created', restored)
+		afterCommit(() => {
+			_deleteCachedNote(boardId, restored.note_id)
+			boardNoteSnapshots.invalidate(boardId)
+			publishNoteWindow(ctx, boardId, restored, 'created', restored)
+		})
 		return restored
 	})
 	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, 'restored a deleted note'))
@@ -575,40 +595,71 @@ export const purgeNoteDeletions = live.cron('* * * * *', 'board-note-undo-cleanu
 // everything back in a single SQL query using batchUpdateNotes().
 
 /**
- * Broadcast one refreshed board snapshot and one activity entry to every
- * active scope, keeping replay buffers intact instead of fanning out N updates.
+ * Publish an arrangement as one `updated` row per note it moved or restacked,
+ * then one activity entry, to every scope.
+ *
+ * A row is bounded by the note size, so the replay buffer accepts every event
+ * however full the board is, where one snapshot of a content-heavy board
+ * exceeds the buffer's per-entry limit and reaches nobody. An `updated` row
+ * also leaves alone a note created while the arrangement ran, which a
+ * list-replacing snapshot taken before that insert would remove from every
+ * client. A note the arrangement left in place keeps the row clients hold.
+ *
+ * Returns positions only: every caller already receives the rows on its own
+ * notes stream, so the reply does not repeat the board's content.
  */
-function publishArrangement(ctx, boardId, ordered, activityLabel) {
-	publishToEveryScope(ctx, TOPICS.notes(boardId), 'refreshed', ordered)
-	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, activityLabel))
-}
-
-/** Sort notes by position (top-left to bottom-right) and reset z-order. */
-export const tidyNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
-	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId, client)
-	if (allNotes.length === 0) return []
-
-	const sorted = [...allNotes].sort((a, b) => (a.x + a.y) - (b.x + b.y))
-	const updates = sorted.map((note, i) => ({
-		note_id: note.note_id, x: note.x, y: note.y, z_index: i
-	}))
-
-	const persisted = await dbBatchUpdateNotes(updates, client)
+async function publishArrangement(ctx, boardId, allNotes, persisted, versions, activityLabel) {
 	const updated = _reconcileBatchCache(boardId, persisted, versions)
 	const ordered = orderLikeSnapshot(allNotes, updated)
 	boardNoteSnapshots.invalidate(boardId)
-	publishArrangement(ctx, boardId, ordered, 'tidied the board')
+	const topic = TOPICS.notes(boardId)
+	const before = new Map(allNotes.map(note => [note.note_id, note]))
+	// Each row is sent in three scopes. Leave room for envelope overhead in
+	// the adapter's 256 KiB frame budget and drain replay before the next group.
+	let bytes = 0
+	let pending = []
+	for (const note of ordered) {
+		const held = before.get(note.note_id)
+		if (held && held.x === note.x && held.y === note.y && held.z_index === note.z_index) continue
+		const size = Buffer.byteLength(JSON.stringify(note)) + 512
+		if (bytes + size > 64 * 1024) {
+			await Promise.all(pending)
+			pending = []
+			bytes = 0
+		}
+		bytes += size
+		pending.push(publishNoteRow(ctx, topic, 'updated', note))
+	}
+	await Promise.all(pending)
+	publishToEveryScope(ctx, TOPICS.activity(boardId), 'created', activityEvent(ctx, activityLabel))
 	touch(ctx, boardId)
-	return ordered
+	return ordered.map(({ note_id, x, y, z_index }) => ({ note_id, x, y, z_index }))
+}
+
+async function arrange(ctx, boardId, activityLabel, layout) {
+	validateBoardId(boardId)
+	let reply = []
+	await withBoardNoteLock(boardId, async (client, afterCommit) => {
+		const { allNotes, versions } = await arrangementNotes(boardId, client, afterCommit)
+		if (!allNotes.length) return
+		const persisted = await dbBatchUpdateNotes(layout(allNotes), client)
+		afterCommit(async () => {
+			reply = await publishArrangement(ctx, boardId, allNotes, persisted, versions, activityLabel)
+		})
+	})
+	return reply
+}
+
+/** Sort notes by position (top-left to bottom-right) and reset z-order. */
+export const tidyNotes = live((ctx, boardId) => arrange(ctx, boardId, 'tidied the board', allNotes => {
+	const sorted = [...allNotes].sort((a, b) => (a.x + a.y) - (b.x + b.y))
+	return sorted.map((note, i) => ({
+		note_id: note.note_id, x: note.x, y: note.y, z_index: i
+	}))
 }))
 
 /** Group notes by color into cascading columns. */
-export const rearrangeNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
-	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId, client)
-	if (allNotes.length === 0) return []
-
+export const rearrangeNotes = live((ctx, boardId) => arrange(ctx, boardId, 'rearranged the board', allNotes => {
 	// Group by color
 	const groups = new Map()
 	for (const note of allNotes) {
@@ -616,36 +667,14 @@ export const rearrangeNotes = live((ctx, boardId) => withBoardNoteLock(boardId, 
 		groups.get(note.color).push(note)
 	}
 
-	const persisted = await dbBatchUpdateNotes(cascadeColumns(groups.values()), client)
-	const updated = _reconcileBatchCache(boardId, persisted, versions)
-	const ordered = orderLikeSnapshot(allNotes, updated)
-	boardNoteSnapshots.invalidate(boardId)
-	publishArrangement(ctx, boardId, ordered, 'rearranged the board')
-	touch(ctx, boardId)
-	return ordered
+	return cascadeColumns(groups.values())
 }))
 
 /** Shuffle the notes into separate cells so one card cannot hide another. */
-export const shuffleNotes = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
-	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId, client)
-	if (allNotes.length === 0) return []
-
-	const persisted = await dbBatchUpdateNotes(shuffleGrid(allNotes), client)
-	const updated = _reconcileBatchCache(boardId, persisted, versions)
-	const ordered = orderLikeSnapshot(allNotes, updated)
-	boardNoteSnapshots.invalidate(boardId)
-	publishArrangement(ctx, boardId, ordered, 'shuffled the board')
-	touch(ctx, boardId)
-	return ordered
-}))
+export const shuffleNotes = live((ctx, boardId) => arrange(ctx, boardId, 'shuffled the board', shuffleGrid))
 
 /** Group notes by their creator into cascading columns. */
-export const groupByAuthor = live((ctx, boardId) => withBoardNoteLock(boardId, async (client) => {
-	validateBoardId(boardId)
-	const { allNotes, versions } = await arrangementNotes(boardId, client)
-	if (allNotes.length === 0) return []
-
+export const groupByAuthor = live((ctx, boardId) => arrange(ctx, boardId, 'grouped notes by author', allNotes => {
 	const groups = new Map()
 	for (const note of allNotes) {
 		const author = note.creator_name || 'Unknown'
@@ -653,13 +682,7 @@ export const groupByAuthor = live((ctx, boardId) => withBoardNoteLock(boardId, a
 		groups.get(author).push(note)
 	}
 
-	const persisted = await dbBatchUpdateNotes(cascadeColumns(groups.values()), client)
-	const updated = _reconcileBatchCache(boardId, persisted, versions)
-	const ordered = orderLikeSnapshot(allNotes, updated)
-	boardNoteSnapshots.invalidate(boardId)
-	publishArrangement(ctx, boardId, ordered, 'grouped notes by author')
-	touch(ctx, boardId)
-	return ordered
+	return cascadeColumns(groups.values())
 }))
 
 // --- Live streams ---
