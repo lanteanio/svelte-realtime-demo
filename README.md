@@ -33,7 +33,7 @@ for the browser setup.
 | Redis pub/sub bus | extensions | Multi-instance deployment with cross-instance updates |
 | Input validation | server | Board titles, note content, colors, and coordinates are validated and bounded |
 | Rate limiting | extensions | 100 action RPCs per 10 seconds per visitor and 800 per network across replicas |
-| Presence | extensions | Who's online globally and on each board, with heartbeat + maxAge cleanup |
+| Presence | extensions + app | The gallery streams total and per-board counts. Each board shows its visitors with heartbeat + maxAge cleanup. |
 | Cursors | extensions | Live cursor overlay with an 8 ms per-topic interval by default |
 | Cursor snapshots | extensions | Joining users instantly see existing cursor positions |
 | Circuit breaker | extensions | Redis failures degrade gracefully instead of blocking |
@@ -1440,6 +1440,7 @@ src/
 │   ├── demo-catalog.js             -- Demo navigation and descriptions
 │   └── server/
 │       ├── db.js                   -- PostgreSQL and in-memory board stores
+│       ├── gallery-presence.js      -- Shared visitor counts and push recipients
 │       ├── identity-session.js      -- Visitor sessions
 │       ├── redis.js                -- Presence, cursors, pub/sub and coordinators
 │       ├── tasks.js                -- Durable job runner

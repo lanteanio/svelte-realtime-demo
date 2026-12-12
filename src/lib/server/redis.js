@@ -96,6 +96,8 @@ export const sourceLimiter = createRateLimit(redis, {
 	tenant: () => null
 })
 
+export const galleryPresence = createGalleryPresence({ redis, countBoard: topic => activePresence().count(topic) })
+
 /**
  * Board presence tracker.
  *
@@ -106,7 +108,6 @@ export const sourceLimiter = createRateLimit(redis, {
  * - select: only expose id/name/color to other users (not the full
  *   userData which could contain private fields)
  */
-export const galleryPresence = createGalleryPresence({ redis, countBoard: topic => activePresence().count(topic) })
 let presenceInstance = null
 
 function activePresence() {

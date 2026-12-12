@@ -5,7 +5,7 @@ import { createGalleryPresence } from '../../src/lib/server/gallery-presence.js'
 
 test('gallery counts deduplicate replicas and repair refused deliveries', async (t) => {
 	// Explicit refreshes bracket each Redis operation and simulate a paused worker.
-	// Keep the background sampler from renewing its lease during the 33 rotations.
+	// Keep the background sampler from renewing leases between them.
 	t.mock.timers.enable({ apis: ['setInterval'] })
 	if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
 	const prefix = 'test:gallery:' + crypto.randomUUID() + ':'
@@ -136,8 +136,8 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	await second.refresh()
 	assert.deepEqual(await second.initial('recipients'), [])
 
-	// First writes queued before a rotation are safe only when the history
-	// proves this identity was never erased. No session cookie is required.
+	// A first write queued before the rotation that erased its identity is
+	// refused for good, on every later flush too. No session cookie is required.
 	const incoming = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
 	for (const identity of incoming) first.open(socket(identity))
 	for (const identity of [crypto.randomUUID(), incoming[1], crypto.randomUUID()]) {
@@ -146,25 +146,126 @@ test('gallery counts deduplicate replicas and repair refused deliveries', async 
 	await redis.redis.del(redis.key('gallery:{presence}:forgot:' + incoming[1]))
 	const before = closed.length
 	await first.refresh()
+	await first.refresh()
 	await second.refresh()
 	assert.deepEqual(closed.slice(before), [[incoming[1], 1012, 'presence_reconnect']])
 	assert.deepEqual((await second.initial('recipients')).map(p => p.id).sort(), [incoming[0], incoming[2]].sort())
+})
 
-	const waiting = crypto.randomUUID()
-	first.open(socket(waiting))
-	for (let i = 0; i < 33; i++) await second.purgeUser(null, crypto.randomUUID())
-	const history = redis.key('gallery:{presence}:rotations')
-	assert.equal(await redis.redis.llen(history), 32)
-	await first.refresh()
-	assert.deepEqual(closed.at(-1), [waiting, 1012, 'presence_reconnect'])
+// Two workers on one isolated key prefix. The first one consults `refused`
+// the way the app consults session revocation.
+async function erasureFence(t) {
+	t.mock.timers.enable({ apis: ['setInterval'] })
+	if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
+	const prefix = 'test:gallery:' + crypto.randomUUID() + ':'
+	const redis = createRedisClient({ url: process.env.REDIS_TEST_URL, keyPrefix: prefix })
+	const config = { redis, countBoard: async () => 0, now: () => 0 }
+	const first = createGalleryPresence(config)
+	const second = createGalleryPresence(config)
+	const platform = { publish: () => true }
+	const refused = new Set()
+	await first.start(platform, { refuses: ws => refused.has(ws) })
+	await second.start(platform)
+	const extra = []
+	t.after(async () => {
+		await Promise.all([first.stop(), second.stop(), ...extra.map(presence => presence.stop())])
+		const keys = await redis.redis.keys(prefix + '*')
+		if (keys.length) await redis.redis.del(...keys)
+		await redis.quit()
+	})
+	second.options('recipients').onSubscribe({}, 'recipients')
+	const closed = []
+	const socket = (identity = crypto.randomUUID()) => ({
+		getUserData: () => ({ id: identity, name: 'visitor', color: 'blue' }),
+		end: (code, reason) => closed.push([identity, code, reason])
+	})
+	return {
+		redis, first, second, refused, closed, socket,
+		history: redis.key('gallery:{presence}:rotations'),
+		generation: redis.key('gallery:{presence}:generation'),
+		worker() {
+			const presence = createGalleryPresence(config)
+			extra.push(presence)
+			return presence
+		},
+		async roster() {
+			await second.refresh()
+			return (await second.initial('recipients')).map(p => p.id)
+		}
+	}
+}
 
-	const tooOld = crypto.randomUUID()
-	first.open(socket(tooOld))
+test('a history that cannot reach a pending first write keeps the visitor connected and counted', async (t) => {
+	const { redis, first, second, closed, socket, history, roster, worker } = await erasureFence(t)
+
+	// Erasures keep arriving faster than the history can bridge, also
+	// between the first write and the one that checks it again.
+	const waiting = socket()
+	first.open(waiting)
+	for (let round = 0; round < 2; round++) {
+		for (let i = 0; i < 33; i++) await second.purgeUser(null, crypto.randomUUID())
+		assert.equal(await redis.redis.llen(history), 32)
+		await first.refresh()
+	}
+	assert.deepEqual(closed, [], 'unrelated erasures disconnect nobody')
+	assert.ok((await roster()).includes(waiting.getUserData().id), 'the pending visitor is counted')
+
+	const tooOld = socket()
+	first.open(tooOld)
 	await second.purgeUser(null, crypto.randomUUID())
 	const step = JSON.parse(await redis.redis.lindex(history, 0))
 	step[3] -= 46000
 	await redis.redis.lset(history, 0, JSON.stringify(step))
 	await second.purgeUser(null, crypto.randomUUID())
 	await first.refresh()
-	assert.deepEqual(closed.at(-1), [tooOld, 1012, 'presence_reconnect'])
+	await first.refresh()
+	assert.deepEqual(closed, [])
+	assert.ok((await roster()).includes(tooOld.getUserData().id))
+
+	// A worker whose boot read of the generation failed observed none.
+	const cold = worker()
+	const visitor = socket()
+	cold.open(visitor)
+	await cold.refresh()
+	await cold.refresh()
+	assert.deepEqual(closed, [])
+	assert.ok((await roster()).includes(visitor.getUserData().id))
+})
+
+test('an identity that session revocation refuses is not registered when its write is checked again', async (t) => {
+	const { redis, first, second, refused, closed, socket, roster } = await erasureFence(t)
+	const revoked = socket()
+	first.open(revoked)
+	for (let i = 0; i < 33; i++) await second.purgeUser(null, crypto.randomUUID())
+	await first.refresh()
+	refused.add(revoked)
+	await first.refresh()
+	await first.refresh()
+	assert.deepEqual(closed, [], 'revocation, not the gallery, closes the socket')
+	assert.ok(!(await roster()).includes(revoked.getUserData().id))
+
+	// Vouching never overrides a rotation that names the identity.
+	const erased = socket()
+	first.open(erased)
+	for (let i = 0; i < 33; i++) await second.purgeUser(null, crypto.randomUUID())
+	await first.refresh()
+	const id = erased.getUserData().id
+	await second.purgeUser(null, id)
+	await redis.redis.del(redis.key('gallery:{presence}:forgot:' + id))
+	await first.refresh()
+	await first.refresh()
+	assert.deepEqual(closed, [[id, 1012, 'presence_reconnect']])
+	assert.ok(!(await roster()).includes(id))
+})
+
+test('one erasure rotates the generation once across every scope', async (t) => {
+	const { redis, second, history, generation } = await erasureFence(t)
+	const before = await redis.redis.get(generation)
+	const erased = crypto.randomUUID()
+	await second.purgeUser(null, erased)
+	const rotated = await redis.redis.get(generation)
+	assert.notEqual(rotated, before)
+	for (const tenant of ['acme', 'globex']) await second.purgeUser(tenant, erased)
+	assert.equal(await redis.redis.get(generation), rotated, 'the later scopes leave the generation alone')
+	assert.equal(await redis.redis.llen(history), 1)
 })

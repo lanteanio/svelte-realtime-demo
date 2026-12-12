@@ -316,7 +316,11 @@ export async function init({ platform }) {
 	// rejects boot.
 	await activateTaskInfrastructure()
 	activateRedisInfrastructure()
-	await awaitBestEffort('gallery presence start', () => galleryPresence.start(platform))
+	// Revocation decides whether an identity whose erasure the gallery
+	// cannot rule out from its rotation history is still live.
+	await awaitBestEffort('gallery presence start', () => galleryPresence.start(platform, {
+		refuses: (ws) => sessionRevocation.refuses(ws)
+	}))
 	await startLocalHealthServer()
 	// Stash the replay extension on the source platform so realtime's
 	// auto-replay routing (svelte-realtime next.21) can find the buffer

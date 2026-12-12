@@ -312,7 +312,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Large-board arrangement tests now verify that PostgreSQL inserted all 331 notes before opening the board, so a cached empty snapshot cannot hide the fixture.
 
-- Forgetting one visitor keeps unrelated sockets connected when their first gallery update is pending. A worker still requires a reconnect if it cannot establish that the pending visitor survived every intervening erasure. After Forget me or a Redis outage, a delayed gallery registration cannot put the erased visitor back into the online count or the push recipient list.
+- Forgetting one visitor keeps unrelated sockets connected and counted even when their first gallery update spans more erasures than Redis remembers. Each erasure rotates the gallery generation once across all scopes. When the history runs out, the worker checks the pending visitor's session for revocation before retrying registration.
 - The cluster cron page refreshes its worker identity and lease after a reconnect, including when its first request lost the connection. The leader badge reports a pending or unknown reading until the worker answers.
 - A visitor watching the privacy demo now sees a protected value released on another replica, including after reconnecting. During rolling upgrades, older workers confirm their own releases through the round RPC. An empty or erased aggregate still shows the held state.
 - An optimistic todo now keeps a single row when its server confirmation arrives before the add RPC returns, including during a five-item add.

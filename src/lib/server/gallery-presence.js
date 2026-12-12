@@ -15,20 +15,22 @@ local forgotten = redis.call('EXISTS', KEYS[5])
 if forgotten == 1 then redis.call('PEXPIRE', KEYS[5], 90000) end
 if forgotten == 0 and profile ~= '' and ARGV[4] ~= generation
     and not redis.call('ZSCORE', KEYS[3], worker) then
-  -- A pending first write may have crossed an unrelated erasure. Only
-  -- accept it when every rotation since its observed generation is known.
+  -- A pending first write may have crossed erasures. Walk the rotations
+  -- since its observed generation: one that names this identity refuses
+  -- the write (2). A gap, an expired step or a lost history proves
+  -- nothing about it (3), unless the worker vouches for the identity.
   local cursor = generation
-  local verified = false
+  local verdict = 3
   for _, record in ipairs(redis.call('LRANGE', KEYS[7], 0, 31)) do
     local ok, step = pcall(cjson.decode, record)
     if not ok or type(step) ~= 'table' or type(step[1]) ~= 'string'
         or type(step[3]) ~= 'string' or #step[3] ~= 40 or type(step[4]) ~= 'number'
         or step[2] ~= cursor or now - step[4] >= 45000 or now < step[4] then break end
-    if step[3] == redis.sha1hex(step[1] .. ':' .. user) then break end
+    if step[3] == redis.sha1hex(step[1] .. ':' .. user) then verdict = 2; break end
     cursor = step[1]
-    if cursor == ARGV[4] then verified = true; break end
+    if cursor == ARGV[4] then verdict = 0; break end
   end
-  if not verified then return {2, generation} end
+  if verdict == 2 or (verdict == 3 and ARGV[5] ~= '1') then return {verdict, generation} end
 end
 if profile ~= '' and forgotten == 0 then
   redis.call('ZADD', KEYS[3], expires, worker)
@@ -74,23 +76,28 @@ redis.call('PEXPIRE', KEYS[1], 45000)
 return 1
 `
 
+// One erasure runs once per scope. While the identity's marker refuses its
+// writes, a further erasure of it needs no new generation.
 const FORGET = `
-local previous = redis.call('GET', KEYS[6])
-if previous then
-  local t = redis.call('TIME')
-  local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-  local record = {previous, ARGV[2], redis.sha1hex(previous .. ':' .. ARGV[1]), now}
-  redis.call('LPUSH', KEYS[7], cjson.encode(record))
-  redis.call('LTRIM', KEYS[7], 0, 31)
-  redis.call('PEXPIRE', KEYS[7], 45000)
+local generation = redis.call('GET', KEYS[6])
+if not generation or redis.call('EXISTS', KEYS[5]) == 0 then
+  if generation then
+    local t = redis.call('TIME')
+    local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+    local record = {generation, ARGV[2], redis.sha1hex(generation .. ':' .. ARGV[1]), now}
+    redis.call('LPUSH', KEYS[7], cjson.encode(record))
+    redis.call('LTRIM', KEYS[7], 0, 31)
+    redis.call('PEXPIRE', KEYS[7], 45000)
+  end
+  generation = ARGV[2]
+  redis.call('SET', KEYS[6], generation)
 end
 redis.call('SET', KEYS[5], '1', 'PX', 90000)
-redis.call('SET', KEYS[6], ARGV[2])
 redis.call('DEL', KEYS[3])
 local memberRemoved = redis.call('ZREM', KEYS[1], ARGV[1])
 local removed = redis.call('DEL', KEYS[2])
 if removed + memberRemoved > 0 then redis.call('INCR', KEYS[4]) end
-return removed
+return {removed, generation}
 `
 
 export function createGalleryPresence({ redis, countBoard, now = () => performance.now() }) {
@@ -118,6 +125,8 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 	let lastBoards
 	let lastProfiles
 	let publish
+	/** @type {(ws: any) => boolean} */
+	let refuses = () => false
 	let lastWarning = -Infinity
 
 	function keys(id) {
@@ -180,16 +189,27 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 				for (const id of ids) {
 					const entry = users.get(id)
 					if (entry?.forgotten) continue
+					// Session revocation closes an erased identity's sockets on
+					// every replica, and an anonymous identity exists only on its
+					// own connection. A socket that is still open and not refused
+					// a flush after an inconclusive history carries a live identity.
+					if (entry?.vouch && [...entry.sockets].some(ws => refuses(ws))) {
+						entry.forgotten = true
+						entry.profile = ''
+						continue
+					}
 					if (entry) possibleLeaseUntil.set(id, now() + 45000)
 					else if ((possibleLeaseUntil.get(id) ?? 0) <= now()) {
 						possibleLeaseUntil.delete(id)
 						continue
 					}
-					// A delayed registration cannot recreate an erased profile.
-					// The Redis lease or the generation observed before this
-					// socket joined must still match, even after a long outage.
+					// A delayed registration cannot recreate an erased profile. It
+					// needs the Redis lease, the generation observed before this
+					// socket joined, or a rotation history that bridges the two
+					// without this identity. Otherwise it waits one flush for the
+					// revocation check above.
 					writes.push({ id, entry })
-					batch.writeGalleryMember(...keys(id), id, worker, entry?.profile ?? '', entry?.generation ?? '')
+					batch.writeGalleryMember(...keys(id), id, worker, entry?.profile ?? '', entry?.generation ?? '', entry?.vouch ? '1' : '')
 				}
 				if (boardIds.length) batch.eval(RENEW_BOARDS, 1, boards, ...boardIds)
 				const replies = await batch.exec()
@@ -202,7 +222,9 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 					currentGeneration = generation
 					if (write.entry) {
 						write.entry.generation = generation
-						if (status) {
+						write.entry.vouch = status === 3
+						if (status === 3) dirty.add(write.id)
+						else if (status) {
 							write.entry.forgotten = true
 							write.entry.profile = ''
 						}
@@ -352,14 +374,19 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 				entry.forgotten = true
 				entry.profile = ''
 			}
-			const generation = crypto.randomUUID()
-			return db.eval(FORGET, 7, ...keys(id), id, generation).then(removed => {
+			return db.eval(FORGET, 7, ...keys(id), id, crypto.randomUUID()).then(([removed, generation]) => {
 				currentGeneration = generation
 				return removed
 			})
 		},
-		async start(platform) {
+		/**
+		 * @param {any} platform
+		 * @param {{ refuses?: (ws: any) => boolean }} [options] `refuses` answers
+		 *   whether session revocation refuses a socket, so its identity was erased.
+		 */
+		async start(platform, options = {}) {
 			if (timer) return
+			if (options.refuses) refuses = options.refuses
 			// Publications target subscribers on this worker. Every worker reads
 			// the same cluster membership, including a worker without a writer.
 			publish = platform.publish.bind(platform)
