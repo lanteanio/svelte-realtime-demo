@@ -587,8 +587,8 @@ hard-navigation measurements from the canonical demo origin. Keep soft
 navigations, laboratory runs and generated traffic out of field exports; mark
 all local fixtures as `datasetKind: "test"`.
 
-Collection is disabled by default and requires an operator-approved deployment
-and retention decision. Set `FIELD_PERFORMANCE_COLLECTION=1` at runtime; it
+Keep collection disabled on the public demo. For an isolated test deployment,
+setting `FIELD_PERFORMANCE_COLLECTION=1` at runtime
 enables both the endpoint and the browser collector. The browser
 uses native PerformanceObserver entries for LCP, INP and CLS and sends one
 sample on pagehide or the first hidden transition. Redis retains only aggregate

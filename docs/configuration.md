@@ -32,7 +32,7 @@ and still expose the secret to anyone who can read the repository.
 | `REDIS_PASSWORD` | Unset | Enables Redis password authentication for the server, app and health check. Recommended beyond one trusted host. |
 | `METRICS_SCRAPE_TOKEN` | Unset | Require a matching `X-Scrape-Token` for `/metrics` and enabled field exports. Recommended for public deployments. |
 | `ADMIN_TOKEN` | Unset | Bearer token for the [admin plane](operations.md#admin-plane-and-probes). Unset denies all admin requests. |
-| `FIELD_PERFORMANCE_COLLECTION` | Off | Set to `1` only after approving [collection](operations.md#field-performance-collection-and-exports) and the 32-day retention period. |
+| `FIELD_PERFORMANCE_COLLECTION` | Off | Use `1` for [isolated tests](operations.md#field-performance-collection-and-exports) only. Aggregate buckets expire after 32 days. |
 | `ALLOWED_ORIGINS` | Unset | Comma-separated full origins for multiple names, including the primary origin. Rebuild the app for WebSocket policy changes. For HTTP Host checks also supply the list at runtime. Compose passes it only as a build argument. |
 | `WS_ALLOW_ORIGINLESS` | Unset | Set to `1` only for clients that need WebSocket access without an Origin header. |
 | `WS_DEBUG` | `0` | Set to `1` briefly to log refusals, opens, closes, subscriptions and every publish. Refusal logs can include client addresses. |
