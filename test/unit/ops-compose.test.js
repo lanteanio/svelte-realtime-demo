@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, constants, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash'
 const root = new URL('../../', import.meta.url)
+
+if (process.platform !== 'win32') {
+	test('operators can execute the deployment, reset and certificate scripts directly', async () => {
+		for (const script of ['deploy', 'reset-all', 'reset-db', 'reset-redis', 'init-certs', 'renew-certs']) {
+			await access(new URL(`scripts/${script}.sh`, root), constants.X_OK)
+		}
+	})
+}
 
 for (const [script, mode, commands, status] of /** @type {Array<[string, string, string[], number]>} */ ([
 	['reset-all.sh', 'success', ['ps', 'stop', 'exec', 'start', 'ps'], 0],

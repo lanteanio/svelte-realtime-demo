@@ -264,6 +264,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser tests now read shared topics and events in grouped messages, coalesced topic IDs and arena clock replies.
 
 - The backup verifier compares restored and archived row counts in table-name order, including names such as `note` and `note_deletion`.
+- Fresh Linux checkouts can run `./scripts/deploy.sh` and the reset and certificate commands directly.
 
 - `/demos/cluster-cron` assigns the tick number and stores the tick in one Redis script, so a dropped connection cannot leave a gap in the tick log's numbering.
 - A dragged note position whose PostgreSQL commit fails stays unsaved with its recovery context and is written once the database recovers.
