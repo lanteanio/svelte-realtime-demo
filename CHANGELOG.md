@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `dev.env.example` pairs local PostgreSQL and Redis containers with the development server. Redis is required for WebSocket admission even on a single worker.
 - `npm run migrate` reads `DATABASE_URL` from the project's `.env` file when the shell does not supply it.
 - `npm run siblings` installs the committed heads of the adapter, extensions and realtime checkouts beside this one as packed tarballs, without changing `package.json` or the lockfile. `--status` shows what is installed and `--cut-only` prints the tarball paths for `npm run qualify`.
 - The auction cluster tests wait until the seller can see the intended bidder. The Redis gallery test controls its background refresh while it simulates a paused worker.

@@ -273,8 +273,8 @@ For OS-level tuning (sysctl, ulimits, conntrack), see the [svelte-adapter-uws pr
 - **Server** -- svelte-adapter-uws (uWebSockets.js)
 - **Realtime** -- svelte-realtime (RPC + live streams over WebSocket)
 - **Extensions** -- svelte-adapter-uws-extensions (Redis-backed presence, cursors, pub/sub, rate limiting, circuit breaker)
-- **Database** -- PostgreSQL (production) / in-memory Map (dev)
-- **Cache & pub/sub** -- Redis (production) / not needed (dev)
+- **Database** -- PostgreSQL, with an in-memory board store for development
+- **Cache & pub/sub** -- Redis, including in development
 
 ---
 
@@ -288,19 +288,40 @@ For OS-level tuning (sysctl, ulimits, conntrack), see the [svelte-adapter-uws pr
 
 ### Install
 
+Use Bash to check out the 0.6 demo on the `dev` branch.
+
 ```bash
+git clone --branch dev https://github.com/lanteanio/svelte-realtime-demo.git
+cd svelte-realtime-demo
 npm ci
 ```
 
-### Configure
+### Start local services
 
-Copy the example env file:
+Start dedicated containers on loopback and copy the
+[local template](dev.env.example). To use existing services or different
+ports, adjust both URLs in your copy of `.env`. You can skip the Docker
+commands if both services already run.
 
 ```bash
-cp .env.example .env
+docker run -d --name srdemo-pg -p 127.0.0.1:5434:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=stickynotes postgres:17-alpine
+docker run -d --name srdemo-redis -p 127.0.0.1:6380:6379 redis:7.4-alpine
+cp dev.env.example .env
 ```
 
-The defaults point at `localhost` which works if Postgres and Redis are running in Docker on standard ports.
+On subsequent visits, restart stopped containers with
+`docker start srdemo-pg srdemo-redis`. Before migrating, check for
+`accepting connections` and `PONG`. If PostgreSQL is still initializing,
+wait a few seconds and check again.
+
+```bash
+docker exec srdemo-pg pg_isready -h 127.0.0.1 -U postgres -d stickynotes
+docker exec srdemo-redis redis-cli ping
+```
+
+Use [`.env.example`](.env.example) only for the Compose deployment. Shell
+variables take precedence over values in `.env`, so check `DATABASE_URL`
+and `REDIS_URL` before connecting to the local services.
 
 ### Create or upgrade the database
 
@@ -325,7 +346,16 @@ before uncertain work is retried.
 npm run dev
 ```
 
-If `DATABASE_URL` is not set, the app falls back to an in-memory store. You can develop without Postgres or Redis -- all realtime features still work locally, just not across multiple server instances.
+Open the URL Vite prints. The first request compiles the app and can take a
+minute. Create a board and open its URL in a second tab. Double-click the
+canvas, type a note and click outside it. The note should appear in the other
+tab without a refresh.
+
+Redis is required even for one worker. If the page loads but keeps reconnecting,
+check `REDIS_URL` and the Redis service. WebSocket admission uses a secret stored
+there. For board-only experiments you can omit `DATABASE_URL` and skip migrations.
+Boards then live in memory until restart and database-backed features such as
+Jobs are unavailable.
 
 ### Production build
 

@@ -304,9 +304,7 @@ export const registry = {
  * in hooks.ws.js so cron schedules fire once cluster-wide instead of
  * once-per-worker.
  *
- * Single-instance dev: this worker is always the leader (it's the
- * only one), so behavior is identical to no-leader-config. The
- * wiring is production-shaped.
+ * The development server also needs Redis to acquire the lease.
  *
  * Defaults: 30s lease, 10s renew. Fail-closed on errors - a Redis
  * blip drops `_isLeader` to false and the cron tick skips with a
