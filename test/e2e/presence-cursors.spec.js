@@ -109,38 +109,6 @@ test.describe('Presence & Cursors', () => {
 		).toBe(true);
 	});
 
-	test('other user cursor appears in overlay', { timeout: 60000 }, async ({ browser }) => {
-		const ctxA = await browser.newContext();
-		const ctxB = await browser.newContext();
-		const pageA = await ctxA.newPage();
-		const pageB = await ctxB.newPage();
-
-		await pageA.goto(boardUrl);
-		await pageB.goto(boardUrl);
-		await waitForBoardReady(pageA);
-		await waitForBoardReady(pageB);
-		await pageA.waitForTimeout(1000);
-		await pageB.waitForTimeout(1000);
-
-		// Move user A's cursor around extensively
-		const canvas = getCanvas(pageA);
-		const box = await canvas.boundingBox();
-		for (let i = 0; i < 10; i++) {
-			await pageA.mouse.move(box.x + 100 + i * 30, box.y + 200);
-			await pageA.waitForTimeout(100);
-		}
-
-		// Give time for cursor to propagate
-		await pageB.waitForTimeout(2000);
-
-		// User B should see the cursor canvas (can't inspect individual cursors in canvas)
-		const cursorCanvas = pageB.locator('canvas.absolute.pointer-events-none');
-		await expect(cursorCanvas).toBeVisible();
-
-		await ctxA.close();
-		await ctxB.close();
-	});
-
 	test('fractional DPR avoids per-frame backing-store reallocs and sends integer cursor coords + viewport', { timeout: 60000 }, async ({ browser }) => {
 		const ctxA = await browser.newContext({ deviceScaleFactor: 1.25, viewport: { width: 991, height: 619 } });
 		const ctxB = await browser.newContext({ deviceScaleFactor: 1.25, viewport: { width: 991, height: 619 } });

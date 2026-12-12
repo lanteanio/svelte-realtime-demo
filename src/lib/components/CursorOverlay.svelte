@@ -173,6 +173,7 @@
 <!-- pointer-events-none: clicks pass through to the notes/canvas below -->
 <canvas
 	use:attachCanvas
+	data-testid="cursor-overlay"
 	class="absolute inset-0 w-full h-full pointer-events-none"
 	style:z-index="2147483647"
 ></canvas>
