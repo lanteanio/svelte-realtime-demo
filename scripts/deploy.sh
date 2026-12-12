@@ -5,8 +5,36 @@ cd "$(dirname "$0")/.."
 . scripts/compose-health.sh
 
 DEPLOY_TIMEOUT_SECONDS=${DEPLOY_TIMEOUT_SECONDS:-180}
-APP_REPLICAS=${APP_REPLICAS:-4}
 DEPLOY_BASE_URL=${DEPLOY_BASE_URL:-}
+
+# Keep the rollout settings in the same file that ordinary Compose commands read.
+if [ -L .env ] || { [ -e .env ] && [ ! -f .env ]; } || [ -n "${COMPOSE_ENV_FILES:-}" ] || [ -n "${COMPOSE_DISABLE_ENV_FILE:-}" ]; then
+	echo "ERROR: deploy needs a regular project .env and default Compose env loading." >&2
+	exit 1
+fi
+
+if [ -z "${APP_REPLICAS:-}" ]; then
+	unset APP_REPLICAS
+	APP_REPLICAS=$(docker compose -f docker-compose.yml config --environment | sed -n 's/^APP_REPLICAS=//p')
+	APP_REPLICAS=${APP_REPLICAS:-4}
+fi
+if ! [[ "$APP_REPLICAS" =~ ^[1-9][0-9]*$ ]]; then
+	echo "ERROR: APP_REPLICAS must be a positive integer." >&2
+	exit 1
+fi
+
+save_rollout() (
+	umask 077
+	local tmp
+	tmp=$(mktemp .env.deploy.XXXXXXXX)
+	trap 'rm -f -- "$tmp"' EXIT
+	if [ -f .env ]; then
+		awk '!/^APP_(IMAGE|REPLICAS)=[^[:space:]]+ # deploy[.]sh$/' .env > "$tmp"
+		if [ ! -O .env ]; then chown --reference=.env "$tmp"; fi
+	fi
+	printf 'APP_IMAGE=%s # deploy.sh\nAPP_REPLICAS=%s # deploy.sh\n' "$new_image" "$APP_REPLICAS" >> "$tmp"
+	mv -f -- "$tmp" .env
+)
 
 if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
 	echo "ERROR: deploy requires a clean worktree so the revision tag matches the image contents." >&2
@@ -33,11 +61,14 @@ fi
 # Running replicas only. A leftover exited container (an interrupted one-off
 # `compose run`, or a stopped old replica) must not be read as a live replica on
 # a different image and block the deploy behind the ambiguity guard below.
-mapfile -t previous_images < <(
-	docker compose -f docker-compose.yml ps -q app \
-		| xargs -r docker inspect --format '{{.Config.Image}}' \
-		| sort -u
-)
+previous_ids=$(docker compose -f docker-compose.yml ps -q app)
+previous_count=0
+previous_images=()
+if [ -n "$previous_ids" ]; then
+	previous_count=$(wc -l <<< "$previous_ids")
+	images=$(xargs -r docker inspect --format '{{.Config.Image}}' <<< "$previous_ids" | sort -u)
+	mapfile -t previous_images <<< "$images"
+fi
 
 if [ "${#previous_images[@]}" -gt 1 ]; then
 	echo "ERROR: app replicas are running different images; refusing an ambiguous rollback." >&2
@@ -71,10 +102,10 @@ rollback() {
 
 	if [ "$rolled_out" -eq 1 ] && [ -n "$previous_image" ]; then
 		echo "Deployment failed; rolling app replicas back to $previous_image..." >&2
-		if APP_IMAGE="$previous_image" APP_REPLICAS="$APP_REPLICAS" \
+		if APP_IMAGE="$previous_image" APP_REPLICAS="$previous_count" \
 			docker compose -f docker-compose.yml -f docker-compose.rollback.yml \
-				up -d --no-deps --force-recreate --scale "app=$APP_REPLICAS" app \
-			&& APP_IMAGE="$previous_image" wait_for_app_running "$DEPLOY_TIMEOUT_SECONDS" "$APP_REPLICAS" \
+				up -d --no-deps --no-build --pull never --force-recreate --scale "app=$previous_count" app \
+			&& APP_IMAGE="$previous_image" wait_for_app_running "$DEPLOY_TIMEOUT_SECONDS" "$previous_count" \
 			&& run_deployment_smoke "$new_image" --skip-readiness; then
 			echo "Rollback passed process-count and external smoke checks." >&2
 		else
@@ -151,6 +182,7 @@ done
 APP_IMAGE="$new_image" APP_REPLICAS="$APP_REPLICAS" \
 	docker compose -f docker-compose.yml run --rm --no-deps app node scripts/reconcile-forget-traces.mjs --after-drain
 
+save_rollout
 trap - EXIT
 echo "Deployed successfully!"
 APP_IMAGE="$new_image" docker compose -f docker-compose.yml logs --tail 20 app || true

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { parseEnv } from 'node:util'
 
 const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash'
 const scripts = new URL('../../scripts/', import.meta.url)
@@ -24,13 +25,18 @@ for (const mode of ['success', 'smoke failure', 'health timeout', 'jobs schema r
 			for (const name of ['docker-compose.yml', 'docker-compose.rollback.yml', 'compose.yaml', 'docker-compose.override.yml', 'ambient.yml']) {
 				await writeFile(join(fixture, name), 'services: {}\n')
 			}
+			const originalEnv = 'DOMAIN=example.test\nAPP_IMAGE=previous-image # deploy.sh\nAPP_REPLICAS=2 # deploy.sh\n'
+			await writeFile(join(fixture, '.env'), originalEnv)
 			await writeFile(join(fixture, 'bin', 'git'), `#!/bin/bash
 if [ "$1" = rev-parse ]; then echo new-revision; fi
 `, { mode: 0o755 })
 			await writeFile(join(fixture, 'bin', 'docker'), `#!/bin/bash
 ${record}
 if [ "$1" = compose ]; then
-  case " $* " in *" ps "*) echo app-container;; esac
+  case " $* " in *" ps "*)
+    echo app-container
+    if [ ! -f "$PWD/replicas-replaced" ] || [[ "$*" == *rollback.yml* ]]; then echo second-container; fi;;
+  esac
   case " $* " in *" up "*) touch "$PWD/replicas-replaced";; esac
   case " $* " in *" scripts/check-jobs-schema.mjs "*) if [ "$FAIL_JOBS_SCHEMA" = 1 ]; then exit 1; fi;; esac
 elif [ "$1" = inspect ]; then
@@ -63,6 +69,12 @@ fi
 			})
 			assert.equal(run.error, undefined)
 			assert.equal(run.status, mode === 'success' ? 0 : 1, run.stdout + run.stderr)
+			const savedEnv = await readFile(join(fixture, '.env'), 'utf8')
+			if (mode === 'success') {
+				assert.deepEqual({ ...parseEnv(savedEnv) }, {
+					DOMAIN: 'example.test', APP_IMAGE: 'svelte-realtime-demo-app:new-revision', APP_REPLICAS: '1'
+				})
+			} else assert.equal(savedEnv, originalEnv)
 			const calls = (await readFile(join(fixture, 'commands.log'), 'utf8')).trim().split('\n').map(line => line.trim().split('\t'))
 			const compose = calls.filter(args => args[0] === 'compose')
 			// The jobs schema check runs with the new image after the migrations
@@ -99,6 +111,7 @@ fi
 			assert.equal(compose.some(args => args.includes('docker-compose.rollback.yml')), mode !== 'success')
 			if (mode === 'success') assert.ok(compose.some(args => args.includes('logs')))
 			if (mode === 'smoke failure') {
+				assert.ok(compose.some(args => args.includes('docker-compose.rollback.yml') && args.includes('app=2')))
 				assert.ok(compose.some(args => args.includes('docker-compose.rollback.yml') && args.includes('ps')))
 				assert.ok(calls.some(args => args.includes('--skip-readiness')))
 			}

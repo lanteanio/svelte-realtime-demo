@@ -425,11 +425,20 @@ replica's dependency-aware `/healthz` check, verifies the public page and
 WebSocket upgrade, and restores the previous image automatically if readiness
 or smoke verification fails.
 
-To scale replicas:
+To change the replica count, run the same deployment path. For example, to
+deploy the latest fast-forward revision with six replicas:
 
 ```bash
-docker compose -f docker-compose.yml up -d --scale app=4
+APP_REPLICAS=6 ./scripts/deploy.sh
 ```
+
+After verification, the script saves the revision tag for both `app` and
+`migrate`, and the replica count, in the checkout's `.env`. Leave these two
+managed lines in place. Subsequent deployments reuse that count. Use a regular
+`.env` file, unset any exported `APP_IMAGE` and `APP_REPLICAS` first, and do
+not edit the file or run another deployment during rollout. Avoid scaling
+through Compose directly. It bypasses the migration and smoke checks, and
+deployments made before this script saved the tag can revert to `:local`.
 
 
 ### Host access policy
