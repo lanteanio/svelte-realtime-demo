@@ -172,7 +172,7 @@ test('reading ahead on join leaves ordered note deliveries intact', async () => 
 	const delivered = []
 	const record = (wire, event, data, options) => delivered.push([wire, event, options.seq])
 	const platform = {
-		replay: { async read() { return { epoch: 5, seq: 13 } } },
+		replay: { async read(_topic) { return { epoch: 5, seq: 13 } } },
 		publish: record,
 		deliverReceived: record,
 		publishBatched(frames) {
@@ -204,8 +204,8 @@ test('a replay reload keeps late updates from the previous epoch out of the new 
 	const topic = 'board:12345678-1234-4123-8123-123456789abc:notes'
 	const events = []
 	const platform = {
-		replay: { async read() { return { epoch: 8, seq: 1 } } },
-		deliverReceived(wire, event) { events.push(event) }
+		replay: { async read(_topic) { return { epoch: 8, seq: 1 } } },
+		deliverReceived(_wire, event, _data, _cursor) { events.push(event) }
 	}
 	observeBoardNoteDelivery(platform, createNoteSnapshotCache())
 	const deliver = (epoch, seq) => platform.deliverReceived(topic, 'updated', {}, { epoch, seq })
@@ -224,8 +224,8 @@ test('a fresh worker follows the replay epoch without treating its sequence as d
 	const events = []
 	let head = { epoch: 5, seq: 10 }
 	const platform = {
-		replay: { async read() { return head } },
-		deliverReceived(wire, event) { events.push(event) }
+		replay: { async read(_topic) { return head } },
+		deliverReceived(_wire, event, _data, _cursor) { events.push(event) }
 	}
 	observeBoardNoteDelivery(platform, createNoteSnapshotCache())
 	const deliver = (epoch, seq) => platform.deliverReceived(topic, 'updated', {}, { epoch, seq })
@@ -248,7 +248,7 @@ test('joins share a board snapshot across scopes when replay matches delivery', 
 	const cache = createNoteSnapshotCache({ now: () => 1 })
 	let head
 	let loads = 0
-	const platform = { publish() {}, replay: { async read() { return head } } }
+	const platform = { publish(_wire, _event, _data, _cursor) {}, replay: { async read(_topic) { return head } } }
 	observeBoardNoteDelivery(platform, cache)
 	for (const seq of [1, 2]) {
 		head = { seq, epoch: 5 }
