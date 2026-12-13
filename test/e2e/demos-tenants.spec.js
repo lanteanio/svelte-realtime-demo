@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
-import { expectTouchTarget, openTouchPage } from './helpers.js'
+import { expectTouchTarget, openTouchPage, refuseRpc } from './helpers.js'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
 import { envelopes } from './visitor-sockets.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
@@ -31,6 +31,18 @@ async function postNote(page, text) {
 }
 
 test.describe('/demos/tenants', () => {
+	test('a draft waits for the socket to confirm the displayed scope', async ({ page }) => {
+		const seen = await refuseRpc(page, 'visitor/myIdentity', { retryAfter: 3000 })
+		await page.goto('/demos/tenants')
+		await expect.poll(() => seen.attempts).toBe(1)
+		const input = page.getByTestId('tn-note-input')
+		await input.fill('draft')
+		await expect(page.getByTestId('tn-note-submit')).toBeDisabled()
+		await input.press('Enter')
+		await expect(page.getByTestId('tn-note-submit')).toBeEnabled({ timeout: 8000 })
+		await expect(input).toHaveValue('draft')
+	})
+
 	test('a declined cookie shows how to enable switching and a reload recovers', async ({ page }) => {
 		await skipVisitorCookie(page)
 		await open(page)

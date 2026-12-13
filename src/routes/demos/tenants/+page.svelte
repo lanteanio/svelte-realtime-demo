@@ -67,7 +67,7 @@
 
 	async function handlePost() {
 		const text = noteDraft.trim()
-		if (!text || posting) return
+		if (!visitor.confirmed || !text || posting) return
 		posting = true
 		postError = null
 		try {
@@ -213,7 +213,7 @@
 				<button
 					type="submit"
 					class="btn btn-sm btn-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-					disabled={posting || !noteDraft.trim()}
+					disabled={!visitor.confirmed || posting || !noteDraft.trim()}
 					data-testid="tn-note-submit"
 				>
 					{posting ? 'Posting...' : 'Post'}

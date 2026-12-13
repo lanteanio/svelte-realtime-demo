@@ -15,7 +15,7 @@
 <script>
 	import DestructiveDialog from '$lib/components/DestructiveDialog.svelte'
 	import '../app.css'
-	import { status, failure } from 'svelte-adapter-uws/client'
+	import { status, failure, revoked } from 'svelte-adapter-uws/client'
 	import { onlineCount } from '$live/gallery'
 	import { degradation, health } from 'svelte-realtime/client'
 	import { serviceNotice } from '$lib/service-notice'
@@ -72,13 +72,16 @@
 	})
 
 	let { children, data } = $props()
-	let connectedVisitor = $state(/** @type {(import('$lib/visitor-identity').Visitor & {temporary: boolean}) | null} */ (null))
-	const identity = $derived(connectedVisitor ?? data.identity)
-	const temporaryIdentity = $derived(connectedVisitor?.temporary ?? data.temporaryIdentity)
+	// Keep the last display name while reconnecting. Byline and action
+	// checks still need the identity of the current socket.
+	let lastVisitor = $state(/** @type {(import('$lib/visitor-identity').Visitor & {temporary: boolean}) | null} */ (null))
+	let confirmed = $state(false)
+	const identity = $derived(lastVisitor ?? data.identity)
+	const temporaryIdentity = $derived(lastVisitor?.temporary ?? data.temporaryIdentity)
 	provideVisitorIdentity({
 		get current() { return identity },
 		get temporary() { return temporaryIdentity },
-		get confirmed() { return connectedVisitor !== null },
+		get confirmed() { return confirmed && !$revoked },
 		get sessionHelp() { return sessionHelp(data.temporaryIdentity) }
 	})
 
@@ -92,7 +95,9 @@
 		// refusal or a timeout is asked again after its cooldown.
 		function confirmVisitor(requestVersion, attempt = 0) {
 			myIdentity().then(profile => {
-				if (requestVersion === version) connectedVisitor = profile
+				if (requestVersion !== version) return
+				lastVisitor = profile
+				confirmed = true
 			}).catch(error => {
 				if (requestVersion !== version || !isTemporaryRefusal(error)) return
 				timer = setTimeout(() => confirmVisitor(requestVersion, attempt + 1), refusalDelay(error, attempt))
@@ -105,8 +110,8 @@
 			previous = next
 			clearTimeout(timer)
 			version++
+			confirmed = false
 			if (next === 'open') confirmVisitor(version)
-			else connectedVisitor = null
 		})
 		return () => { version++; clearTimeout(timer); unsubscribe() }
 	})
@@ -234,13 +239,12 @@
 			<!-- Identity -->
 			{#if identity}
 				<div class="flex items-center gap-1 text-sm" data-testid="navbar-identity">
-					<!-- The browser can decline a session that the document just issued. -->
-					{#if connectedVisitor}
-						<User size={14} class="shrink-0" style="color: {connectedVisitor.color}" />
-						<span class="font-medium max-w-24 break-words leading-tight sm:max-w-none" data-testid="visitor-name">{connectedVisitor.name}</span>
-					{:else}
+					{#if $revoked}
 						<User size={14} class="shrink-0" />
 						<span>Visitor</span>
+					{:else}
+						<User size={14} class="shrink-0" style="color: {identity.color}" />
+						<span class="font-medium max-w-24 break-words leading-tight sm:max-w-none" data-testid="visitor-name">{identity.name}</span>
 					{/if}
 				</div>
 

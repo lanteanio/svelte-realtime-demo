@@ -63,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kanban removes the undo action for a refused deletion, keeps other undo actions through the cooldown and lets you retry a refused restore.
 - Flash sales shows a notice and retries product, coupon and recent sale subscriptions after temporary refusals.
 - Checkout refreshes storage availability on reconnect so a missed recovery no longer leaves orders disabled.
-- The navbar waits for the connected visitor's name and color, including after a reconnect or when cookies are disabled.
+- The navbar shows the visitor's name and color on first paint and keeps them through reconnects. A different identity confirmed by the socket replaces the displayed name. The order byline and scratchpad posting wait for confirmation.
 - Cluster cron uses the shared sequence to identify the latest tick and its publisher even when worker clocks disagree.
 - Chat and checkout now send five distinct requests when you choose Retry x5. The requests share one idempotency key and the controls stay locked until all five settle.
 - Counter resume now explains that reset changes everyone's count and clears only the current visitor's ledger.

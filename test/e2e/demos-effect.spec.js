@@ -51,27 +51,53 @@ async function burst(page) {
 }
 
 test.describe('/demos/effect', () => {
+	test('first and returning visitors have a name and color before socket confirmation', async ({ page }) => {
+		const seen = await refuseRpc(page, 'visitor/myIdentity', { times: 0 })
+		const header = page.getByTestId('navbar-identity')
+		const readHeader = html => page.evaluate(source => {
+			const doc = new DOMParser().parseFromString(source, 'text/html')
+			const el = doc.querySelector('[data-testid="navbar-identity"]')
+			return { name: el.querySelector('span').textContent.trim(), color: el.querySelector('svg').style.color }
+		}, html)
+		const first = await readHeader(await (await page.goto('/demos/effect')).text())
+		expect(first.name).toBeTruthy()
+		expect(first.name).not.toBe('Visitor')
+		expect(first.color).toBeTruthy()
+		const byline = page.locator('header p').filter({ hasText: 'Acting as' })
+		await expect(byline.locator('strong')).toHaveText(first.name)
+		await expect(header.locator('svg')).toHaveCSS('color', first.color)
+		await page.routeWebSocket(/\/ws(\?|$)/, () => {})
+		await seen.disconnect()
+		await expect(byline).toHaveCount(0)
+		await expect(header).toHaveText(first.name)
+		const again = await readHeader(await (await page.reload()).text())
+		expect(again).toEqual(first)
+		await expect(header).toHaveText(first.name)
+		await expect(byline).toHaveCount(0)
+	})
+
 	test('a temporary visitor sees only the confirmed socket name under Acting as', async ({ page }) => {
 		await skipVisitorCookie(page)
 		const refused = await refuseRpc(page, 'visitor/myIdentity', { code: 'RATE_LIMITED', retryAfter: 3000 })
 		const response = await page.goto('/demos/effect')
 		const document = await response.text()
 		expect(document).not.toContain('Acting as')
-		expect(document).not.toContain('data-testid="visitor-name"')
+		expect(document).toContain('data-testid="visitor-name"')
 		await expect.poll(() => refused.attempts).toBe(1)
 		const byline = page.locator('header p').filter({ hasText: 'Acting as' })
 		const header = page.getByTestId('navbar-identity')
-		await expect(header).toHaveText('Visitor')
+		await expect(header).not.toHaveText('Visitor')
 		await expect(byline).toHaveCount(0)
 		await expect(page.getByTestId('temporary-identity')).toBeVisible({ timeout: 10_000 })
 		await expect(byline.locator('strong')).toHaveText(await page.getByTestId('visitor-name').innerText())
+		const confirmed = await byline.locator('strong').innerText()
 		expect(refused.attempts).toBe(2)
 		expect(refused.connections).toBe(1)
 		// Hold the next socket until the disconnected state has been observed.
 		await page.routeWebSocket(/\/ws(\?|$)/, () => {})
 		await refused.disconnect()
-		await expect(header).toHaveText('Visitor')
 		await expect(byline).toHaveCount(0)
+		await expect(header).toHaveText(confirmed)
 	})
 
 	test('renders the full product/quantity surface and hydrated identity', async ({ page }) => {

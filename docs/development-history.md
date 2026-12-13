@@ -2180,6 +2180,7 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ## Testing and tooling
 
+- Browser tests check the name and color in the first and returning visitor's HTML, the byline after cookie refusal and the header while disconnected.
 - Arena panning verifies the camera reaches the world boundary. The empty resume test uses the keyboard to pause again before the next live tick.
 
 - The pause test holds animation callbacks until a live row arrives, then checks the frozen list and the cursor sent on resume.
