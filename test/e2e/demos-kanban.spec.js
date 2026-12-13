@@ -277,8 +277,9 @@ test.describe('/demos/kanban', () => {
 			await expect(cardTitle(page, id)).toHaveText(title)
 		} finally {
 			offline = false
-			await page.keyboard.press('Escape')
-			await expect(page.getByTestId('kb-synced-badge')).toBeVisible({ timeout: 20_000 })
+			// Start a fresh connection for cleanup. Waiting for the third
+			// exponential backoff can exhaust the test after it has passed.
+			await openKanban(page)
 			await deleteCard(page, id)
 		}
 	})
