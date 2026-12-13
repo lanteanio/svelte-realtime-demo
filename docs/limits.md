@@ -74,10 +74,23 @@ Cold loads in fresh Chromium contexts against a local production build sent 2 to
 Realtime accepts unsigned 32-bit mount IDs. A connection can hold up to 128
 mounts per document and 1,024 in total.
 
-Kanban and the collaborative editor accept updates of at most 8 KiB. Each
-document can retain up to 512 KiB, including pending updates. Redis meters
-64 KiB of writes per visitor per 10 seconds across both pages, all replicas
-and tenant scopes. Cookie-less visitors share the address budget.
+Kanban and the collaborative editor accept updates of at most 8 KiB.
+Reconnecting sends all offline edits in one update, so the same limit
+applies to their combined size. Redis meters 64 KiB per visitor and
+128 KiB per IPv4 address or IPv6 /64 in each 10-second window across
+both pages, all replicas and tenant scopes. Visitors without a cookie on
+the same network share one visitor allowance.
+
+Each document starts fresh daily at 02:00 UTC or when it reaches 448 KiB,
+including deleted-item history and pending updates. The 512 KiB hard cap
+leaves 64 KiB of headroom while workers switch. In a local workload with
+one new visitor per minute for 24 hours, Kanban retained 165,263 bytes
+after two moves and a rename per card, with one in four cards kept.
+Typing 200 characters and clearing the editor per visit retained 50,449 bytes.
+
+Open tabs switch documents automatically. A reset discards unsynced edits
+and clears the previous board's undo actions. A tab that was offline
+receives the new version before it can upload any edits to the old one.
 
 Refused writes do not reach the document, its Redis snapshot or peers.
 The editing tab reloads the affected document from shared state and

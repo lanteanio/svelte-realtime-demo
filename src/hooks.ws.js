@@ -24,6 +24,8 @@ import {
 	limiter,
 	sourceLimiter,
 	documentLimiter,
+	documentSourceLimiter,
+	documents,
 	presence,
 	galleryPresence,
 	cursor,
@@ -320,7 +322,8 @@ export async function init({ platform }) {
 	// - smooth: single-owner tick authority for live.smooth topics
 	// - topicBroadcast: cluster-wide live.push/notify({ topic }) fan-out
 	const { crdt, smooth, topicBroadcast, alarmStore, webhookControls } = redisCoordinators()
-	platform.crdt = crdt
+	platform.crdt = documents.coordinate(crdt)
+	documents.start()
 	platform.smooth = smooth
 	platform.topicBroadcast = topicBroadcast
 	observeBoardNoteDelivery(platform)
@@ -444,6 +447,7 @@ export async function shutdown(ctx) {
 	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
 	destroyTaskInfrastructure()
 	sessionRenewal.stop()
+	documents.stop()
 	stopChatRoomRenewal()
 	stopChatRoomRenewal = () => {}
 	stopPressureTicker()
@@ -618,6 +622,7 @@ export const close = connectionMetricsHook(metrics, (ws, ctx) => {
 	// session. A socket refused before that point has nothing to tear down.
 	if (!sourceCapacity.close(ws)) return
 	tenantScopeTracker.close(ws)
+	documents.close(ws)
 	bestEffort('gallery presence close hook', () => galleryPresence.close(ws), ws)
 	sessionRenewal.untrack(sessionOf(ws.getUserData()), ws)
 	sessionRevocation.untrack(ws)
@@ -665,12 +670,14 @@ export const message = createMessage({
 		// call that revoked it.
 		if (sessionRevocation.refuses(ws, rpcPath)) throw new LiveError('UNAUTHENTICATED', 'Session ended')
 		const document = documentPage(rpcPath)
-		const mount = args?.[1]
+		const generation = typeof args?.[0] === 'string' && args[0].length <= 36 ? args[0] : null
+		const mount = args?.[2]
+		if (document && rpcPath.endsWith('/close')) documents.release(ws, document, generation, args?.[1])
 		if (document && rpcPath.endsWith('/sync') && Number.isInteger(mount)) {
 			// Bind notices in receive order, before either limiter awaits Redis.
-			ws.send(JSON.stringify({ topic: DOCUMENT_FEEDBACK, event: 'mount', data: { document, mount } }))
+			ws.send(JSON.stringify({ topic: DOCUMENT_FEEDBACK, event: 'mount', data: { document, generation, mount } }))
 		}
-		const update = args?.[0]
+		const update = args?.[1]
 		if (document && rpcPath.endsWith('/update') && (Array.isArray(update) || update instanceof Uint8Array) && update.length) {
 			// A volatile write has no ordinary RPC reply. Send the refusing
 			// socket a direct reset notice before stopping the handler. No
@@ -678,13 +685,14 @@ export const message = createMessage({
 			let decision
 			try {
 				decision = await documentLimiter.consume(ws, update.length)
+				if (decision.allowed) decision = await documentSourceLimiter.consume(ws, update.length)
 			} catch {
 				decision = { allowed: false, resetMs: REDIS_BREAKER_RESET_MS, unavailable: true }
 			}
 			if (!decision.allowed) {
 				const retryAfter = decision.resetMs
 				const message = decision.unavailable ? 'Editing is temporarily unavailable.' : 'Editing too quickly.'
-				ws.send(JSON.stringify({ topic: DOCUMENT_FEEDBACK, event: 'refused', data: { document, mount: Number.isInteger(mount) ? mount : null, message, retryAfter } }))
+				ws.send(JSON.stringify({ topic: DOCUMENT_FEEDBACK, event: 'refused', data: { document, generation, mount: Number.isInteger(mount) ? mount : null, message, retryAfter } }))
 				throw new LiveError(decision.unavailable ? 'SERVICE_UNAVAILABLE' : 'RATE_LIMITED', message, { retryAfter })
 			}
 			return
@@ -695,6 +703,7 @@ export const message = createMessage({
 			if (!allowed) throw new LiveError('RATE_LIMITED', `Retry in ${Math.ceil(resetMs / 1000)}s`, { retryAfter: resetMs })
 			const source = await sourceLimiter.consume(ws)
 			if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network address has reached its shared request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`, { retryAfter: source.resetMs })
+			if (document && rpcPath.endsWith('/sync')) await documents.sync(ws, document, generation, mount)
 		} catch (error) {
 			if (isRedisAdmissionUnavailable(error)) {
 				throw new LiveError('SERVICE_UNAVAILABLE', 'Request admission is temporarily unavailable.', { retryAfter: REDIS_BREAKER_RESET_MS })

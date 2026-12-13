@@ -70,7 +70,7 @@ export async function exposeKanbanDoc(page) {
  */
 export function writeCardThroughReplica(page, { id, title, color, column }) {
 	return page.evaluate((card) => {
-		const board = globalThis.__kanbanDoc.doc()
+		const board = globalThis.__kanbanDoc.doc(document.querySelector('[data-testid="kb-synced-badge"]').dataset.generation)
 		try {
 			board.transact(() => {
 				board.map('cards').set(card.id, { title: card.title, color: card.color })
@@ -87,7 +87,7 @@ export function writeCardThroughReplica(page, { id, title, color, column }) {
 // received or rendered the card.
 export function removeCardFixture(page, id) {
 	return page.evaluate((id) => {
-		const board = globalThis.__kanbanDoc.doc()
+		const board = globalThis.__kanbanDoc.doc(document.querySelector('[data-testid="kb-synced-badge"]').dataset.generation)
 		try {
 			board.transact(() => {
 				board.map('cards').delete(id)

@@ -47,13 +47,11 @@
  * in TTL'd Redis keys (alarms additionally prunes fired records past 24h on
  * read: the key TTL only drains an ABANDONED log, since every fire refreshes
  * it, and a busy log would otherwise keep aged entries alive indefinitely);
- * collab-editor's doc snapshot carries a 24h Redis TTL;
+ * Kanban and the editor have independent daily and size-based resets;
  * flash-sales retains its last 30 purchases until reset and coupon holders until
  * reset or erasure. The multiplayer headline stays in Redis until replaced.
  * Arena, shooter, lobbies and ops hold only ephemeral in-memory
- * state. kanban has no purge yet and its shared board is unbounded - if it
- * attracts abuse, drop the CRDT topic on a cron via the authority's
- * drop(topic) primitive.
+ * state.
  */
 
 // realtime-allow-public -- this module exports only live.cron() schedules.

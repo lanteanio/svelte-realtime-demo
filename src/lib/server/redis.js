@@ -38,7 +38,8 @@ import { createGalleryPresence } from '$lib/server/gallery-presence'
 import { redisConnectionOptions } from '$lib/server/redis-options'
 import { observeRedisCommandRejections } from '$lib/server/redis-command-safety'
 import { degradationPolicy, realtimeBreaker } from '$lib/server/redis-breakers'
-import { DOCUMENT_BYTE_BUDGET, documentBudgetKey } from '$lib/server/document-limits'
+import { DOCUMENT_BYTE_BUDGET, DOCUMENT_SOURCE_BUDGET, documentBudgetKey } from '$lib/server/document-limits'
+import { createDemoDocuments } from '$lib/server/demo-documents'
 import { RPC_SOURCE_BUDGET, rpcBudgetKey, rpcSourceBudgetKey } from '$lib/server/rpc-budget-key'
 
 /** Shared Redis connection. All utilities below share this client. */
@@ -93,6 +94,15 @@ export const documentLimiter = createRateLimit(redis, {
 	keyBy: ws => documentBudgetKey(rpcBudgetKey(ws)),
 	tenant: () => null
 })
+
+export const documentSourceLimiter = createRateLimit(redis, {
+	...DOCUMENT_SOURCE_BUDGET,
+	breaker,
+	keyBy: ws => documentBudgetKey(rpcSourceBudgetKey(ws)),
+	tenant: () => null
+})
+
+export const documents = createDemoDocuments(redis.redis)
 
 export const sourceLimiter = createRateLimit(redis, {
 	...RPC_SOURCE_BUDGET,

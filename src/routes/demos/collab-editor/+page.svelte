@@ -29,6 +29,7 @@
 -->
 <script>
 	import { documentSession } from '$lib/document-session.svelte'
+	import { untrack } from 'svelte'
 	import ResetNotice from '$lib/components/ResetNotice.svelte'
 	import { editorDoc, offsetRoom, crdtRoom } from '$live/demos/collab-editor'
 	import { confirmDestructive } from '$lib/confirm-destructive'
@@ -39,7 +40,14 @@
 
 	// One shared replica: both panels read and write the same DocText.
 	// The handle is reference-counted, so one acquire + one destroy.
-	const session = documentSession('collab-editor', () => editorDoc.doc())
+	const { data } = $props()
+	const session = documentSession('collab-editor', untrack(() => data.generation), id => editorDoc.doc(id), () => {
+		localSelections = { offset: null, crdt: null }
+		awaitingClear = null
+		clearNotice = null
+		hadText = false
+		editError = ''
+	})
 	const doc = $derived(session.current)
 	const body = $derived(doc.text('body'))
 
@@ -316,7 +324,9 @@
 	})
 
 	async function clearDocument() {
+		const generation = session.generation
 		if (!await confirmDestructive('Clear the shared collaborative document?')) return
+		if (generation !== session.generation) return
 		previousRefusal = doc.lastRefusal
 		try {
 			if (body.length > 0) {
@@ -356,7 +366,8 @@
 			range, the Offset panel's rows slide onto the wrong characters and say
 			so, while the CRDT panel's rows stay glued to the original text. (Each
 			panel is its own room, so a selection only shows up in the matching
-			panel of the other tab.)
+			panel of the other tab.) The document resets daily at 02:00 UTC
+			or when it reaches 448 KiB. A reset discards unsynced edits.
 		</p>
 		{#if me}
 			<p class="text-xs text-muted mt-1">
@@ -368,6 +379,9 @@
 		<ResetNotice notice={clearNotice} action="Document cleared" />
 	</header>
 
+	{#if session.notice}
+		<p role="status" class="alert" data-testid="document-reset">{session.notice}</p>
+	{/if}
 	{#if session.refusal}
 		<p role="alert" class="alert alert-warning" data-testid="document-refusal">{session.refusal}</p>
 	{/if}

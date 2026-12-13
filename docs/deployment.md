@@ -116,6 +116,20 @@ and apply them in each new shell before using Compose or deploying again.
 
 ## Mixed versions and reconciliation
 
+### Shared documents
+
+Stop all old workers before introducing the versioned Kanban and editor
+topics. Replace all workers together on rollback too. Older workers write
+snapshots without checking the document version. The app protocol version
+has changed, so existing tabs from the previous release need one reload.
+
+The demo keeps each existing Redis document snapshot below the
+[reset threshold](limits.md#collaborative-documents) until the next reset.
+Larger snapshots, including any above the 512 KiB admission limit, start
+empty. The snapshot and its version expire together at 02:00 UTC by the
+Redis clock. An edit never extends this deadline. After a reset, Redis
+compares the version on each store so a late writer cannot restore old data.
+
 ### Trace accounting
 
 The deployment script verifies that every old trace writer has drained, then reconciles retained logs in Redis. The gauge `demo_forget_trace_cutover_complete` becomes 1 when fleet totals are available. For a manual rollout, run `node scripts/reconcile-forget-traces.mjs --begin-rollout` before replacing workers and `node scripts/reconcile-forget-traces.mjs --after-drain` once all writers use the new image, with the application's `REDIS_URL`. Re-run the latter after a Redis index is lost.

@@ -6,6 +6,11 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ### Added
 
+- Kanban and the collaborative editor rotate to new document topics at 02:00 UTC and at
+  448 KiB of retained state. Redis fences late snapshot writes and a reconnect discards
+  edits to a previous document. All visitors on one IPv4 address or IPv6 /64 share
+  128 KiB per 10 seconds across the two demos, replicas and tenant scopes.
+
 - Kanban and the collaborative editor limit updates to 8 KiB, retained document state to 512 KiB and
   each visitor to 64 KiB of writes per 10 seconds. A refused edit reloads the shared state without
   discarding unrelated drafts.

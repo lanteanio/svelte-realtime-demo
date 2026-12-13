@@ -52,7 +52,8 @@
 		"typescript": "6.0.3",
 		"undici": "^8.14.1",
 		"vite": "8.4.2",
-		"ws": "^8.23.2"
+		"ws": "^8.23.2",
+		"yjs": "^13.6.33"
 	},
 	"dependencies": {
 		"@lucide/svelte": "^1.91.0",

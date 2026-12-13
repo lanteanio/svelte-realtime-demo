@@ -28,37 +28,21 @@
  * required by both: a selection is stamped on the caller's roster
  * entry, and a roster entry only exists once presence is set.
  *
- * The document persists as a compacted CRDT snapshot in Redis with a
- * 24h TTL - long enough to survive restarts and deploys, short enough
- * that a public scratchpad does not accumulate graffiti forever. The
- * framework owns the persist schedule (debounced after edits, flushed
- * when the last subscriber leaves); these hooks only do the I/O.
- * platform.crdt is wired in hooks.ws.js, so replicas converge across
- * the cluster and the snapshot stays single-writer.
+ * The two rooms keep their roster across document resets. Each new
+ * document gets its own topic and Redis fences late snapshot writers.
  */
 
 import { live } from 'svelte-realtime/server'
-import { redis } from '$lib/server/redis'
+import { documents } from '$lib/server/redis'
 import { DEMO_DOCUMENT_LIMITS } from '$lib/server/document-limits'
 import { TOPICS } from '$lib/server/topics'
 
-const SNAPSHOT_KEY = 'demos:collab-editor:doc:snapshot'
-const SNAPSHOT_TTL_SECONDS = 24 * 60 * 60
-
 export const editorDoc = live.doc({
 	...DEMO_DOCUMENT_LIMITS,
-	topic: TOPICS.demoCollabDoc,
-	// Explicitly public: everyone connected may read and write. Same
-	// effect as omitting the guard, minus the production warning.
-	guard: () => ({ read: true, write: true }),
-	persist: {
-		// getBuffer returns raw bytes (a Buffer is a Uint8Array) or null
-		// for a brand-new document - exactly the load contract.
-		load: () => redis.redis.getBuffer(SNAPSHOT_KEY),
-		store: async (topic, bytes) => {
-			await redis.redis.set(SNAPSHOT_KEY, Buffer.from(bytes), 'EX', SNAPSHOT_TTL_SECONDS)
-		}
-	}
+	topicArgs: 1,
+	topic: (_ctx, generation) => TOPICS.demoCollabDoc + ':' + generation,
+	guard: (_ctx, generation) => documents.guard('collab-editor', generation),
+	persist: documents.persist('collab-editor')
 })
 
 export const offsetRoom = live.multiplayer({

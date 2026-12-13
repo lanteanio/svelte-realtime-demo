@@ -17,7 +17,7 @@
 	   uploads exactly what the server lacks and downloads exactly
 	   what the tab missed. No replay list, no conflict dialog.
 
-	Mechanism: `kanban.doc()` acquires the shared replica (reference
+	Mechanism: `kanban.doc(generation)` acquires the shared replica (reference
 	counted - destroy() per component is safe). Named containers over
 	one document: a 'cards' map (id -> {title, color}) and one order
 	array per column. Reads are rune-backed and granular, so a title
@@ -36,7 +36,14 @@
 	const visitor = useVisitorIdentity()
 	const me = $derived(visitor.current)
 
-	const session = documentSession('kanban', () => kanban.doc())
+	const { data } = $props()
+	const session = documentSession('kanban', untrack(() => data.generation), id => kanban.doc(id), () => {
+		for (const timer of undoTimers.values()) clearTimeout(timer)
+		undoTimers.clear()
+		pendingUndos = []
+		editingCardId = null
+		lastError = ''
+	})
 	const board = $derived(session.current)
 	const cards = $derived(board.map('cards'))
 	const orders = $derived({
@@ -369,8 +376,9 @@
 			edit applies to the local replica in the same tick and merges
 			everywhere. Cards move between columns with their arrow buttons.
 			Concurrent moves from two tabs both survive
-			(per-element CRDT identity), and offline edits reconcile in one
-			exchange on reconnect - the local replica IS the offline queue.
+			(per-element CRDT identity). The local replica IS the offline queue.
+			Edits sync in one update on reconnect, up to 8 KiB. The board resets daily at 02:00 UTC
+			or when it reaches 448 KiB. A reset discards unsynced edits.
 		</p>
 		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">
@@ -383,13 +391,16 @@
 		{/if}
 	</header>
 
+	{#if session.notice}
+		<p role="status" class="alert" data-testid="document-reset">{session.notice}</p>
+	{/if}
 	{#if session.refusal}
 		<p role="alert" class="alert alert-warning" data-testid="document-refusal">{session.refusal}</p>
 	{/if}
 
 	<div class="flex items-center gap-2 text-xs">
 		{#if board.synced}
-			<span class="badge badge-success badge-sm" data-testid="kb-synced-badge">synced</span>
+			<span class="badge badge-success badge-sm" data-testid="kb-synced-badge" data-generation={session.generation}>synced</span>
 		{:else}
 			<span class="badge badge-ghost badge-sm" data-testid="kb-syncing-badge">syncing...</span>
 		{/if}
@@ -526,15 +537,14 @@
 
 	<aside class="demo-explainer text-sm text-muted leading-relaxed space-y-2">
 		<p>
-			Server: <code>export const kanban = live.doc(&#123; topic, guard &#125;)</code>
-			- the whole file. No mutation handlers: document updates travel as
-			opaque merge data, checked against the guard's access record, never
-			as requests that could fail and need unwinding. Cluster convergence
-			comes from <code>platform.crdt</code> wired app-wide in
-			<code>hooks.ws.js</code>.
+			The server declares <code>live.doc</code> with a topic for each
+			board generation. The guard checks the generation and the server
+			limits the size of each update. The coordinator on
+			<code>platform.crdt</code> in <code>hooks.ws.js</code> shares accepted
+			edits across replicas.
 		</p>
 		<p>
-			Client: <code>kanban.doc()</code> returns the root handle;
+			On the client, <code>kanban.doc(generation)</code> returns the root handle.
 			<code>board.map('cards')</code> and <code>board.array('order-*')</code>
 			are named containers sharing one update stream. Mutations like
 			<code>cards.set(id, &#123; ...cards.get(id), title &#125;)</code> apply

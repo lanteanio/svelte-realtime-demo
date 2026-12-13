@@ -73,7 +73,7 @@ test.describe('cluster: /demos/kanban', () => {
 
 			// The CRDT preserves both insertions even though the view lists one card.
 			await expect.poll(() => b.evaluate((id) => {
-				const replica = globalThis.__kanbanDoc.doc()
+				const replica = globalThis.__kanbanDoc.doc(document.querySelector('[data-testid="kb-synced-badge"]').dataset.generation)
 				try {
 					return replica.array('order-doing').toArray().filter(entry => entry === id).length
 				} finally {

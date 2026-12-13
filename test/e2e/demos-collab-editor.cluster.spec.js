@@ -105,7 +105,7 @@ test.describe('cluster: /demos/collab-editor cross-replica', () => {
 			// A pattern observer stays out of the cluster's subscriber census.
 			observer.on('pmessage', (_pattern, _channel, raw) => {
 				const envelope = JSON.parse(raw)
-				if (envelope.k === 'u' && envelope.t === 'demos:collab-editor:doc') updates++
+				if (envelope.k === 'u' && envelope.t?.startsWith('demos:collab-editor:doc:')) updates++
 			})
 			await observer.psubscribe(client.key('crdt:events'))
 			const previous = await snapshot()

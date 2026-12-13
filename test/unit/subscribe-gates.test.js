@@ -144,6 +144,30 @@ test('document snapshots spend the action budget while edits and cleanup do not'
 	assert.deepEqual(networkCharged, [ws])
 })
 
+test('new cookies share the network byte budget across both documents and encodings', async () => {
+	const notices = []
+	const costs = []
+	const ws = id => ({ getUserData: () => ({ id }), send: data => notices.push(JSON.parse(data)) })
+	const ordinary = { consume: () => assert.fail('updates do not spend the ordinary action budget') }
+	const visitor = { consume: async (_ws, bytes) => ({ allowed: bytes !== 6, resetMs: 2000 }) }
+	const address = { consume: async (ws, bytes) => {
+		costs.push([ws.getUserData().id, bytes])
+		if (costs.length === 3) throw new Error('Redis unavailable')
+		return { allowed: costs.length === 1, resetMs: 4100 }
+	} }
+	const check = boardBeforeExecute(ordinary, localRevocation(), ordinary, visitor, address)
+	const edit = 'demos/collab-editor/editorDoc/__doc/update'
+	const board = 'demos/kanban/kanban/__doc/update'
+	await check(ws('a'), board, ['version', [1, 2, 3], 8])
+	await assert.rejects(check(ws('a'), board, ['version', new Uint8Array(6), 8]), { code: 'RATE_LIMITED' })
+	await assert.rejects(check(ws('b'), edit, ['version', new Uint8Array(5), 9]), { code: 'RATE_LIMITED' })
+	await assert.rejects(check(ws('c'), edit, ['version', [1], 10]), { code: 'SERVICE_UNAVAILABLE' })
+	assert.deepEqual(costs, [['a', 3], ['b', 5], ['c', 1]])
+	assert.deepEqual(notices.map(n => [n.data.mount, n.data.retryAfter]), [
+		[8, 2000], [9, 4100], [10, REDIS_BREAKER_RESET_MS]
+	])
+})
+
 test('both document editors spend bytes before execution and refuse unavailable storage', async () => {
 	const notices = []
 	const costs = []
@@ -158,10 +182,10 @@ test('both document editors spend bytes before execution and refuse unavailable 
 		}
 	})
 	const edit = 'demos/collab-editor/editorDoc/__doc/update'
-	await check(ws, edit, [[1, 2, 3], 7])
+	await check(ws, edit, ['version', [1, 2, 3], 7])
 	assert.deepEqual(notices, [])
-	await assert.rejects(check(ws, 'demos/kanban/kanban/__doc/update', [[1, 2], 8]), { code: 'RATE_LIMITED' })
-	await assert.rejects(check(ws, edit, [[1], 7]), { code: 'SERVICE_UNAVAILABLE' })
+	await assert.rejects(check(ws, 'demos/kanban/kanban/__doc/update', ['version', [1, 2], 8]), { code: 'RATE_LIMITED' })
+	await assert.rejects(check(ws, edit, ['version', [1], 7]), { code: 'SERVICE_UNAVAILABLE' })
 	assert.deepEqual(costs, [3, 2, 1])
 	assert.deepEqual(notices.map(n => [n.topic, n.event, n.data.document, n.data.retryAfter]), [
 		['demos:document-write', 'refused', 'kanban', 4000],
@@ -181,8 +205,8 @@ test('binary writes on both documents use the byte budget of the submitting moun
 			return { allowed: costs.length === 1, resetMs: 2000 }
 		}
 	})
-	await check(ws, 'demos/kanban/kanban/__doc/update', [new Uint8Array(12).subarray(3, 8), 3])
-	await assert.rejects(check(ws, 'demos/collab-editor/editorDoc/__doc/update', [new Uint8Array(7), 4]), { code: 'RATE_LIMITED' })
+	await check(ws, 'demos/kanban/kanban/__doc/update', ['version', new Uint8Array(12).subarray(3, 8), 3])
+	await assert.rejects(check(ws, 'demos/collab-editor/editorDoc/__doc/update', ['version', new Uint8Array(7), 4]), { code: 'RATE_LIMITED' })
 	assert.deepEqual(costs, [5, 7])
 	assert.deepEqual(notices.map(n => [n.topic, n.event, n.data.document, n.data.mount]), [
 		['demos:document-write', 'refused', 'collab-editor', 4]
@@ -197,9 +221,9 @@ test('a refusal identifies the submitting mount even after another sync', async 
 		async consume() { return { allowed: false, resetMs: 500 } }
 	})
 	const path = 'demos/kanban/kanban/__doc/'
-	await check(ws, path + 'sync', [null, 8])
-	await check(ws, path + 'sync', [null, 9])
-	await assert.rejects(check(ws, path + 'update', [[1], 8]), { code: 'RATE_LIMITED' })
+	await check(ws, path + 'sync', ['version', null, 8])
+	await check(ws, path + 'sync', ['version', null, 9])
+	await assert.rejects(check(ws, path + 'update', ['version', [1], 8]), { code: 'RATE_LIMITED' })
 	assert.deepEqual(notices.map(n => [n.event, n.data.mount]), [['mount', 8], ['mount', 9], ['refused', 8]])
 })
 

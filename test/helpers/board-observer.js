@@ -48,16 +48,17 @@ export function boardBeforeExecute(
 	limiter,
 	sessionRevocation = localRevocation(),
 	sourceLimiter = { consume: async () => ({ allowed: true, resetMs: 0 }) },
-	documentLimiter = { consume: async (_socket, _bytes) => ({ allowed: true, resetMs: 0 }) }
+	documentLimiter = { consume: async (_socket, _bytes) => ({ allowed: true, resetMs: 0 }) },
+	documentSourceLimiter = { consume: async (_socket, _bytes) => ({ allowed: true, resetMs: 0 }) }
 ) {
 	const source = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const message = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'message')?.declaration.declarations[0].init
 	const hook = message.arguments[0].properties.find((property) => property.key.name === 'beforeExecute')
-	return new Function('documentPage', 'documentLimiter', 'DOCUMENT_FEEDBACK', 'limiter', 'sourceLimiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation',
+	return new Function('documentPage', 'documentLimiter', 'documentSourceLimiter', 'documents', 'DOCUMENT_FEEDBACK', 'limiter', 'sourceLimiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation',
 		'isRedisAdmissionUnavailable', 'REDIS_BREAKER_RESET_MS', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
-		documentPage, documentLimiter, DOCUMENT_FEEDBACK, limiter, sourceLimiter, isPerFrameRpc, LiveError, sessionRevocation, isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS)
+		documentPage, documentLimiter, documentSourceLimiter, { sync() {}, release() {} }, DOCUMENT_FEEDBACK, limiter, sourceLimiter, isPerFrameRpc, LiveError, sessionRevocation, isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS)
 }
 
 /**
@@ -86,13 +87,13 @@ export function boardHooks(presence, cursor, tenant, sessionRevocation = localRe
 	assert.ok(closeDeclaration, 'the app exports its close lifecycle')
 	const sessionRenewal = createSessionRenewal({ lookup: async () => null, expire() {} })
 	const app = new Function('presence', 'cursor', 'usesExplicitBoardPresenceLifecycle', 'isBoardDataTopic', 'topicDenial', 'sessionRevocation', 'realtimeUnsubscribe', 'bestEffort',
-		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity', 'sessionRenewal', 'sessionOf', 'tenantScopeTracker', 'galleryPresence',
+		'connectionMetricsHook', 'metrics', 'pushHooks', 'registry', 'chaosOnClose', 'sourceCapacity', 'sessionRenewal', 'sessionOf', 'tenantScopeTracker', 'galleryPresence', 'documents',
 		`${bodies}; ${source.slice(closeDeclaration.start, closeDeclaration.end)}; return { subscribeGate, subscribeBatchGate, unsubscribe, close }`)(
 		presence, cursor, usesExplicitBoardPresenceLifecycle, isBoardDataTopic, topicDenial, sessionRevocation, unsubscribe, (_label, operation) => {
 			const result = operation()
 			if (result?.catch) result.catch(() => {})
 		}, (_metrics, handler) => handler, {}, { close }, { hooks: { close() {} } }, () => {},
-		{ close: () => true }, sessionRenewal, sessionOf, { close() {} }, { close() {} }) // These fixtures exercise sockets that passed admission.
+		{ close: () => true }, sessionRenewal, sessionOf, { close() {} }, { close() {} }, { close() {} }) // These fixtures exercise sockets that passed admission.
 	const hooks = requireSubscribeHooks(realtime({ tenant, subscribe: app.subscribeGate, subscribeBatch: app.subscribeBatchGate }))
 	const platform = { authorizeWireSubscribe: () => 'strict' }
 	return {

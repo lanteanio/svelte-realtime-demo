@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Kanban and the shared editor start fresh every day at 02:00 UTC and when either document reaches 448 KiB. Open tabs switch automatically. The [document limits](docs/limits.md#collaborative-documents) include a shared network allowance. [Replace all workers together](docs/deployment.md#shared-documents) when upgrading.
 - Top K and News publish one update per active second. Each leaderboard still counts individual views, and News preserves the order of views when replacing older entries.
 - The optional browser performance collector sends measurements without cookies or a referrer. Version 2.1 groups layout shifts into sessions, ranks interactions and keeps its test data separate from earlier histograms.
 - The demo now uses SvelteKit 3 and Vite 8. The Docker image runs Node 22 on Debian trixie.
