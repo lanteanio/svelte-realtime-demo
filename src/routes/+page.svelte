@@ -12,8 +12,7 @@
 -->
 <script>
 	import { DEMOS, DEMO_GROUPS } from '$lib/demo-catalog'
-	import { boardCounts } from '$live/gallery'
-	import { retryRefusedStream } from '$lib/refusal-retry'
+	import { boardCounts } from '$lib/gallery-streams'
 	import { boards, createBoard } from '$live/boards'
 	import { goto } from '$app/navigation'
 	import { flip } from 'svelte/animate'
@@ -23,9 +22,8 @@
 	let createError = $state('')
 	let creating = $state(false)
 
-	// A count refused during an admission cooldown subscribes again after it.
-	const liveCounts = retryRefusedStream(boardCounts)
-	const presenceCounts = $derived(Object.fromEntries(($liveCounts ?? []).map(row => [row.id, row.count])))
+	const countStatus = boardCounts.status
+	const presenceCounts = $derived(Object.fromEntries(($boardCounts ?? []).map(row => [row.id, row.count])))
 
 	// The sort key is a settled copy of the live counts. Sorting straight
 	// off presence let a row jump out from under an aiming cursor the
@@ -125,6 +123,9 @@
 			</button>
 		</form>
 		{#if createError}<p class="text-error" role="alert">{createError}</p>{/if}
+		{#if $countStatus === 'error'}
+			<p class="text-sm text-muted" role="status">Board visitor counts unavailable.</p>
+		{/if}
 
 		{#if sortedBoards === undefined}
 			<div class="flex justify-center py-8">

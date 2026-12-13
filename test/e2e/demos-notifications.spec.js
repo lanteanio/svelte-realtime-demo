@@ -131,6 +131,7 @@ test.describe('/demos/notifications', () => {
 		// Single context = no other users in global presence.
 		await expect(page.getByTestId('inbox-empty')).toBeVisible({ timeout: 5_000 })
 		// Recipient select is disabled and shows the no-users placeholder.
+		await expect(page.getByTestId('recipient-select')).toHaveAttribute('data-status', 'connected')
 		await expect(page.getByTestId('recipient-select')).toBeDisabled()
 		await expect(page.getByTestId('recipient-select')).toContainText('No other users online')
 		// Send is disabled: no recipient and no text.
@@ -152,6 +153,31 @@ test.describe('/demos/notifications', () => {
 			).toBeGreaterThanOrEqual(0.6)
 		}
 	})
+
+	for (const code of ['SERVICE_UNAVAILABLE', 'RATE_LIMITED']) {
+		test(`recipient list recovers from ${code} without showing an empty room`, async ({ page, browser }) => {
+			const peer = await browser.newPage()
+			try {
+				await open(peer)
+				const peerId = await getMyId(peer)
+				const refused = await refuseRpc(page, 'gallery/recipients', { code, retryAfter: 1500 })
+				await open(page)
+				const select = page.getByTestId('recipient-select')
+				await expect(select).toHaveText('Recipient list unavailable')
+				await expect(select).toBeDisabled()
+				await page.getByTestId('text-input').fill('Can you see this?')
+				await expect(page.getByTestId('send-button')).toBeDisabled()
+				await selectRecipient(page, peerId)
+				await expect(select).toHaveAttribute('data-status', 'connected')
+				await expect(page.getByTestId('send-button')).toBeEnabled()
+				expect(refused.attempts).toBe(2)
+				expect(refused.at[1] - refused.at[0]).toBeGreaterThanOrEqual(1500)
+				expect(refused.connections).toBe(1)
+			} finally {
+				await peer.close()
+			}
+		})
+	}
 
 	test('a refused identity confirmation recovers on the same socket after its cooldown', async ({ page }) => {
 		const attempts = []

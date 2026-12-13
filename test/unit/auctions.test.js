@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { AUCTION_LIMITS } from '../../src/lib/server/auction-lots.js'
+import { isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS } from '../../src/lib/server/redis-breakers.js'
+import { readRedisSnapshot } from '../../src/lib/server/redis-snapshot.js'
 import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 // Evaluate the real module with its imports replaced. The lot store's
@@ -39,13 +41,15 @@ async function auctionsModule({ listed = true, updated = true, reply = { pass: t
 		setTimeout: (callback) => queueMicrotask(callback),
 		live: Object.assign((handler) => handler, { stream: (_topic, loader) => loader, cron: (_schedule, _topic, handler) => handler, push }),
 		LiveError,
+		isRedisAdmissionUnavailable,
+		REDIS_BREAKER_RESET_MS,
+		readRedisSnapshot,
 		TOPICS: { demoAuctionsActive: 'active', demoAuctionsRecent: 'recent' },
 		redis,
 		galleryPresence: {
 			async pushRecipients(seller, limit, selected) {
 				const ids = selected ?? online.filter(id => id !== seller).slice(0, limit)
-				const users = profiles(ids)
-				return users.length === ids.length ? users : null
+				return profiles(ids)
 			}
 		},
 		createAuctionLots: () => lots,
@@ -136,13 +140,21 @@ test('a listing invites the replacement bidder even when the preview count did n
 	assert.equal(closed.unanswered, 0)
 })
 
-test('an incomplete selection fails before reserving a lot or inviting anyone else', async () => {
+test('named invitations skip departed bidders without choosing substitutes', async () => {
 	const bidder = crypto.randomUUID()
 	const { module, calls, ctx } = await auctionsModule({ online: [bidder, crypto.randomUUID()] })
-	await assert.rejects(module.createAuction(ctx, { ...args, recipientIds: [bidder, crypto.randomUUID()] }),
-		{ code: 'SERVICE_UNAVAILABLE', message: /bidder list is incomplete/i })
-	assert.deepEqual(calls.listed, [])
-	assert.deepEqual(calls.pushes, [])
+	const result = await module.createAuction(ctx, { ...args, recipientIds: [bidder, crypto.randomUUID()] })
+	assert.equal(result.status, 'listed')
+	assert.equal(result.recipientCount, 1)
+	assert.equal(result.rosterChanged, true)
+	await new Promise(resolve => setImmediate(resolve))
+	assert.deepEqual(calls.pushes.map(p => p.userId), [bidder])
+	assert.equal(calls.published.at(-1)[2].unanswered, 0)
+
+	const empty = await module.createAuction(ctx, { ...args, recipientIds: [crypto.randomUUID()] })
+	assert.equal(empty.status, 'no-bidders')
+	assert.equal(empty.rosterChanged, true)
+	assert.equal(calls.pushes.length, 1)
 })
 
 test('failed invitations are counted separately from passes', async () => {

@@ -17,7 +17,7 @@
 -->
 <script>
 	import { onMount, onDestroy } from 'svelte'
-	import { recipients } from '$live/gallery'
+	import { recipients as globalPresence } from '$lib/gallery-streams'
 	import { retryRefusedStream } from '$lib/refusal-retry'
 	import { status as wsStatus } from 'svelte-adapter-uws/client'
 	import { onPush } from 'svelte-realtime/client'
@@ -32,7 +32,6 @@
 	const visitor = useVisitorIdentity()
 	const me = $derived(visitor.current)
 
-	const globalPresence = retryRefusedStream(recipients)
 	const rosterStatus = globalPresence.status
 	const rosterReady = $derived($globalPresence?.some(u => u.id === me?.id) && $rosterStatus === 'connected' && visitor.confirmed)
 	const rosterHint = $derived($rosterStatus === 'error' ? 'Bidder list unavailable.' : 'Loading bidders...')
@@ -58,22 +57,12 @@
 	})
 
 	// --- Live streams ---
-	let activeList = $state([])
-	let recentList = $state([])
-
-	$effect(() => {
-		const off = activeAuctions.subscribe((v) => {
-			activeList = (v ?? []).slice().sort((a, b) => a.deadlineAt - b.deadlineAt)
-		})
-		return () => off()
-	})
-
-	$effect(() => {
-		const off = recentResults.subscribe((v) => {
-			recentList = (v ?? []).slice().sort((a, b) => b.closedAt - a.closedAt)
-		})
-		return () => off()
-	})
+	const active = retryRefusedStream(activeAuctions)
+	const recent = retryRefusedStream(recentResults)
+	const activeStatus = active.status
+	const recentStatus = recent.status
+	const activeList = $derived(($active ?? []).slice().sort((a, b) => a.deadlineAt - b.deadlineAt))
+	const recentList = $derived(($recent ?? []).slice().sort((a, b) => b.closedAt - a.closedAt))
 
 	// Redis owns the deadline. Elapse its remaining time on a monotonic
 	// clock so changing the visitor's wall clock cannot reopen bidding.
@@ -559,8 +548,10 @@
 	<!-- Active lots: live waterfall -->
 	<section class="card bg-base-100 border border-base-300" data-testid="active-section">
 		<div class="card-body py-3 space-y-2">
-			<h2 class="section-title card-title">Active lots ({activeList.length})</h2>
-			{#if activeList.length === 0}
+			<h2 class="section-title card-title">Active lots{#if $activeStatus === 'connected'} ({activeList.length}){/if}</h2>
+			{#if $activeStatus !== 'connected'}
+				<p class="text-muted text-sm" role="status">{$activeStatus === 'error' ? 'Active lots unavailable.' : 'Loading active lots...'}</p>
+			{:else if activeList.length === 0}
 				<p class="text-muted text-sm" data-testid="active-empty">
 					No lots in flight. List one below to fan out a <code>live.push</code>
 					to online visitors.
@@ -678,9 +669,11 @@
 					>
 						{listing ? 'Listing...' : !rosterReady ? 'List lot' : `List lot (${otherUsers.length} bidder${otherUsers.length === 1 ? '' : 's'})`}
 					</button>
-					<span class="text-xs text-muted">
-						You have {myActiveCount}/{caps.maxActivePerSeller} active lots.
-					</span>
+					{#if $activeStatus === 'connected'}
+						<span class="text-xs text-muted">
+							You have {myActiveCount}/{caps.maxActivePerSeller} active lots.
+						</span>
+					{/if}
 					{#if listHint}
 						<span class="text-xs text-muted" data-testid="list-hint">{listHint}</span>
 					{/if}
@@ -710,8 +703,10 @@
 	<!-- Recent results log -->
 	<section class="card bg-base-100 border border-base-300" data-testid="recent-section">
 		<div class="card-body py-3 space-y-2">
-			<h2 class="section-title card-title">Recent results ({recentList.length})</h2>
-			{#if recentList.length === 0}
+			<h2 class="section-title card-title">Recent results{#if $recentStatus === 'connected'} ({recentList.length}){/if}</h2>
+			{#if $recentStatus !== 'connected'}
+				<p class="text-muted text-sm" role="status">{$recentStatus === 'error' ? 'Recent results unavailable.' : 'Loading recent results...'}</p>
+			{:else if recentList.length === 0}
 				<p class="text-muted text-sm" data-testid="recent-empty">Nothing yet.</p>
 			{:else}
 				<ul class="space-y-1 text-xs" data-testid="recent-list">

@@ -31,11 +31,13 @@ const transportErrors = new Set([
 export function isRedisAdmissionUnavailable(error) {
 	if (error instanceof CircuitBrokenError) return true
 	if (!(error instanceof Error)) return false
-	// A half-open probe rethrows the Redis command's failure after reopening
-	// the circuit. Preserve server replies (including ACL and schema errors).
+	// A half-open probe rethrows the command's failure after reopening
+	// the circuit. Raw ioredis timeouts and disconnects have no code.
 	const failure = /** @type {NodeJS.ErrnoException & { service?: string }} */ (error)
 	return transportErrors.has(failure.code) ||
 		(failure.code === 'OPERATION_TIMEOUT' && failure.service === 'redis') ||
+		(error.name === 'Error' && !failure.code && (error.message === 'Command timed out' || error.message === 'Connection is closed.')) ||
+		(error.name === 'ReplyError' && /^(?:LOADING|TRYAGAIN|CLUSTERDOWN|MASTERDOWN)\b/.test(error.message)) ||
 		error.name === 'MaxRetriesPerRequestError'
 }
 

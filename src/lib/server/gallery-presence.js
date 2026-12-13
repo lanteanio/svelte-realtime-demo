@@ -77,13 +77,15 @@ local function current()
   return redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. now, '+inf', 'LIMIT', 0, tonumber(ARGV[1]) + 1)
 end
 if #ARGV == 2 then return current() end
+local active = {}
 for i = 3, #ARGV do
-  if tonumber(redis.call('ZSCORE', KEYS[1], ARGV[i]) or 0) <= now then
-    if ARGV[2] == 'selected' then return false end
+  if tonumber(redis.call('ZSCORE', KEYS[1], ARGV[i]) or 0) > now then
+    active[#active + 1] = ARGV[i]
+  elseif ARGV[2] == 'online' then
     return current()
   end
 end
-return {unpack(ARGV, 3)}
+return active
 `
 
 const RENEW_BOARDS = `
@@ -414,11 +416,10 @@ export function createGalleryPresence({ redis, countBoard, now = () => performan
 				? lastProfiles.slice(0, limit + 1).filter(u => u.id !== sellerId).slice(0, limit).map(u => u.id)
 				: [])
 			const active = await db.eval(PUSH_IDS, 1, online, limit, selected ? 'selected' : 'online', ...preferred)
-			if (!active) return null
 			const ids = active.filter(id => id !== sellerId).slice(0, limit)
-			const rows = await profiles(ids)
-			// A recipient can leave between the index and profile reads.
-			return rows.length === ids.length ? rows : null
+			// A bidder can leave between the index and profile reads.
+			// Invite only the bidders whose profiles are still present.
+			return profiles(ids)
 		},
 		joinBoard(ws, topic) {
 			const held = socketBoards.get(ws)

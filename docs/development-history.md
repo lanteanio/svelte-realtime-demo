@@ -2180,6 +2180,14 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ## Testing and tooling
 
+- The gallery shares one retrying subscription per requested stream. Notifications wait for a
+  connected recipient list before saying nobody else is online. Auctions retry both the active
+  lots and recent results feeds so bidders see the server confirm their bids after an outage.
+  Temporary Redis read failures carry the same cooldown as an admission refusal.
+
+- Auctions skip bidders who leave or erase their profile while the server reads the list.
+  A named invitation goes only to the selected bidders who are still online. The seller sees
+  when the invited names changed. Unanswered invitations count only after dispatch.
 - Browser tests check the name and color in the first and returning visitor's HTML, the byline after cookie refusal and the header while disconnected.
 - Arena panning verifies the camera reaches the world boundary. The empty resume test uses the keyboard to pause again before the next live tick.
 

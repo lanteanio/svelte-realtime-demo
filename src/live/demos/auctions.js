@@ -30,6 +30,8 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { galleryPresence, redis } from '$lib/server/redis'
+import { isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS } from '$lib/server/redis-breakers'
+import { readRedisSnapshot } from '$lib/server/redis-snapshot'
 import { AUCTION_LIMITS, createAuctionLots } from '$lib/server/auction-lots'
 import { publishToEveryScope } from '$lib/server/tenants'
 
@@ -181,7 +183,7 @@ async function runAuction(ctx, lot, recipientIds, bidders) {
 			lot.unanswered++
 			return
 		}
-		if (reply.pass === true) return
+		if (typeof reply !== 'object' || ('pass' in reply && reply.pass === true) || !('amount' in reply)) return
 		const amount = Math.floor(Number(reply.amount))
 		if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_PRICE) return
 		if (amount < startingPrice) return
@@ -313,8 +315,14 @@ export const createAuction = live(async (ctx, args) => {
 	// The page invites everyone online up to the cap. Its IDs are a
 	// preview. Callers naming specific bidders never invite substitutes.
 	const selected = args?.inviteOnline === true ? undefined : [...seen]
-	const users = await galleryPresence.pushRecipients(sellerId, MAX_RECIPIENTS, selected)
-	if (!users) throw new LiveError('SERVICE_UNAVAILABLE', 'The bidder list is incomplete. Check the current bidders and try again.')
+	let users
+	try {
+		users = await galleryPresence.pushRecipients(sellerId, MAX_RECIPIENTS, selected)
+	} catch (error) {
+		// No lot has been reserved yet. A storage outage is safe to retry.
+		if (!isRedisAdmissionUnavailable(error)) throw error
+		throw new LiveError('SERVICE_UNAVAILABLE', 'The bidder list is temporarily unavailable.', { retryAfter: REDIS_BREAKER_RESET_MS })
+	}
 	const bidders = new Map(users.map(user => [user.id, user]))
 	const recipientIds = [...bidders.keys()]
 	const rosterChanged = seen.size !== bidders.size || recipientIds.some(id => !seen.has(id))
@@ -388,13 +396,13 @@ export async function purge(ctx) {
 /** Live stream of in-flight lots. */
 export const activeAuctions = live.stream(
 	TOPICS.demoAuctionsActive,
-	async () => listActive(),
+	() => readRedisSnapshot(listActive),
 	{ merge: 'crud', key: 'id' }
 )
 
 /** Live stream of completed lots. Newest first; capped at RECENT_CAP. */
 export const recentResults = live.stream(
 	TOPICS.demoAuctionsRecent,
-	async () => listRecent(),
+	() => readRedisSnapshot(listRecent),
 	{ merge: 'crud', key: 'id' }
 )

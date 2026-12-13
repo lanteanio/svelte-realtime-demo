@@ -17,7 +17,7 @@
 -->
 <script>
 	import { onMount, onDestroy } from 'svelte'
-	import { recipients as globalPresence } from '$live/gallery'
+	import { recipients as globalPresence } from '$lib/gallery-streams'
 	import { onPush } from 'svelte-realtime/client'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import {
@@ -30,8 +30,9 @@
 	const visitor = useVisitorIdentity()
 	const me = $derived(visitor.current)
 
-	// --- Recipient list from global presence ---
-	const recipients = $derived(visitor.confirmed ? ($globalPresence ?? []).filter((u) => u.id !== me?.id) : [])
+	const rosterStatus = globalPresence.status
+	const rosterReady = $derived($globalPresence?.some(u => u.id === me?.id) && $rosterStatus === 'connected' && visitor.confirmed)
+	const recipients = $derived(rosterReady ? $globalPresence.filter(u => u.id !== me.id) : [])
 
 	let selectedRecipientId = $state('')
 	let text = $state('')
@@ -284,9 +285,12 @@
 						class="select select-bordered select-sm"
 						bind:value={selectedRecipientId}
 						disabled={recipients.length === 0}
+						data-status={$rosterStatus}
 						data-testid="recipient-select"
 					>
-						{#if recipients.length === 0}
+						{#if !rosterReady}
+							<option value="">{$rosterStatus === 'error' ? 'Recipient list unavailable' : 'Loading recipients...'}</option>
+						{:else if recipients.length === 0}
 							<option value="">No other users online</option>
 						{:else}
 							{#each recipients as user (user.id)}

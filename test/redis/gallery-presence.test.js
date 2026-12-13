@@ -288,7 +288,8 @@ test('push recipients use current leases, exclude the seller and fetch only the 
 	first.close(previous)
 	first.open(current)
 	assert.deepEqual((await first.pushRecipients(sellerId, 50)).map(u => u.id), [currentId])
-	assert.equal(await second.pushRecipients(sellerId, 50, [previousId]), null)
+	assert.deepEqual(await second.pushRecipients(sellerId, 50, [previousId]), [])
+	assert.deepEqual((await second.pushRecipients(sellerId, 50, [previousId, currentId])).map(u => u.id), [currentId])
 	assert.deepEqual((await second.pushRecipients(sellerId, 50, [currentId])).map(u => u.id), [currentId])
 
 	for (let i = 0; i < 80; i++) first.open(socket())
@@ -298,8 +299,37 @@ test('push recipients use current leases, exclude the seller and fetch only the 
 	assert.ok(!users.some(u => u.id === sellerId))
 	assert.deepEqual(mget.mock.calls.map(call => call.arguments.length), [50])
 	await redis.redis.del(redis.key('gallery:{presence}:profile:' + currentId))
-	assert.equal(await second.pushRecipients(sellerId, 50, [currentId]), null, 'a lease without a profile is incomplete')
+	assert.deepEqual(await second.pushRecipients(sellerId, 50, [currentId]), [], 'a lease alone cannot receive an invitation')
 })
+
+for (const departure of ['disconnect', 'erasure']) {
+	test(`a bidder's ${departure} during the profile read keeps the other invitations`, async t => {
+		const { first, second, socket, redis } = await gallery(t)
+		const seller = socket(), bidder = socket(), leaving = socket()
+		const sellerId = seller.getUserData().id
+		const bidderId = bidder.getUserData().id
+		const leavingId = leaving.getUserData().id
+		first.open(seller)
+		second.open(bidder)
+		second.open(leaving)
+		await second.refresh()
+
+		// Interrupt the real two-worker read after Redis has chosen both IDs.
+		const read = redis.redis.mget.bind(redis.redis)
+		const mget = t.mock.method(redis.redis, 'mget', async (...keys) => {
+			assert.deepEqual(keys.slice().sort(), [bidderId, leavingId].map(id => redis.key('gallery:{presence}:profile:' + id)).sort())
+			if (departure === 'erasure') await second.purgeUser(null, leavingId)
+			else {
+				second.close(leaving)
+				await second.initial('online')
+			}
+			return read(...keys)
+		})
+		const users = await first.pushRecipients(sellerId, 50)
+		assert.equal(mget.mock.callCount(), 1)
+		assert.deepEqual(users, [bidder.getUserData()])
+	})
+}
 
 test('renewing the first bidder on a different worker keeps the same 50 invitations until someone leaves', async (t) => {
 	let now = 0

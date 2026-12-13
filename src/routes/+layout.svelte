@@ -16,13 +16,13 @@
 	import DestructiveDialog from '$lib/components/DestructiveDialog.svelte'
 	import '../app.css'
 	import { status, failure, revoked } from 'svelte-adapter-uws/client'
-	import { onlineCount } from '$live/gallery'
+	import { onlineCount } from '$lib/gallery-streams'
 	import { degradation, health } from 'svelte-realtime/client'
 	import { serviceNotice } from '$lib/service-notice'
 	import { configureApp } from '$lib/configure-app'
 	import { provideVisitorIdentity, sessionHelp } from '$lib/visitor-identity'
 	import { myIdentity } from '$live/visitor'
-	import { isTemporaryRefusal, refusalDelay, retryRefusedStream } from '$lib/refusal-retry'
+	import { isTemporaryRefusal, refusalDelay } from '$lib/refusal-retry'
 	import { browser } from '$app/environment'
 	import { onMount } from 'svelte'
 	import { Icon, Wifi, WifiOff, Sun, Moon, User, Globe, TriangleExclamationPoint } from '@lucide/svelte'
@@ -56,7 +56,7 @@
 
 	const onlineStatus = onlineCount.status
 	let globalCount = $state(/** @type {number | undefined} */ (undefined))
-	onMount(() => retryRefusedStream(onlineCount).subscribe(value => { globalCount = value }))
+	onMount(() => onlineCount.subscribe(value => { globalCount = value }))
 
 	onMount(() => {
 		if (!data.fieldPerformance) return

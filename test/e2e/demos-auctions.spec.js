@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { createGalleryPresence } from '../../src/lib/server/gallery-presence.js'
 import { contrastOfComputed, expectTouchTarget, openTouchPage, refuseRpc, waitForWS } from './helpers.js'
 import { waitForBidder, watchRecipientIds } from './auction-helpers.js'
 import { skipVisitorCookie } from './visitor-demo-helpers.js'
@@ -483,6 +485,65 @@ test('a refused roster keeps listing disabled until the same connection gets a f
 	expect(requests.attempts).toBe(2)
 	expect(requests.connections).toBe(1)
 	expect(requests.at[1] - requests.at[0]).toBeGreaterThanOrEqual(3000)
+})
+
+for (const feed of ['activeAuctions', 'recentResults']) {
+	test(`a bidder sees the confirmed bid and outcome after a refused ${feed} subscription`, async ({ browser, page }) => {
+		const bidder = await browser.newPage()
+		try {
+			const refused = await refuseRpc(bidder, 'demos/auctions/' + feed, { retryAfter: 1500 })
+			const item = feed + '-' + RUN
+			const card = await openBid(page, bidder, item, 6)
+			await card.getByTestId('inbox-card-amount').fill('25')
+			await card.getByTestId('inbox-card-bid').click()
+			await expect(card.getByTestId('inbox-card-submitted')).toContainText('You bid $25')
+			await expect(card.getByTestId('inbox-card-outcome')).toContainText('You won', { timeout: 10_000 })
+			expect(refused.attempts).toBe(2)
+			expect(refused.connections).toBe(1)
+			expect(refused.at[1] - refused.at[0]).toBeGreaterThanOrEqual(1500)
+		} finally {
+			await bidder.close()
+		}
+	})
+}
+
+test('a missing bidder profile still lets the other bidder receive and win the lot', async ({ browser, page }) => {
+	const url = process.env.REDIS_URL
+	const isolated = url && new URL(url).hostname === '127.0.0.1' &&
+		/^srd-test-redis-\d+-\d+$/.test(process.env.TEST_REDIS_CONTAINER ?? '')
+	test.skip(!isolated, 'a disappearing profile requires the disposable loopback Redis')
+	const bidder = await browser.newPage()
+	const redis = createRedisClient({ url, autoShutdown: false })
+	const worker = createGalleryPresence({ redis, countBoard: async () => 0 })
+	const previous = { id: crypto.randomUUID(), name: 'Previous bidder', color: '#334455' }
+	try {
+		worker.open({ getUserData: () => previous })
+		await worker.initial('online')
+		const recipients = watchRecipientIds(page)
+		await Promise.all([page.goto('/demos/auctions'), bidder.goto('/demos/auctions')])
+		await waitForPushReady(page, bidder)
+		await waitForBidder(page, recipients, bidder)
+		const submit = page.getByTestId('list-submit')
+		await expect(submit).toHaveText('List lot (2 bidders)')
+		expect(recipients.has(previous.id)).toBe(true)
+		const item = 'departure-' + RUN
+		await page.getByTestId('list-item-input').fill(item)
+		await page.getByTestId('list-duration-input').fill('5')
+		// Keep the lease in the index so selection sees both IDs, exactly
+		// as when the first bidder leaves between selection and MGET.
+		expect(await redis.redis.del(redis.key('gallery:{presence}:profile:' + previous.id))).toBe(1)
+		await submit.click()
+		await expect(page.getByTestId('list-roster-change')).toContainText('1 invitation')
+		const card = bidder.getByTestId('inbox-card').filter({ hasText: item })
+		await card.getByTestId('inbox-card-amount').fill('25')
+		await card.getByTestId('inbox-card-bid').click()
+		await expect(card.getByTestId('inbox-card-outcome')).toContainText('You won', { timeout: 10_000 })
+		await expect(page.getByTestId('list-result-text')).toContainText('for $25')
+	} finally {
+		await bidder.close()
+		await worker.stop()
+		await redis.quit()
+	}
 })
 
 test('a bidder replaced during listing receives the invitation despite an unchanged count', async ({ browser, page }) => {
