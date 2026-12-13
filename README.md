@@ -1,5 +1,7 @@
 <p align="center">
-  <a href="https://svelte-realtime.dev"><img src="docs/assets/svelte-realtime.png" alt="svelte-realtime" width="240" /></a>
+  <a href="https://svelte-realtime.dev">
+    <img src="https://svelte-realtime.dev/svelte_orange.png" alt="svelte-realtime" width="240" />
+  </a>
 </p>
 
 <h1 align="center">svelte-realtime-demo</h1>
@@ -22,23 +24,22 @@ The live boards are public. Use sample text that other visitors can see.
 
 ## Run it locally
 
-- Node.js 22.19 or newer on the 22.x line, 24.x or 26.x. The native
-  uWebSockets.js addon ships binaries for Windows x64, macOS x64 and arm64,
-  and Linux x64 and arm64 with glibc 2.38 or newer. Use Debian 13 or Ubuntu
-  24.04, for example. Alpine Linux (musl) cannot run the app.
-- Docker for the local services, or your own PostgreSQL (tested on 17)
-  and Redis 7.4+ or Valkey 9.0+. Presence requires per-field expiry.
-  The [E2E tests](docs/testing.md#e2e-tests) always require Docker.
-
-### Install
-
-Use Bash to check out the 0.6 demo on the `dev` branch.
-
 ```bash
 git clone --branch dev https://github.com/lanteanio/svelte-realtime-demo.git
 cd svelte-realtime-demo
 npm ci
 ```
+
+### Requirements
+
+- Use Bash and Node.js 22.19+ on the 22.x line, 24.x or 26.x.
+- The native uWebSockets.js addon supports Windows x64, macOS x64 and arm64,
+  and Linux x64 and arm64.
+- Linux needs glibc 2.38+ as in Debian 13 or Ubuntu 24.04. Alpine uses
+  musl and cannot run the addon.
+- Use Docker or provide PostgreSQL (tested on 17) and Redis 7.4+ or
+  Valkey 9.0+. Presence needs per-field expiry.
+- The [E2E tests](docs/testing.md#e2e-tests) always require Docker.
 
 ### Start local services
 
