@@ -52,10 +52,10 @@ test('the configured replay history and cursor expire after an idle hour', async
 
 test('stored recovery events follow the same organization and room policy as live reads', async () => {
 	const client = createRedisClient({ url: process.env.REDIS_TEST_URL, keyPrefix: 'policy-test:' + randomUUID() + ':' })
-	const replay = createReplay(client, { ttl: 30, size: 4 })
-	const plugin = { hooks: { subscribe() {} } }
-	const hooks = boardHooks(plugin, plugin, user => user?.tenant ?? null, localRevocation())
 	try {
+		const replay = createReplay(client, { ttl: 30, size: 4 })
+		const plugin = { hooks: { subscribe() {} } }
+		const hooks = boardHooks(plugin, plugin, user => user?.tenant ?? null, localRevocation())
 		for (const tenant of [null, 'acme']) {
 			const prefix = tenant ? '@t/' + tenant + '/' : ''
 			const own = prefix + 'audit:acme'

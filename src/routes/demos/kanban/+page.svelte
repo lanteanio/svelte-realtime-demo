@@ -96,6 +96,7 @@
 	// The guard grants everyone write, so this path only fires if that
 	// changes; render it inline instead of letting it escape.
 	function tryEdit(fn) {
+		session.markEdited()
 		previousRefusal = board.lastRefusal
 		lastError = ''
 		try { fn() } catch (err) { lastError = err?.message ?? String(err) }

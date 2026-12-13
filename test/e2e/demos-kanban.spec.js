@@ -50,15 +50,17 @@ test.describe('/demos/kanban', () => {
 			const subject = { getUserData: () => user }
 			const key = documentBudgetKey(rpcBudgetKey(subject))
 			await page.clock.install()
+			const mounted = new Set()
 			let hold = false
 			let release
 			await page.routeWebSocket(/\/ws(\?|$)/, socket => {
 				const server = socket.connectToServer()
 				server.onMessage(frame => {
-					if (hold && typeof frame === 'string') {
+					if (typeof frame === 'string') {
 						let message
 						try { message = JSON.parse(frame) } catch { socket.send(frame); return }
-						if (message?.topic === 'demos:document-write' && message.event === 'refused') {
+						if (message?.topic === 'demos:document-write' && message.event === 'mount') mounted.add(message.data.mount)
+						if (hold && message?.topic === 'demos:document-write' && message.event === 'refused') {
 							release = () => socket.send(frame)
 							return
 						}
@@ -92,6 +94,10 @@ test.describe('/demos/kanban', () => {
 			await expect(warning).toBeHidden({ timeout: 15_000 })
 			await expect(undoToast(page, refused)).toHaveCount(0)
 			await expect(undoToast(page, accepted)).toBeEnabled()
+
+			// The earlier deletion means a fresh replica has a delete set
+			// to upload. A refusal of that echo must not trigger more mounts.
+			expect(mounted.size).toBe(2)
 
 			// A restore already submitted can take longer than the window
 			// to reach the server or receive a refusal.

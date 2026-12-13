@@ -9,6 +9,7 @@ import { DOCUMENT_FEEDBACK } from './document-feedback.js'
 export function documentSession(slug, initial, acquire, reset) {
 	let generation = $state(initial)
 	let current = $state.raw(untrack(() => acquire(generation)))
+	let edited = false
 	let refusal = $state('')
 	let notice = $state('')
 
@@ -21,6 +22,7 @@ export function documentSession(slug, initial, acquire, reset) {
 			if (event?.data?.document !== slug) return
 			if (event.event === 'reset' && event.data.previous === generation && event.data.generation !== generation) {
 				mount = null
+				edited = false
 				clearTimeout(timer)
 				refusal = ''
 				current.destroy()
@@ -40,9 +42,14 @@ export function documentSession(slug, initial, acquire, reset) {
 				return
 			}
 			if (event.event !== 'refused' || mount === null || event.data.mount !== mount) return
+			// A fresh sync re-sends the document's deletion history even
+			// with no local edits. Refusing that echo cannot leave a local
+			// change to roll back. Remounting here would repeat the upload.
+			if (!edited) return
+			edited = false
 			mount = null
 			const { message, retryAfter } = event.data
-			refusal = message + ' The last edit was refused. Retry in ' + Math.ceil(retryAfter / 1000) + 's.'
+			refusal = message + ' A document update was refused. Check the shared version and retry in ' + Math.ceil(retryAfter / 1000) + 's.'
 			clearTimeout(timer)
 			timer = setTimeout(() => { refusal = '' }, retryAfter + 200)
 			current.destroy()
@@ -52,6 +59,7 @@ export function documentSession(slug, initial, acquire, reset) {
 	})
 
 	return {
+		markEdited() { edited = true },
 		get current() { return current },
 		get generation() { return generation },
 		get notice() { return notice },

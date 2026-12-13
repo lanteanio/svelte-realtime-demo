@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flash sales shows a notice and retries product, coupon and recent sale subscriptions after temporary refusals.
 - Checkout refreshes storage availability on reconnect so a missed recovery no longer leaves orders disabled.
 - The navbar shows the visitor's name and color on first paint and keeps them through reconnects. A different identity confirmed by the socket replaces the displayed name. The order byline and scratchpad posting wait for confirmation.
+- A refused sync of an unchanged document no longer triggers a loop of repeated reloads.
 - When the editor starts fresh, selections from the old text disappear for everyone. A failed initial sync no longer blocks the replacement document.
 - Flash sales retries a refused coupon lookup and explains a reply from an earlier sale. Shared reset controls explain when other visitors cannot see who acted. Offline confirmations stay open through failed reconnect attempts.
 - Joining a board while note updates are in transit no longer makes other viewers reload the board when those updates arrive in order.

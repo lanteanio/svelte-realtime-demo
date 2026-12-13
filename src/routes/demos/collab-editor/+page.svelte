@@ -113,6 +113,7 @@
 		if (next === prev) return
 		const { start, prevEnd, nextEnd } = diffSplice(prev, next)
 		try {
+			session.markEdited()
 			doc.transact(() => {
 				if (prevEnd > start) body.delete(start, prevEnd - start)
 				if (nextEnd > start) body.insert(start, next.slice(start, nextEnd))
@@ -337,6 +338,7 @@
 		previousRefusal = doc.lastRefusal
 		try {
 			if (body.length > 0) {
+				session.markEdited()
 				localClear = crypto.randomUUID()
 				doc.transact(() => {
 					body.delete(0, body.length)
