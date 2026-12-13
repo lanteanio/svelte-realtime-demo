@@ -304,6 +304,7 @@
 					Clear all
 				</button>
 			</div>
+			<p class="text-xs text-muted">Clearing removes all upload records. Other visitors won't see who cleared them.</p>
 			{#if uploading || progress.chunks > 0}
 				<div class="text-xs space-y-1" data-testid="upload-progress">
 					<div class="flex justify-between">

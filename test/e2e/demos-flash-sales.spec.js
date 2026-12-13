@@ -49,6 +49,76 @@ async function runStress(page) {
 }
 
 test.describe('/demos/flash-sales', () => {
+	test('a returning tab keeps one coupon subscription during peer claims', async ({ browser, page }) => {
+		const seen = await refuseRpc(page, 'demos/flash-sales/couponPool', { times: 0 })
+		await reset(page)
+		await page.getByRole('link', { name: 'Svelte Realtime Demo', exact: true }).click()
+		await expect(page).toHaveURL('/')
+		await page.goBack()
+		await expect.poll(() => seen.attempts).toBe(2)
+		for (let i = 0; i < 3; i++) {
+			const peer = await browser.newPage()
+			try {
+				await openSale(peer)
+				await peer.getByTestId('coupon-claim').click()
+				await expect(page.getByTestId('coupon-pool')).toHaveText(String(49 - i))
+			} finally { await peer.close() }
+		}
+		expect(seen.connections).toBe(1)
+		expect(seen.attempts).toBe(2)
+	})
+
+	test('a returning coupon holder recovers a refused membership lookup', async ({ page }) => {
+		await reset(page)
+		await page.getByTestId('coupon-claim').click()
+		await expect(page.getByTestId('coupon-result')).toContainText('Claimed')
+		const seen = await refuseRpc(page, 'demos/flash-sales/myFlashState', { retryAfter: 1500 })
+		await page.reload()
+		await expect.poll(() => seen.attempts).toBe(1)
+		await expect(page.getByTestId('coupon-claim')).toHaveText('Re-check coupon', { timeout: 8000 })
+		expect(seen.attempts).toBe(2)
+		expect(seen.at[1] - seen.at[0]).toBeGreaterThanOrEqual(1450)
+		expect(seen.connections).toBe(1)
+		await expect(page.getByTestId('coupon-pool')).toHaveText('49')
+	})
+
+	test('a claim reply received after a reset explains that the sale changed', async ({ browser, page }) => {
+		let id
+		let release
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(raw => {
+				if (typeof raw === 'string') {
+					const frame = JSON.parse(raw)
+					if (frame.rpc === 'demos/flash-sales/claimCoupon') id = frame.id
+				}
+				server.send(raw)
+			})
+			server.onMessage(raw => {
+				if (id && typeof raw === 'string' && frameEvents(JSON.parse(raw)).some(e => e?.topic === '__rpc' && e.event === id)) {
+					release = () => socket.send(raw)
+					return
+				}
+				socket.send(raw)
+			})
+		})
+		const other = await browser.newPage()
+		try {
+			await reset(other)
+			await openSale(page)
+			await page.getByTestId('coupon-claim').click()
+			await expect.poll(() => typeof release).toBe('function')
+			await expect(other.getByTestId('coupon-pool')).toHaveText('49')
+			await expect(page.getByTestId('coupon-pool')).toHaveText('49')
+			await confirmSaleReset(other)
+			await expect(page.getByTestId('coupon-pool')).toHaveText('50')
+			release()
+			await expect(page.getByTestId('coupon-result')).toContainText('previous sale')
+			await expect(page.getByTestId('coupon-claim')).toHaveText('Claim coupon')
+			await expect(page.getByTestId('coupon-pool')).toHaveText('50')
+		} finally { await other.close() }
+	})
+
 	for (const stream of ['productList', 'couponPool', 'recentSales']) {
 		test(`recovers a refused ${stream} on the original connection`, async ({ page }) => {
 			const seen = await refuseRpc(page, 'demos/flash-sales/' + stream, { retryAfter: 1500 })

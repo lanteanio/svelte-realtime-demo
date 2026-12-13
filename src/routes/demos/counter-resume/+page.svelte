@@ -195,7 +195,7 @@
 		</div>
 		{#if resetError}<p class="text-sm text-error" role="alert">{resetError}</p>{/if}
 		<p class="text-xs text-muted text-center" data-testid="reset-shared-note">
-			Reset changes the counter for every connected visitor. It clears only your local ledger.
+			Reset changes the counter for every connected visitor. It clears only your local ledger. Other visitors won't see who reset it.
 		</p>
 	</div>
 

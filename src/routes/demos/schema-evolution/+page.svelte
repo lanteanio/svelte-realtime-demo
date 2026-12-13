@@ -260,6 +260,7 @@
 					Reset all
 				</button>
 			</div>
+			<p class="text-xs text-muted">Reset clears the counters for everyone. Other visitors won't see who reset them.</p>
 			{#if lastError}
 				<p class="text-xs text-error" data-testid="error">{lastError}</p>
 			{/if}

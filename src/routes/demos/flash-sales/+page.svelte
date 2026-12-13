@@ -15,9 +15,9 @@
 -->
 <script>
 	import { confirmDestructive } from '$lib/confirm-destructive'
-	import { onMount, onDestroy } from 'svelte'
+	import { onMount, onDestroy, untrack } from 'svelte'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
-	import { isTemporaryRefusal, retryRefusedStream } from '$lib/refusal-retry'
+	import { isTemporaryRefusal, refusalDelay, retryRefusedStream } from '$lib/refusal-retry'
 	import {
 		myFlashState,
 		buyProduct,
@@ -41,11 +41,21 @@
 		alreadyClaimed: false
 	})
 
-	onMount(async () => {
-		try {
-			const snapshot = await myFlashState()
-			if (acceptGeneration(snapshot.salesGeneration) && !couponResult) state = snapshot
-		} catch {}
+	onMount(() => {
+		let live = true
+		let timer
+		async function read(attempt = 0) {
+			try {
+				const snapshot = await myFlashState()
+				if (live && acceptGeneration(snapshot.salesGeneration) && !couponResult) state = snapshot
+			} catch (error) {
+				if (live && isTemporaryRefusal(error)) {
+					timer = setTimeout(() => read(attempt + 1), refusalDelay(error, attempt))
+				}
+			}
+		}
+		void read()
+		return () => { live = false; clearTimeout(timer) }
 	})
 
 	// --- Live streams ---
@@ -107,14 +117,16 @@
 	}
 
 	$effect(() => {
-		return pool.subscribe((v) => {
+		// Returning to the page can synchronously replay the cached pool.
+		// Its value must not become a dependency of the subscription.
+		return pool.subscribe((v) => untrack(() => {
 			if (!v || !acceptGeneration(v.salesGeneration)) return
 			// Claims only decrease the pool within one sale. Keep a delayed
 			// publication from making a coupon available a second time.
 			if (typeof v.poolRemaining === 'number') {
 				poolLive = Math.min(poolLive ?? Infinity, v.poolRemaining)
 			}
-		})
+		}))
 	})
 
 	const poolRemaining = $derived(poolLive ?? state.couponPoolRemaining)
@@ -228,7 +240,10 @@
 			}
 			const result = await claimCoupon()
 			if (result.salesGeneration !== checkedGeneration) heldBefore = false
-			if (!acceptGeneration(result.salesGeneration)) return
+			if (!acceptGeneration(result.salesGeneration)) {
+				couponResult = { kind: 'error', detail: 'That reply was for the previous sale. Claim again for the current sale.' }
+				return
+			}
 			couponResult = heldBefore
 				? { kind: 'duplicate', code: result.code, poolRemaining: result.poolRemaining }
 				: { kind: 'ok', code: result.code, poolRemaining: result.poolRemaining }
@@ -320,7 +335,7 @@
 	{#if interrupted.length}
 		<p class="alert alert-warning text-sm" role="status" data-testid="sale-interruption">
 			Some sale updates are unavailable.
-			{interrupted.every(isTemporaryRefusal) ? 'Retrying automatically.' : 'Reload to reconnect.'}
+			{#if interrupted.every(isTemporaryRefusal)}Retrying automatically.{/if}
 		</p>
 	{/if}
 
@@ -346,9 +361,9 @@
 					{:else if couponResult.kind === 'duplicate'}
 						<span class="badge badge-warning badge-sm" data-testid="coupon-result">Already claimed: <code>{couponResult.code}</code></span>
 					{:else if couponResult.kind === 'sold-out'}
-						<span class="badge badge-error badge-sm" data-testid="coupon-result">Pool exhausted</span>
+						<span class="text-sm text-error" role="status" data-testid="coupon-result">Pool exhausted</span>
 					{:else}
-						<span class="badge badge-error badge-sm" data-testid="coupon-result">{couponResult.detail}</span>
+						<span class="text-sm text-error" role="status" data-testid="coupon-result">{couponResult.detail}</span>
 					{/if}
 				{/if}
 			</div>
@@ -448,6 +463,7 @@
 					Reset demo (stock + coupons)
 				</button>
 			</div>
+			<p class="text-xs text-muted">Reset starts a new sale for everyone. Other visitors won't see who reset it.</p>
 			{#if resetError}<p class="text-sm text-error" role="alert">{resetError}</p>{/if}
 			{#if stressResult}
 				<div class="flex flex-wrap gap-2 text-xs" data-testid="stress-result">

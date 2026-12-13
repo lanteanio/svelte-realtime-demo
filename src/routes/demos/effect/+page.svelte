@@ -191,6 +191,7 @@
 					</button>
 				</div>
 			</form>
+			<p class="text-xs text-muted">Clearing removes the feeds for everyone. Other visitors won't see who cleared them.</p>
 			{#if lastError}
 				<p class="text-xs text-error" data-testid="error">{lastError}</p>
 			{:else if receipt}

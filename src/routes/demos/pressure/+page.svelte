@@ -275,6 +275,7 @@
 					Clear shed log
 				</button>
 			</div>
+			<p class="text-xs text-muted">Clearing removes the shared log for everyone. Other visitors won't see who cleared it.</p>
 			<!-- Rows are a fixed 39rem grid; without a scroll container the
 			     reason column - the payload the intro promises - clips off
 			     phone viewports with no cue that it exists. -->

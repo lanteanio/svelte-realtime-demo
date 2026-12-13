@@ -25,7 +25,7 @@ import {
 	waitInColumn,
 	writeCardThroughReplica
 } from './kanban-helpers.js'
-import { confirmAndClick, expectTouchTarget, openTouchPage } from './helpers.js'
+import { confirmAndClick, expectTouchTarget, openTouchPage, refuseRpc } from './helpers.js'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -250,6 +250,30 @@ test.describe('/demos/kanban', () => {
 		} finally {
 			for (const id of ids) await deleteCard(page, id)
 		}
+	})
+
+	test('a failed reconnect attempt keeps a deletion opened while offline', async ({ page }) => {
+		const seen = await refuseRpc(page, 'visitor/myIdentity', { times: 0 })
+		await openKanban(page)
+		const id = await addCard(page, 'todo', 'offline confirmation')
+		let attempts = 0
+		let offline = true
+		await page.routeWebSocket(/\/ws(\?|$)/, async socket => {
+			if (!offline) return void socket.connectToServer()
+			attempts++
+			await socket.close({ code: 1012 })
+		})
+		await seen.disconnect()
+		await expect.poll(() => attempts).toBeGreaterThan(0)
+		await page.getByTestId('kb-delete-' + id).click()
+		const cancel = page.getByTestId('reset-cancel')
+		await expect(cancel).toBeVisible()
+		const before = attempts
+		await expect.poll(() => attempts, { timeout: 15000 }).toBeGreaterThan(before)
+		await expect(cancel).toBeVisible()
+		await cancel.click()
+		offline = false
+		await expect(cardTitle(page, id)).toHaveText('offline confirmation')
 	})
 
 	test('cancelling the delete confirmation keeps the card and offers no undo', async ({ page }) => {

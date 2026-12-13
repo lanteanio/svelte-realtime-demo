@@ -2185,6 +2185,7 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ## Testing and tooling
 
+- Flash sales tests return to the page during peer claims, interrupt a membership lookup and hold a reply across a reset. Kanban checks a failed reconnect while a delete dialog is open.
 - Board replicas track the Redis replay position separately from the last note update delivered
   in each scope. A new replay position invalidates cached and pending snapshots for the joining
   visitor. A reload confirms the current replay epoch so later updates from an older epoch cannot

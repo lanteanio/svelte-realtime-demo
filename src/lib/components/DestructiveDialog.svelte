@@ -17,8 +17,10 @@
 		let previous
 		const unsubscribe = status.subscribe(next => {
 			if (next === 'suspended' || next === previous) return
+			// A failed attempt while already offline cannot change the
+			// visitor. Reconfirm when leaving or joining a live session.
+			if (previous === 'open' || next === 'open') cancel()
 			previous = next
-			cancel()
 		})
 		return () => { unsubscribe(); cancel() }
 	})
