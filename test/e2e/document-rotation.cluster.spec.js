@@ -50,7 +50,7 @@ test('one network filling the editor across scopes cannot lock out other visitor
 			element.setSelectionRange(0, 6)
 			element.dispatchEvent(new Event('select', { bubbles: true }))
 		})
-		await expect(selection).toContainText('Before')
+		await expect(selection.filter({ hasText: 'Before' })).toHaveCount(1)
 		await writer.evaluate(() => { window.originalDocument = true })
 		const old = await client.redis.get(key + 'generation')
 		const writers = []
