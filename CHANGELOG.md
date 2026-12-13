@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The demo now uses SvelteKit 3 and Vite 8. The Docker image runs Node 22 on Debian trixie.
 - The app pins `svelte-adapter-uws` next.99, `svelte-adapter-uws-extensions` next.66 and `svelte-realtime` next.93.
 - The home page receives aggregate visitor counts and shares one subscription for board occupancy.
-- Shared resets ask for confirmation on the page and name the visitor who made the change.
+- Shared resets ask for confirmation on the page. Checkout, Todos, Jobs and the shared editor also tell other visitors who cleared them.
 - Boards draw nearby notes while keeping the active editor and drag mounted.
 - News, Top K and Jobs pause periodic simulation or refresh work when the fleet has no viewers.
 - The protected example board reserves space for other networks by limiting each address to 96 notes and 128 KiB.
@@ -79,7 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PostgreSQL connections lost during delivery are retired safely.
 - The guestbook keeps the composer in place while reconnecting and hides the author until the socket confirms it.
 - A remote cursor returns when a visitor moves after holding still.
-- Arranging a board delivers committed note changes in bounded groups without dropping a concurrent creation.
+- Arranging a board keeps a note that another visitor creates at the same time.
 - Deletion undo restores a note once, including after reload, without replacing an existing note.
 - Auction bidders see confirmation only after the server records the bid.
 - Demo bylines use the identity confirmed on the current socket.
