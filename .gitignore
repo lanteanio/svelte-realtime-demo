@@ -9,6 +9,8 @@ node_modules
 /build
 # Per-run e2e build directories, one per harness run, swept by owning pid.
 /build-runs
+# Written by npm run dev, npm run build and npm run check.
+/src/live/$types.d.ts
 
 # OS
 .DS_Store

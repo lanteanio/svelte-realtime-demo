@@ -11,7 +11,7 @@
  * When the store cannot say, nothing is expired.
  */
 
-import { dev } from '$app/environment'
+import { dev } from '$app/env'
 import { error } from '@sveltejs/kit'
 import { sessionExists } from '$lib/server/identity-session'
 

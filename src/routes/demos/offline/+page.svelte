@@ -29,7 +29,7 @@
 	import { connectionState, isOffline } from '$lib/offline-connection'
 	import { configureApp } from '$lib/configure-app'
 	import { entriesStream, addEntry } from '$live/demos/offline'
-	import { browser } from '$app/environment'
+	import { browser } from '$app/env'
 
 	const client = connect()
 

@@ -23,7 +23,7 @@
 	import { provideVisitorIdentity, sessionHelp } from '$lib/visitor-identity'
 	import { myIdentity } from '$live/visitor'
 	import { isTemporaryRefusal, refusalDelay } from '$lib/refusal-retry'
-	import { browser } from '$app/environment'
+	import { browser } from '$app/env'
 	import { onMount } from 'svelte'
 	import { Icon, Wifi, WifiOff, Sun, Moon, User, Globe, TriangleExclamationPoint } from '@lucide/svelte'
 

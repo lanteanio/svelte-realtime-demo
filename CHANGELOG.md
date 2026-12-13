@@ -73,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Checkout explains why actions are paused and waits for a confirmed visitor. A refused count shows as unavailable while the page retries. Other pages announce storage recovery without suggesting that all live updates have resumed.
 - Notifications distinguish an unavailable recipient list from an empty one. The list and both auction feeds recover after temporary refusals. An auction still reaches the other bidders if someone leaves while the seller lists it.
 - Cluster cron uses the shared sequence to identify the latest tick and its publisher even when worker clocks disagree.
+- Starting the dev server no longer changes a committed file or prints a SvelteKit deprecation warning, and the console states how long the first page can take.
 - Chat and checkout now send five distinct requests when you choose Retry x5. The requests share one idempotency key and the controls stay locked until all five settle.
 - Counter resume now explains that reset changes everyone's count and clears only the current visitor's ledger.
 - Rollback checks now wait for the app to listen within the same timeout used for the page and WebSocket upgrade.

@@ -55,7 +55,7 @@ export default defineConfig({
 		{
 			name: 'first-load-hint',
 			configureServer() {
-				console.log('[demo] First page load compiles all modules on demand -- expect 5-10 seconds. Subsequent loads are instant.')
+				console.log('[demo] The first page after each start compiles the app and can take a minute.')
 			}
 		}
 	]

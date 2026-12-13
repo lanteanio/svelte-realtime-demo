@@ -11,7 +11,7 @@
  * session bearer token.
  */
 
-import { dev } from '$app/environment'
+import { dev } from '$app/env'
 import {
 	lookupSession,
 	createSession,
