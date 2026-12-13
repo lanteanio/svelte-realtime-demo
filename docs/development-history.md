@@ -2185,6 +2185,7 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 ## Testing and tooling
 
+- Two editor tabs keep a selection open through rotation and check that the replacement text has no old selection. The Redis suite checks a failed first sync alongside a mounted peer.
 - Flash sales tests return to the page during peer claims, interrupt a membership lookup and hold a reply across a reset. Kanban checks a failed reconnect while a delete dialog is open.
 - Board replicas track the Redis replay position separately from the last note update delivered
   in each scope. A new replay position invalidates cached and pending snapshots for the joining

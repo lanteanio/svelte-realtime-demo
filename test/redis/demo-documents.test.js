@@ -32,6 +32,26 @@ function setup(t) {
 
 const socket = () => ({ events: [], send(raw) { this.events.push(JSON.parse(raw)) } })
 
+test('an unsuccessful first sync does not hold a replacement document open', async t => {
+	const { workers: [worker], redis, generation } = setup(t)
+	const old = await worker.generation(page)
+	const failed = { ...socket(), getTopics: () => [] }
+	const active = { ...socket(), getTopics: () => ['@t/acme/' + topic(old)] }
+	await worker.sync(failed, page, old, 1)
+	await worker.sync(active, page, old, 1)
+	// Only the second client reached subscription. The first client
+	// destroys its failed replica without sending a close RPC.
+	await redis.del(generation)
+	await worker.refresh()
+	const current = await worker.generation(page)
+	assert.notEqual(current, old)
+	assert.equal(failed.events[0].data.generation, current)
+	await worker.sync(failed, page, current, 2)
+	await assert.rejects(worker.sync(active, page, current, 2), { code: 'UNAVAILABLE' })
+	worker.release(active, page, old, 1)
+	await worker.sync(active, page, current, 2)
+})
+
 test('one relay and one lease serve the gallery, including a tenant-only worker', async t => {
 	const { workers: [a, b] } = setup(t)
 	const id = await a.generation(page)

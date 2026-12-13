@@ -42,6 +42,12 @@
 	// The handle is reference-counted, so one acquire + one destroy.
 	const { data } = $props()
 	const session = documentSession('collab-editor', untrack(() => data.generation), id => editorDoc.doc(id), () => {
+		// Presence outlives the document. Retire both selections even if
+		// restoring the caret suppresses the next selection event.
+		offsetView.setSelection(null)
+		crdtView.setSelection(null)
+		lastPublished.offset = undefined
+		lastPublished.crdt = undefined
 		localSelections = { offset: null, crdt: null }
 		awaitingClear = null
 		clearNotice = null
@@ -199,7 +205,7 @@
 				localSelections = { ...localSelections, crdt: { anchor: body.anchorRange(start, end) } }
 			} else {
 				const snippet = body.value.slice(start, end)
-				room.setSelection({ start, end, snippet })
+				room.setSelection({ start, end, snippet, generation: session.generation })
 				localSelections = { ...localSelections, offset: { start, end, snippet } }
 			}
 		} catch (err) {
@@ -260,6 +266,7 @@
 			if (!me || key === me.id) continue
 			if (!sel || typeof sel.start !== 'number' || typeof sel.end !== 'number') continue
 			if (sel.field && sel.field !== 'body') continue
+			if (mode === 'offset' && sel.generation !== session.generation) continue
 			// Offset mode can point past the end after deletions; clamp so
 			// the drift renders as a wrong-but-visible bar, never a crash.
 			const start = Math.max(0, Math.min(sel.start, text.length))

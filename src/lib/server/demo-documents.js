@@ -76,6 +76,14 @@ export function createDemoDocuments(redis, prefix = '') {
 		for (const [ws, entry] of doc.mounts) {
 			if (entry.id === id) continue
 			notify(ws, doc.page, entry.id, id)
+			// A failed first sync never joined the document topic. Its
+			// client releases the local handle without sending a close RPC.
+			// A pending load must still pass the guard after subscribing.
+			const suffix = doc.base + ':' + entry.id
+			if (ws.getTopics && !ws.getTopics().some(topic => topic.endsWith(suffix))) {
+				doc.mounts.delete(ws)
+				continue
+			}
 			// A tab that never releases its old mounts cannot retain a
 			// succession of retired replicas on a long-lived socket.
 			entry.expired ??= Date.now()

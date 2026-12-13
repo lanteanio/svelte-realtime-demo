@@ -44,6 +44,13 @@ test('one network filling the editor across scopes cannot lock out other visitor
 		const input = page => page.getByTestId('collab-offset-textarea')
 		await input(writer).fill('Before the automatic reset')
 		await expect(input(reader)).toHaveValue('Before the automatic reset')
+		const selection = reader.locator('[data-testid="collab-offset-selection-row"][data-local="false"]')
+		await input(writer).evaluate(element => {
+			element.focus()
+			element.setSelectionRange(0, 6)
+			element.dispatchEvent(new Event('select', { bubbles: true }))
+		})
+		await expect(selection).toContainText('Before')
 		await writer.evaluate(() => { window.originalDocument = true })
 		const old = await client.redis.get(key + 'generation')
 		const writers = []
@@ -86,6 +93,7 @@ test('one network filling the editor across scopes cannot lock out other visitor
 		expect(await writer.evaluate(() => window.originalDocument)).toBe(true)
 		await input(reader).fill('After the reset')
 		await expect(input(writer)).toHaveValue('After the reset')
+		await expect(selection).toHaveCount(0)
 		const late = await editor(browser, a)
 		pages.push(late)
 		await expect(input(late)).toHaveValue('After the reset')
