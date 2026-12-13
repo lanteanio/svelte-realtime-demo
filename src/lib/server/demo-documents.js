@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { LiveError } from 'svelte-realtime/server'
 import { createCrdtAuthority } from 'svelte-adapter-uws/plugins/crdt/replica'
 import { DOCUMENT_FEEDBACK } from '../document-feedback.js'
-import { DEMO_DOCUMENT_LIMITS, DOCUMENT_RESET_BYTES, DOCUMENT_RESET_HOUR_UTC } from './document-limits.js'
+import { DEMO_DOCUMENT_LIMITS, DOCUMENT_RESET_BYTES, DOCUMENT_RESET_HOUR_UTC, DOCUMENT_SYNC_RESET_BYTES } from './document-limits.js'
 import { DEMO_TENANTS } from './tenants.js'
 import { TOPICS } from './topics.js'
 
@@ -14,7 +14,11 @@ const scopes = ['', ...DEMO_TENANTS.map(tenant => '@t/' + tenant + '/')]
 // Adopt a pre-upgrade snapshot for the rest of today if it fits.
 const GENERATION = `
 local id = redis.call('GET', KEYS[1])
-if id and id ~= ARGV[1] then return id end
+if id and id ~= ARGV[1] then
+    -- A rollback can leave the generation in place but write a 24h snapshot.
+    redis.call('PEXPIREAT', KEYS[2], redis.call('PEXPIRETIME', KEYS[1]), 'LT')
+    return id
+end
 local now = tonumber(redis.call('TIME')[1])
 local offset = tonumber(ARGV[3]) * 3600
 local deadline = now - (now - offset) % 86400 + 86400
@@ -49,7 +53,7 @@ export function createDemoDocuments(redis, prefix = '') {
 		maxClusterUpdateBytes: DEMO_DOCUMENT_LIMITS.maxDocumentBytes
 	})
 	const documents = Object.entries(pages).map(([page, base]) => ({
-		page, base, id: '', topic: '', loaded: false, retiring: false, pending: null,
+		page, base, id: '', topic: '', loaded: false, retiring: false, pending: null, syncDirty: false,
 		key: prefix + 'demos:' + page + ':doc:generation',
 		snapshot: prefix + 'demos:' + page + ':doc:snapshot',
 		mounts: new Map()
@@ -64,12 +68,14 @@ export function createDemoDocuments(redis, prefix = '') {
 	}
 
 	async function update(doc) {
+		if (!fitsSync(doc)) doc.retiring = true
 		const id = await generation(doc.page, doc.retiring ? doc.id : '')
 		if (id !== doc.id) {
 			if (doc.topic) shared.drop(doc.topic)
 			doc.id = id
 			doc.topic = doc.base + ':' + id
 			doc.loaded = false
+			doc.syncDirty = false
 			doc.retiring = false
 			await shared.acquire(doc.topic)
 		}
@@ -115,12 +121,26 @@ export function createDemoDocuments(redis, prefix = '') {
 		Promise.resolve(doc.pending).then(rotate, rotate).catch(() => {})
 	}
 
-	function merge(doc, bytes) {
+	// Yjs sends the delete set and pending data back even on a fresh join.
+	// If that alone exceeds maxUpdateBytes the client's refusal handler
+	// reloads the same replica forever. Check once after a batch of edits
+	// on the next worker tick, sync or snapshot.
+	function fitsSync(doc) {
+		if (!doc.syncDirty || doc.retiring) return true
+		const upload = shared.diff(doc.topic, shared.stateVector(doc.topic))
+		doc.syncDirty = false
+		return upload && upload.length < DOCUMENT_SYNC_RESET_BYTES
+	}
+
+	function merge(doc, bytes, snapshot = false) {
 		if (doc.retiring) return false
-		if (!bytes.length) return true
-		const result = shared.admitUpdate(doc.topic, bytes, { source: 'cluster' })
-		if (!result.ok) retire(doc)
-		return result.ok
+		if (bytes?.length) {
+			const result = shared.admitUpdate(doc.topic, bytes, { source: 'cluster' })
+			if (!result.ok) retire(doc)
+			if (result.applied) doc.syncDirty = true
+		}
+		if (snapshot && !fitsSync(doc)) retire(doc)
+		return !doc.retiring
 	}
 
 	function matches(doc, topic) {
@@ -133,13 +153,13 @@ export function createDemoDocuments(redis, prefix = '') {
 			async load(topic) {
 				const [id, bytes] = await redis.mgetBuffer(doc.key, doc.snapshot)
 				if (!matches(doc, topic) || id?.toString() !== doc.id) return null
-				if (bytes && !merge(doc, bytes)) return null
+				if (!merge(doc, bytes, true)) return null
 				doc.loaded = true
 				const full = shared.diff(doc.topic, null)
 				return full?.length > 2 ? full : null
 			},
 			async store(topic, bytes) {
-				if (!matches(doc, topic) || !merge(doc, bytes)) return
+				if (!matches(doc, topic) || !merge(doc, bytes, true)) return
 				doc.loaded = true
 				const full = shared.diff(doc.topic, null)
 				if (full) await redis.eval(STORE, 2, doc.key, doc.snapshot, doc.id, Buffer.from(full))

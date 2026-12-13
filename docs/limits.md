@@ -75,18 +75,31 @@ Realtime accepts unsigned 32-bit mount IDs. A connection can hold up to 128
 mounts per document and 1,024 in total.
 
 Kanban and the collaborative editor accept updates of at most 8 KiB.
-Reconnecting sends all offline edits in one update, so the same limit
-applies to their combined size. Redis meters 64 KiB per visitor and
+Reconnecting sends all offline edits together with the document's deletion
+history and pending changes in one update. The 8 KiB limit applies to
+that combined size. Redis meters 64 KiB per visitor and
 128 KiB per IPv4 address or IPv6 /64 in each 10-second window across
 both pages, all replicas and tenant scopes. Visitors without a cookie on
 the same network share one visitor allowance.
 
-Each document starts fresh daily at 02:00 UTC or when it reaches 448 KiB,
-including deleted-item history and pending updates. The 512 KiB hard cap
-leaves 64 KiB of headroom while workers switch. In a local workload with
-one new visitor per minute for 24 hours, Kanban retained 165,263 bytes
-after two moves and a rename per card, with one in four cards kept.
-Typing 200 characters and clearing the editor per visit retained 50,449 bytes.
+Each document starts fresh daily at 02:00 UTC or when it reaches 448 KiB
+of retained state, including deleted items and pending changes. This
+leaves 64 KiB below the 512 KiB hard cap while workers switch. A document
+also resets when syncing a visitor with no new edits would upload 7 KiB
+or more. That leaves at least 1 KiB for new edits on a normal reconnect.
+
+In a local test, a new visitor edited one of the two pages every minute
+for 24 hours, giving each page 720 active visitors. Each Kanban visitor moved
+a card twice and renamed it, and three out of four deleted their cards.
+Each editor visitor typed 200 characters and cleared the text.
+
+| Page | Retained state | Upload on a fresh join |
+| --- | ---: | ---: |
+| Kanban | 82,643 bytes | 5,763 bytes |
+| Editor | 25,249 bytes | 6,483 bytes |
+
+At twice that rate, the sync history triggered a reset at 896 Kanban
+visitors and 797 editor visitors, before either upload reached 8 KiB.
 
 Open tabs switch documents automatically. A reset discards unsynced edits
 and clears the previous board's undo actions. A tab that was offline

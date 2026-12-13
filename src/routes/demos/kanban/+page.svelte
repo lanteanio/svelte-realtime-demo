@@ -377,8 +377,9 @@
 			everywhere. Cards move between columns with their arrow buttons.
 			Concurrent moves from two tabs both survive
 			(per-element CRDT identity). The local replica IS the offline queue.
-			Edits sync in one update on reconnect, up to 8 KiB. The board resets daily at 02:00 UTC
-			or when it reaches 448 KiB. A reset discards unsynced edits.
+			On reconnect, offline edits and sync history share one 8 KiB update.
+			The board resets daily at 02:00 UTC, at 448 KiB of stored state or
+			at 7 KiB of sync history. A reset discards unsynced edits.
 		</p>
 		{#if visitor.confirmed && me}
 			<p class="text-xs text-muted mt-1">

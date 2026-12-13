@@ -10,6 +10,9 @@ export const DEMO_DOCUMENT_LIMITS = Object.freeze({
 export const DOCUMENT_BYTE_BUDGET = { points: 64 * 1024, interval: 10_000 }
 export const DOCUMENT_SOURCE_BUDGET = { points: 128 * 1024, interval: 10_000 }
 export const DOCUMENT_RESET_BYTES = 448 * 1024
+// A Yjs client sends deletion history and pending bytes even when both
+// replicas agree. Keep at least 1 KiB free for new edits on reconnect.
+export const DOCUMENT_SYNC_RESET_BYTES = DEMO_DOCUMENT_LIMITS.maxUpdateBytes - 1024
 export const DOCUMENT_RESET_HOUR_UTC = 2
 export const documentBudgetKey = key => 'documents:' + key
 

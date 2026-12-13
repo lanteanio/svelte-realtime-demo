@@ -373,8 +373,10 @@
 			range, the Offset panel's rows slide onto the wrong characters and say
 			so, while the CRDT panel's rows stay glued to the original text. (Each
 			panel is its own room, so a selection only shows up in the matching
-			panel of the other tab.) The document resets daily at 02:00 UTC
-			or when it reaches 448 KiB. A reset discards unsynced edits.
+			panel of the other tab.) On reconnect, offline edits and sync history
+			share one 8 KiB update. The document resets daily at 02:00 UTC,
+			at 448 KiB of stored state or at 7 KiB of sync history.
+			A reset discards unsynced edits.
 		</p>
 		{#if me}
 			<p class="text-xs text-muted mt-1">

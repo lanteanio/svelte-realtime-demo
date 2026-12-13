@@ -123,12 +123,13 @@ topics. Replace all workers together on rollback too. Older workers write
 snapshots without checking the document version. The app protocol version
 has changed, so existing tabs from the previous release need one reload.
 
-The demo keeps each existing Redis document snapshot below the
-[reset threshold](limits.md#collaborative-documents) until the next reset.
-Larger snapshots, including any above the 512 KiB admission limit, start
-empty. The snapshot and its version expire together at 02:00 UTC by the
-Redis clock. An edit never extends this deadline. After a reset, Redis
-compares the version on each store so a late writer cannot restore old data.
+The demo keeps existing Redis snapshots below both
+[reset thresholds](limits.md#collaborative-documents) until the next reset.
+Documents with at least 448 KiB of retained state or 7 KiB of sync history
+start empty. The snapshot and its version expire together at 02:00 UTC by
+the Redis clock. After a rollback, the next upgrade shortens a legacy
+snapshot's lifetime to the existing version's deadline. After a reset,
+Redis checks the version on each store so a late writer cannot restore old data.
 
 ### Trace accounting
 

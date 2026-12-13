@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import * as Y from 'yjs'
 import { createDemoDocuments } from '../../src/lib/server/demo-documents.js'
-import { DEMO_DOCUMENT_LIMITS, DOCUMENT_RESET_BYTES } from '../../src/lib/server/document-limits.js'
+import { DEMO_DOCUMENT_LIMITS, DOCUMENT_RESET_BYTES, DOCUMENT_SYNC_RESET_BYTES } from '../../src/lib/server/document-limits.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
@@ -121,6 +121,20 @@ test('the daily deadline stays fixed across edits and resets every mounted scope
 	}
 })
 
+test('a snapshot rewritten during rollback cannot outlive an existing generation', async t => {
+	const { workers: [a, b], redis, generation, snapshot } = setup(t)
+	const id = await a.generation(page)
+	const deadline = await redis.pexpiretime(generation)
+	const board = new Y.Doc()
+	board.getMap('cards').set('first', { title: 'After rollback' })
+	const bytes = Y.encodeStateAsUpdate(board)
+	await redis.set(snapshot, Buffer.from(bytes), 'PXAT', deadline + 60_000)
+	assert.ok(await redis.pexpiretime(snapshot) > deadline)
+	assert.equal(await b.generation(page), id)
+	assert.equal(await redis.pexpiretime(snapshot), deadline)
+	assert.deepEqual(await redis.getBuffer(snapshot), Buffer.from(bytes))
+})
+
 test('crossing the threshold retires only that document and fences stale writes and delayed relays', async t => {
 	const { workers: [a, b], redis, generation, snapshot } = setup(t)
 	const old = await a.generation(page)
@@ -166,10 +180,13 @@ test('crossing the threshold retires only that document and fences stale writes 
 	assert.equal(reader.getMap('other').size, 0)
 })
 
-test('ordinary edits fit a day at one new visitor per minute, then Kanban resets before refusal', async t => {
-	const { workers: [worker], redis, generation } = setup(t)
-	const id = await worker.generation(page)
-	await worker.sync(socket(), page, id, 1)
+test('one active visitor a minute across the two demos fits a day including reconnect uploads', async t => {
+	const { workers: [worker, peer], redis, snapshot } = setup(t)
+	const boardId = await worker.generation(page)
+	const editorId = await worker.generation(editor)
+	const boardTopic = topic(boardId)
+	const editorTopic = TOPICS.demoCollabDoc + ':' + editorId
+	await worker.refresh()
 	const bridge = worker.coordinate({ relayUpdate() {}, onMessage() {} })
 	bridge.onMessage({ onUpdate() {} })
 	const board = new Y.Doc()
@@ -189,39 +206,74 @@ test('ordinary edits fit a day at one new visitor per minute, then Kanban resets
 		cards.set(key, { ...record, title: 'The card has a new title' })
 		board.transact(() => { doing.delete(0); done.push([key]) })
 		if (n % 4) board.transact(() => { done.delete(done.length - 1); cards.delete(key) })
-		if (n <= 1440) {
-			document.clientID = 0x80000000 + n
-			body.insert(0, 'a'.repeat(200))
-			document.transact(() => { body.delete(0, 200); actions.set('clear', randomUUID()) })
+		document.clientID = 0x80000000 + n
+		body.insert(0, 'a'.repeat(200))
+		document.transact(() => { body.delete(0, 200); actions.set('clear', randomUUID()) })
+	}
+	// Alternate between pages, with a different Yjs client on every visit.
+	board.transact(() => document.transact(() => {
+		for (let n = 1; n <= 720; n++) cycle(n)
+	}))
+	const demos = [[page, boardId, boardTopic, board], [editor, editorId, editorTopic, document]]
+	for (const [slug, id, name, doc] of demos) {
+		const full = Y.encodeStateAsUpdate(doc)
+		assert.ok(full.length < DOCUMENT_RESET_BYTES)
+		await worker.persist(slug).store(name, full)
+		await peer.sync(socket(), slug, id, 1)
+		const fresh = new Y.Doc()
+		Y.applyUpdate(fresh, await peer.persist(slug).load(name))
+		// Mirror the channel's upload after it applies the server's reply.
+		const sv = Y.encodeStateVector(doc)
+		const upload = Y.encodeStateAsUpdate(fresh, sv)
+		t.diagnostic(slug + ' at 720 visitors, retained ' + full.length + ', sync upload ' + upload.length)
+		assert.ok(upload.length < DOCUMENT_SYNC_RESET_BYTES)
+		if (slug === editor) fresh.getText('body').insert(0, 'b'.repeat(200))
+		else fresh.getMap('cards').set(randomUUID(), { title: 'New card', color: '#123456' })
+		assert.ok(Y.encodeStateAsUpdate(fresh, sv).length < DEMO_DOCUMENT_LIMITS.maxUpdateBytes)
+		doc.on('update', bytes => {
+			assert.ok(bytes.length <= DEMO_DOCUMENT_LIMITS.maxUpdateBytes)
+			if (worker.guard(slug, id)) bridge.relayUpdate(slug, name, bytes)
+		})
+	}
+	// At twice the load, both delete sets alone exceed the update cap.
+	// Check the reset boundary on the same incremental edits as visitors.
+	const resets = new Set()
+	for (let n = 721; n <= 1440; n++) {
+		cycle(n)
+		if (resets.size === demos.length) continue
+		await worker.refresh()
+		for (const [slug, id, , doc] of demos) {
+			if (resets.has(slug)) continue
+			const upload = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(doc))
+			assert.equal(worker.guard(slug, id), upload.length < DOCUMENT_SYNC_RESET_BYTES)
+			if (!worker.guard(slug, id)) {
+				t.diagnostic(slug + ' reset after ' + n + ' visitors, sync upload ' + upload.length)
+				assert.ok(upload.length <= DEMO_DOCUMENT_LIMITS.maxUpdateBytes)
+				assert.notEqual(await worker.generation(slug), id)
+				resets.add(slug)
+			}
 		}
 	}
-	// Seed retained history in two transactions, then send individual
-	// edits at the boundary. Deleting a card later can shrink the state.
-	board.transact(() => document.transact(() => {
-		for (let n = 1; n <= 1440; n++) cycle(n)
-	}))
-	const sizes = [board, document].map(doc => Y.encodeStateAsUpdate(doc).byteLength)
-	t.diagnostic('Day at 1440 visitors, bytes for Kanban and editor ' + sizes.join(', '))
-	assert.ok(sizes.every(size => size < DOCUMENT_RESET_BYTES))
-	board.transact(() => {
-		for (let n = 1441; n <= 3996; n++) cycle(n)
-	})
-	await worker.persist(page).store(topic(id), Y.encodeStateAsUpdate(board))
-	assert.equal(worker.guard(page, id), true)
-	let size = 0
-	board.on('update', bytes => {
-		if (!worker.guard(page, id)) return
-		assert.ok(bytes.length <= DEMO_DOCUMENT_LIMITS.maxUpdateBytes)
-		bridge.relayUpdate('board', topic(id), bytes)
-		const retained = Y.encodeStateAsUpdate(board).byteLength
-		if (!worker.guard(page, id)) size = retained
-		else assert.ok(retained < DOCUMENT_RESET_BYTES)
-	})
-	for (let n = 3997; n <= 4000 && !size; n++) cycle(n)
-	t.diagnostic('Kanban reset at ' + size + ' bytes')
-	assert.ok(size >= DOCUMENT_RESET_BYTES && size < DEMO_DOCUMENT_LIMITS.maxDocumentBytes)
-	await worker.refresh()
-	assert.notEqual(await redis.get(generation), id)
+	assert.equal(resets.size, demos.length)
+	for (const doc of [board, document]) {
+		assert.ok(Y.encodeStateAsUpdate(doc).length < DOCUMENT_RESET_BYTES)
+		assert.ok(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(doc)).length > DEMO_DOCUMENT_LIMITS.maxUpdateBytes)
+	}
+	// A pre-upgrade snapshot that fits the retained cap can already loop
+	// on every fresh join. The first cold load must discard it too.
+	const old = await peer.generation(page)
+	await redis.set(snapshot, Buffer.from(Y.encodeStateAsUpdate(board)))
+	await peer.sync(socket(), page, old, 2)
+	assert.equal(await peer.persist(page).load(topic(old)), null)
+	await peer.refresh()
+	const fresh = await peer.generation(page)
+	assert.notEqual(fresh, old)
+	assert.equal(await redis.exists(snapshot), 0)
+	const clean = new Y.Doc()
+	clean.getMap('cards').set('next', { title: 'After reset' })
+	await peer.persist(page).store(topic(fresh), Y.encodeStateAsUpdate(clean))
+	await worker.sync(socket(), page, fresh, 3)
+	assert.deepEqual(await worker.persist(page).load(topic(fresh)), Y.encodeStateAsUpdate(clean))
 })
 
 test('pending updates count even when the visible board is empty', async t => {
