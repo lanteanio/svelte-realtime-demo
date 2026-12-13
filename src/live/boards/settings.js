@@ -10,7 +10,7 @@
 import { live, LiveError } from 'svelte-realtime/server'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { getBoard, updateBoard } from '$lib/server/db'
-import { validateBoardId, validateBoardFields } from '$lib/server/validate'
+import { boardStreamArgs, validateBoardId, validateBoardFields } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
 import { publishToEveryScope } from '$lib/server/tenants'
 import { activityEvent } from '$lib/server/board-activity'
@@ -40,6 +40,6 @@ export const updateSettings = live(async (ctx, boardId, fields) => {
 	return board
 })
 
-export const settings = live.stream((ctx, boardId) => TOPICS.settings(validateBoardId(boardId)), async (ctx, boardId) => {
+export const settings = live.stream((ctx, boardId) => TOPICS.settings(boardId), async (ctx, boardId) => {
 	return getBoard(validateBoardId(boardId))
-}, { merge: 'set', replay: true })
+}, { args: boardStreamArgs, merge: 'set', replay: true })

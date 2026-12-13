@@ -25,18 +25,35 @@ export const LIMITS = {
 	BACKGROUND_MAX: 7
 }
 
+function isCanonicalId(id) {
+	return typeof id === 'string' && UUID_RE.test(id)
+}
+
+// Validate the argument tuple before resolving the topic. Replay can then
+// recognize the topic pattern on workers with no local subscribers.
+export const boardStreamArgs = {
+	'~standard': {
+		version: 1,
+		vendor: 'svelte-realtime-demo',
+		validate(args) {
+			if (Array.isArray(args) && isCanonicalId(args[0])) return { value: args }
+			return { issues: [{ path: [0], message: 'Invalid board ID' }] }
+		}
+	}
+}
+
 // --- Scalar validators ---
 // Each returns the cleaned value or throws a LiveError.
 
 export function validateBoardId(boardId) {
-	if (typeof boardId !== 'string' || !UUID_RE.test(boardId)) {
+	if (!isCanonicalId(boardId)) {
 		throw new LiveError('VALIDATION', 'Invalid board ID')
 	}
 	return boardId
 }
 
 export function validateNoteId(noteId) {
-	if (typeof noteId !== 'string' || !UUID_RE.test(noteId)) {
+	if (!isCanonicalId(noteId)) {
 		throw new LiveError('VALIDATION', 'Invalid note ID')
 	}
 	return noteId

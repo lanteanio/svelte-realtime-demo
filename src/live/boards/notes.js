@@ -36,7 +36,7 @@ import {
 import { BOARD_WINDOW_EVENTS } from '$lib/server/board-capacity'
 import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
-import { validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
+import { boardStreamArgs, validateBoardId, validateNoteId, validateNoteContent, validateCoord, validateNoteColor, validateNoteFields, validateZIndex } from '$lib/server/validate'
 import { TOPICS } from '$lib/server/topics'
 import { publishNoteRow, publishToEveryScope, publishTransientToEveryScope } from '$lib/server/tenants'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '$lib/server/note-buffer'
@@ -664,7 +664,7 @@ export const noteMoves = live.stream(
  * snapshot invalidated on every local or peer note mutation.
  */
 export const notes = live.stream(
-	(_ctx, boardId, _resume = 0) => TOPICS.notes(validateBoardId(boardId)),
+	(_ctx, boardId, _resume = 0) => TOPICS.notes(boardId),
 	async (_ctx, boardId, _resume = 0) => {
 		validateBoardId(boardId)
 		const boardEntries = _noteCache.get(boardId)
@@ -676,5 +676,5 @@ export const notes = live.stream(
 		}
 		return boardNoteSnapshots.load(boardId, () => listNotes(boardId))
 	},
-	{ merge: 'latest', max: 2048, replay: true }
+	{ args: boardStreamArgs, merge: 'latest', max: 2048, replay: true }
 )

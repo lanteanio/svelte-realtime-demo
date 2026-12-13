@@ -10,6 +10,7 @@ import { createTestEnv } from 'svelte-realtime/testing'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
 import { createPubSubBus } from 'svelte-adapter-uws-extensions/redis/pubsub'
 import { createReplay } from 'svelte-adapter-uws-extensions/redis/replay'
+import { evalModule } from '../helpers/gallery-module.js'
 import { loadNotesModule } from '../helpers/notes-module.js'
 import { loadBoardDatabase } from '../helpers/board-database.js'
 import { boardNotes } from '../../src/lib/client/board-notes.js'
@@ -17,7 +18,8 @@ import { BOARD_LIMITS } from '../../src/lib/server/board-capacity.js'
 import { shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { createNoteSnapshotCache, observeBoardNoteDelivery } from '../../src/lib/server/note-snapshot-cache.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
-import { validateBoardId, validateCoord, validateNoteId } from '../../src/lib/server/validate.js'
+import { activityEvent } from '../../src/lib/server/board-activity.js'
+import * as validation from '../../src/lib/server/validate.js'
 import { publishNoteRow, publishToEveryScope, publishFinalToEveryScope, setTenantScopeTracker } from '../../src/lib/server/tenants.js'
 
 if (!process.env.REDIS_TEST_URL) throw new Error('REDIS_TEST_URL must name an isolated test Redis')
@@ -47,6 +49,46 @@ function resume(visitor, path, args, cursor = null) {
 		visitor.sendRaw(new TextEncoder().encode(JSON.stringify({ rpc: path, id, args, stream: true, seq, epoch })).buffer)
 	})
 }
+
+test('board updates enter every replay log before this worker has any subscribers', async t => {
+	realtime({ tenant: user => user?.tenant ?? null })
+	const env = createTestEnv()
+	t.after(() => { env.cleanup(); realtime({ tenant: null }) })
+	env.platform.replay = createReplay(client, { ttl: 60 })
+	const frames = []
+	const send = env.platform.publish.bind(env.platform)
+	env.platform.publish = (topic, event, data, options) => {
+		if (topic.includes('board:')) frames.push([topic, options?.seq])
+		return send(topic, event, data, options)
+	}
+	setCronPlatform(env.platform)
+	const board = 'a' + crypto.randomUUID().slice(1)
+	const deps = { live, TOPICS, ...validation, activityEvent, publishToEveryScope }
+	const { activity } = await evalModule('../../src/live/boards/activity.js', deps)
+	const { settings, updateSettings } = await evalModule('../../src/live/boards/settings.js', {
+		...deps, boardWrite: write => write(), updateBoard: async (board_id, fields) => ({ board_id, ...fields })
+	})
+	const { notes } = await loadNotesModule(deps)
+	env.register('board', {
+		activity, settings, notes, updateSettings,
+		compact: live((ctx, id) => publishToEveryScope(ctx, TOPICS.notes(id), 'deleted', { note_id: 'retired' }))
+	})
+	const writer = env.connect({ id: 'guest', tenant: 'acme', name: 'Guest' })
+	await writer.call('board/updateSettings', board, { title: 'Renamed' })
+	await writer.call('board/compact', board)
+	await waitFor(() => frames.length >= 9)
+	assert.equal(frames.length, 9)
+	for (const suffix of ['activity', 'settings', 'notes']) {
+		for (const prefix of ['', '@t/acme/', '@t/globex/']) {
+			const wire = prefix + TOPICS[suffix](board)
+			assert.deepEqual(frames.filter(([topic]) => topic === wire), [[wire, 1]])
+			assert.equal((await env.platform.replay.read(wire, 0)).events.length, 1)
+		}
+		const denied = await resume(writer, 'board/' + suffix, [board.toUpperCase()])
+		assert.equal(denied.code, 'VALIDATION')
+	}
+	writer.disconnect()
+})
 
 test('a visitor resuming in a tenant nobody used meanwhile receives the sequenced events published in between', async (t) => {
 	realtime({ tenant: user => user?.tenant ?? null })
@@ -138,7 +180,7 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	const cache = createNoteSnapshotCache({ now: () => 1 })
 	const { withBoardNoteLock } = await loadBoardDatabase()
 	const common = {
-		live, TOPICS, validateBoardId, validateNoteId, validateCoord, withBoardNoteLock, publishNoteRow, shuffleGrid,
+		live, TOPICS, ...validation, withBoardNoteLock, publishNoteRow, shuffleGrid,
 		touchBoard: async () => null, activityEvent: () => ({}), publishToEveryScope() {},
 		dbUpdateNote: async (id, fields) => {
 			committed = committed.map(note => note.note_id === id ? { ...note, ...fields } : note)

@@ -7,6 +7,7 @@ import { foldBoardNotes } from '../../src/lib/client/board-notes.js'
 import { cascadeColumns, shuffleGrid } from '../../src/lib/server/board-layout.js'
 import { acknowledgeNoteFlush, mergeNoteMutation, reconcileBatchPosition } from '../../src/lib/server/note-buffer.js'
 import { createNoteSnapshotCache } from '../../src/lib/server/note-snapshot-cache.js'
+import { boardStreamArgs } from '../../src/lib/server/validate.js'
 import { publishNoteRow, publishToEveryScope, publishTransientToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function handlers(overrides = {}) {
@@ -32,7 +33,7 @@ async function handlers(overrides = {}) {
 	const boardNoteSnapshots = createNoteSnapshotCache({ ttlMs: 150 })
 	const deps = {
 		live, LiveError, BOARD_WINDOW_EVENTS, publishNoteRow, publishToEveryScope, publishTransientToEveryScope,
-		boardNoteSnapshots,
+		boardNoteSnapshots, boardStreamArgs,
 		withBoardNoteLock: async (_boardId, write) => {
 			const before = row
 			const txClient = { locked: true }

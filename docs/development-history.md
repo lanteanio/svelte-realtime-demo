@@ -841,6 +841,9 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 - Background work duration histograms retain their declared buckets when realtime and job workers
   share the metrics registry.
 
+- Board streams validate the board ID before resolving the topic. This lets a worker with no
+  local viewers recognize activity, settings and note updates and put them in each replay log.
+
 - Board note drags now use `live.volatile` fire-and-forget calls and publish compact `{ note_id, x,
   y }` deltas on a dedicated volatile `noteMoves` stream with `{ seq: false }` across active scopes,
   avoiding Redis replay buffer churn and empty-tenant fanout. Shared gallery publishers track active
