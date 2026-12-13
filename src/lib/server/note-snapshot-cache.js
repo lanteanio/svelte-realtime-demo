@@ -152,8 +152,8 @@ function sameHead(head, seq, epoch) {
 export function observeBoardNoteDelivery(platform, cache = boardNoteSnapshots) {
 	if (!platform || observed.has(platform)) return
 	observed.add(platform)
-	// A subscribe can read past relays still on the wire. Keep both cursors
-	// in one bounded entry, but judge order only against local deliveries.
+	// A subscribe can read past relays still on the wire. Redis identifies
+	// the current epoch, but only deliveries establish sequence order.
 	const heads = new Map()
 
 	function observeHead(topic, options, reading = false) {
@@ -162,13 +162,32 @@ export function observeBoardNoteDelivery(platform, cache = boardNoteSnapshots) {
 		const epoch = options?.epoch
 		const state = heads.get(topic)
 		const head = state?.delivered
-		if (reading && (sameHead(state?.read, seq, epoch) || sameHead(head, seq, epoch))) return false
+		if (reading && state) {
+			// A confirmed rollover already prompted a reload. Its first
+			// remaining relay can start a fresh delivery sequence.
+			if (state.gapEpoch !== undefined && state.gapEpoch === epoch && head?.epoch !== epoch) {
+				state.delivered = undefined
+			}
+			state.gapEpoch = undefined
+			if (sameHead(state.read, seq, epoch)) return false
+			if (sameHead(head, seq, epoch)) {
+				state.read = head
+				return false
+			}
+		}
 		cache.invalidateTopic(topic)
 		if (!Number.isSafeInteger(seq) || seq < 0) return false
+		// Epochs are opaque. A delayed relay cannot replace the epoch
+		// confirmed by a snapshot, even if several old rows arrive together.
+		const read = state?.read
+		if (!reading && (read?.epoch || read?.seq) && read.epoch !== epoch) {
+			state.gapEpoch = epoch
+			return true
+		}
 		if (!reading && head && head.epoch === epoch && seq < head.seq) return true
 		if (state) heads.delete(topic)
 		else if (heads.size >= MAX_NOTE_TOPICS) heads.delete(heads.keys().next().value)
-		const cursors = state ?? { read: undefined, delivered: undefined }
+		const cursors = state ?? { read: undefined, delivered: undefined, gapEpoch: undefined }
 		heads.set(topic, cursors)
 		if (reading) {
 			cursors.read = { seq, epoch }

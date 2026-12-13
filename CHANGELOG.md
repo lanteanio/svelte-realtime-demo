@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Checkout refreshes storage availability on reconnect so a missed recovery no longer leaves orders disabled.
 - The navbar shows the visitor's name and color on first paint and keeps them through reconnects. A different identity confirmed by the socket replaces the displayed name. The order byline and scratchpad posting wait for confirmation.
 - Joining a board while note updates are in transit no longer makes other viewers reload the board when those updates arrive in order.
+- After a board reload, delayed updates from an older replay history can no longer overwrite the refreshed notes.
 - Checkout explains why actions are paused and waits for a confirmed visitor. A refused count shows as unavailable while the page retries. Other pages announce storage recovery without suggesting that all live updates have resumed.
 - Notifications distinguish an unavailable recipient list from an empty one. The list and both auction feeds recover after temporary refusals. An auction still reaches the other bidders if someone leaves while the seller lists it.
 - Cluster cron uses the shared sequence to identify the latest tick and its publisher even when worker clocks disagree.

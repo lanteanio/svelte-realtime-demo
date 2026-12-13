@@ -2182,7 +2182,8 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 - Board replicas track the Redis replay position separately from the last note update delivered
   in each scope. A new replay position invalidates cached and pending snapshots for the joining
-  visitor. Only a change in delivery order or epoch prompts existing viewers to reload.
+  visitor. A reload confirms the current replay epoch so later updates from an older epoch cannot
+  replace the refreshed notes.
 - Checkout tests hold back the visitor identity, interrupt the count read and verify the reason, focus, retry time and storage announcements across recovery.
 - The gallery shares one retrying subscription per requested stream. Notifications wait for a
   connected recipient list before saying nobody else is online. Auctions retry both the active

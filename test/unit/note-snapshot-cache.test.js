@@ -200,6 +200,47 @@ test('reading ahead on join leaves ordered note deliveries intact', async () => 
 	])
 })
 
+test('a replay reload keeps late updates from the previous epoch out of the new snapshot', async () => {
+	const topic = 'board:12345678-1234-4123-8123-123456789abc:notes'
+	const events = []
+	const platform = {
+		replay: { async read() { return { epoch: 8, seq: 1 } } },
+		deliverReceived(wire, event) { events.push(event) }
+	}
+	observeBoardNoteDelivery(platform, createNoteSnapshotCache())
+	const deliver = (epoch, seq) => platform.deliverReceived(topic, 'updated', {}, { epoch, seq })
+	deliver(5, 10)
+	deliver(8, 1)
+	await platform.replay.read(topic)
+	deliver(5, 11)
+	await platform.replay.read(topic)
+	deliver(5, 12)
+	deliver(8, 2)
+	assert.deepEqual(events, ['updated', '__realtime.gap', '__realtime.gap', '__realtime.gap', 'updated'])
+})
+
+test('a fresh worker follows the replay epoch without treating its sequence as delivered', async () => {
+	const topic = 'board:12345678-1234-4123-8123-123456789abc:notes'
+	const events = []
+	let head = { epoch: 5, seq: 10 }
+	const platform = {
+		replay: { async read() { return head } },
+		deliverReceived(wire, event) { events.push(event) }
+	}
+	observeBoardNoteDelivery(platform, createNoteSnapshotCache())
+	const deliver = (epoch, seq) => platform.deliverReceived(topic, 'updated', {}, { epoch, seq })
+	await platform.replay.read(topic)
+	deliver(4, 30)
+	deliver(5, 9)
+	deliver(5, 10)
+	deliver(8, 1)
+	head = { epoch: 8, seq: 3 }
+	await platform.replay.read(topic)
+	deliver(8, 2)
+	deliver(8, 3)
+	assert.deepEqual(events, ['__realtime.gap', 'updated', 'updated', '__realtime.gap', 'updated', 'updated'])
+})
+
 test('joins share a board snapshot across scopes when replay matches delivery', async () => {
 	const id = '12345678-1234-4123-8123-123456789abc'
 	const topic = `board:${id}:notes`
