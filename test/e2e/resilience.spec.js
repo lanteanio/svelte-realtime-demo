@@ -80,6 +80,35 @@ test.describe.serial('Local dependency resilience', () => {
 		).toBe(positionKey(outagePosition))
 	})
 
+	test('a checkout opened during a Redis outage recovers without submitting a queued order', async ({ page, request }) => {
+		await waitForOverallReadiness(request, 'ok')
+		const order = page.getByTestId('checkout-place')
+		const count = page.getByTestId('checkout-count')
+		const calls = []
+		page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+			if (String(payload).includes('demos/checkout/placeOrder')) calls.push(payload)
+		}))
+		try {
+			await stopContainer(harness.redisContainer)
+			await waitForDependencyStatus(request, 'redis', 'down')
+			await page.goto('/demos/checkout')
+			await expect(page.getByTestId('checkout-connection')).toBeVisible()
+			await expect(order).toBeDisabled()
+			await expect(count).toHaveAttribute('data-hydrated', 'false')
+			await order.evaluate(button => button.click())
+		} finally {
+			await startContainer(harness.redisContainer)
+		}
+		await waitForOverallReadiness(request, 'ok')
+		await expect(order).toBeEnabled({ timeout: 60_000 })
+		await expect(count).toHaveAttribute('data-hydrated', 'true', { timeout: 60_000 })
+		expect(calls).toHaveLength(0)
+		const before = Number(await count.innerText())
+		await order.click()
+		await expect(count).toHaveText(String(before + 1))
+		expect(calls).toHaveLength(1)
+	})
+
 	test('Redis outage bounds ordinary HTTP and realtime recovers after restart', async ({ page, request }) => {
 		await page.goto('/')
 		await waitForWS(page)
