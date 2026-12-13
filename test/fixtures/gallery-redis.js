@@ -10,4 +10,5 @@ async function read(kind) {
 }
 
 export const galleryPresence = { initial: read, pushRecipients: read, options: () => ({}) }
-export const redis = { redis: { hvals: read, lrange: read } }
+export const breaker = undefined
+export const redis = { redis: { hvals: read, lrange: read, get: async key => { await read(key); return null } } }

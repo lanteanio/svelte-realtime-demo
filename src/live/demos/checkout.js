@@ -24,6 +24,7 @@ import { checkoutIdempotency as idempotencyStore } from '$lib/server/demo-idempo
 import { TOPICS } from '$lib/server/topics'
 import { publishToEveryScope } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
+import { readRedisSnapshot } from '$lib/server/redis-snapshot'
 
 const COUNT_KEY = 'demos:checkout:count'
 
@@ -35,7 +36,7 @@ export const placeOrder = live.idempotent({ ttl: 60, store: idempotencyStore }, 
 })
 
 export const count = live.stream(TOPICS.demoCheckoutCount, async () => {
-	const v = await redis.redis.get(COUNT_KEY)
+	const v = await readRedisSnapshot(() => redis.redis.get(COUNT_KEY))
 	return v === null ? 0 : Number(v)
 }, { merge: 'set' })
 

@@ -15,10 +15,10 @@ function message(detail) {
 	const notice = detail.active ? detail.mitigation : detail.recovery
 	if (notice?.messageParams?.action === 'checkout') {
 		if (detail.active && notice.messageKey === 'demo.storage.unavailable') {
-			return 'Checkout is paused because shared storage is unavailable.'
+			return 'Real-time updates paused because shared storage is unavailable.'
 		}
 		if (!detail.active && notice.messageKey === 'demo.storage.restored') {
-			return 'Shared storage is back. You can use checkout again.'
+			return 'Shared storage is back.'
 		}
 	}
 	return detail.active ? 'Some actions are paused while the service is unavailable.' : 'Service restored.'

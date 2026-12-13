@@ -27,7 +27,7 @@ test('only an outage starts a retry window and only recovery ends it', () => {
 	const deadline = new Date(start + REDIS_BREAKER_RESET_MS).toLocaleTimeString()
 	assert.equal(serviceNotice(initial, up), initial)
 	const notice = serviceNotice(initial, detail, start)
-	assert.equal(notice.text, `Checkout is paused because shared storage is unavailable. Check again after ${deadline}.`)
+	assert.equal(notice.text, `Real-time updates paused because shared storage is unavailable. Check again after ${deadline}.`)
 	assert.equal(serviceNotice(notice, detail, start + 90000), notice)
 	assert.equal(unavailable(detail, orderRpc), true)
 	assert.equal(unavailable(detail, resetRpc), true)

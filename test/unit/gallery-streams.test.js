@@ -11,15 +11,17 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
 	if (specifier.startsWith('$lib/server/')) return { url: new URL('../../src/' + specifier.slice(1) + '.js', import.meta.url).href, shortCircuit: true }
 	return next(specifier, context)
 } })
-let gallery, auctions
+let gallery, auctions, checkout
 try {
 	gallery = await import('../../src/live/gallery.js')
 	auctions = await import('../../src/live/demos/auctions.js')
+	checkout = await import('../../src/live/demos/checkout.js')
 } finally { hooks.deregister() }
 
-test('gallery and auction subscriptions can retry Redis transport failures on the same connection', async t => {
+test('gallery, checkout and auction subscriptions can retry Redis transport failures on the same connection', async t => {
 	const env = createTestEnv()
 	env.register('gallery', gallery)
+	env.register('demos/checkout', { count: checkout.count })
 	const { createAuction, activeAuctions, recentResults } = auctions
 	env.register('demos/auctions', { createAuction, activeAuctions, recentResults })
 	const client = env.connect({ id: crypto.randomUUID() })
@@ -29,7 +31,7 @@ test('gallery and auction subscriptions can retry Redis transport failures on th
 		item: 'Clock', startingPrice: 10, reservePrice: 15, durationSec: 5, inviteOnline: true
 	}), { code: 'SERVICE_UNAVAILABLE', retryAfter: REDIS_BREAKER_RESET_MS })
 
-	for (const path of ['gallery/onlineCount', 'gallery/boardCounts', 'gallery/recipients', 'demos/auctions/activeAuctions', 'demos/auctions/recentResults']) {
+	for (const path of ['demos/checkout/count', 'gallery/onlineCount', 'gallery/boardCounts', 'gallery/recipients', 'demos/auctions/activeAuctions', 'demos/auctions/recentResults']) {
 		for (const failure of [Object.assign(new Error(), { code: 'ECONNRESET' }), new Error('Command timed out')]) {
 			failReads(failure)
 			const stream = client.subscribe(path)
@@ -39,6 +41,6 @@ test('gallery and auction subscriptions can retry Redis transport failures on th
 		}
 		failReads(null)
 		const stream = client.subscribe(path)
-		assert.deepEqual(await stream.waitFor(value => value !== undefined), path === 'gallery/onlineCount' ? 1 : [])
+		assert.deepEqual(await stream.waitFor(value => value !== undefined), path === 'gallery/onlineCount' ? 1 : path === 'demos/checkout/count' ? 0 : [])
 	}
 })

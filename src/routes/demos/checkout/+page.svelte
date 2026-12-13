@@ -19,9 +19,17 @@
 	import { retryFive } from '$lib/retry-five'
 	import { degradation } from 'svelte-realtime/client'
 	import { orderRpc, resetRpc, unavailable } from '$lib/service-notice'
+	import { retryRefusedStream } from '$lib/refusal-retry'
+	import { useVisitorIdentity } from '$lib/visitor-identity'
 
-	const ordersPaused = $derived(unavailable($degradation, orderRpc))
-	const resetPaused = $derived(unavailable($degradation, resetRpc))
+	const visitor = useVisitorIdentity()
+	const total = retryRefusedStream(count)
+	const totalStatus = total.status
+	// Reading the value starts the subscription. The status alone does not.
+	const totalReady = $derived($total !== undefined && $totalStatus === 'connected' && visitor.confirmed)
+	const ordersPaused = $derived(!visitor.confirmed || unavailable($degradation, orderRpc))
+	const resetPaused = $derived(!visitor.confirmed || unavailable($degradation, resetRpc))
+	const reason = $derived(!visitor.confirmed ? 'checkout-connection' : 'checkout-pause service-notice')
 
 	let history = $state([])
 	let pending = $state('')
@@ -112,7 +120,7 @@
 	<div class="card bg-base-200 shadow">
 		<div class="card-body items-center text-center py-10">
 			<div class="text-sm text-muted">Total orders placed across the shared demo</div>
-			<div class="text-7xl font-bold tabular-nums" data-testid="checkout-count" data-hydrated={$count !== undefined}>{$count ?? 0}</div>
+			<div class="font-bold tabular-nums" class:text-7xl={totalReady} data-testid="checkout-count" data-hydrated={totalReady}>{totalReady ? $total : 'Unavailable'}</div>
 		</div>
 	</div>
 
@@ -122,17 +130,26 @@
 	     primary Place Order, so the click magnet was the control case, which
 	     increments the counter and demonstrates nothing about idempotency. A
 	     visitor could click, get feedback, and leave having seen none of it. -->
+	{#if !visitor.confirmed}
+		<p class="text-center" id="checkout-connection" data-testid="checkout-connection">
+			Checkout is paused until the server confirms your connection.
+		</p>
+	{:else if ordersPaused || resetPaused}
+		<p class="text-center" id="checkout-pause">
+			{ordersPaused && resetPaused ? 'Checkout is paused.' : ordersPaused ? 'Ordering is paused.' : 'Reset is paused.'}
+		</p>
+	{/if}
 	<div class="flex flex-wrap gap-3 justify-center">
 		<button class="btn btn-primary aria-disabled:opacity-60" onclick={fireFive} disabled={busy} data-testid="checkout-retry"
-			aria-disabled={ordersPaused || undefined} aria-describedby={ordersPaused ? 'service-notice' : undefined}>
+			aria-disabled={ordersPaused || undefined} aria-describedby={ordersPaused ? reason : undefined}>
 			{pending === 'retry' ? `Retry x5 (${settled}/5 settled)` : 'Retry x5 (same key)'}
 		</button>
 		<button class="btn btn-outline aria-disabled:opacity-60" onclick={fireOne} disabled={busy} data-testid="checkout-place"
-			aria-disabled={ordersPaused || undefined} aria-describedby={ordersPaused ? 'service-notice' : undefined}>
+			aria-disabled={ordersPaused || undefined} aria-describedby={ordersPaused ? reason : undefined}>
 			Place Order
 		</button>
 		<button class="btn btn-outline btn-error aria-disabled:opacity-60" onclick={handleReset} disabled={busy} data-testid="checkout-reset"
-			aria-disabled={resetPaused || undefined} aria-describedby={resetPaused ? 'service-notice' : undefined}>Reset</button>
+			aria-disabled={resetPaused || undefined} aria-describedby={resetPaused ? reason : undefined}>Reset</button>
 	</div>
 
 	{#if warning}

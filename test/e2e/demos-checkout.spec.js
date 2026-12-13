@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { confirmAndClick, dismissConfirmation, waitForWS } from './helpers.js'
+import { confirmAndClick, dismissConfirmation, refuseRpc, waitForWS } from './helpers.js'
 import { setSessionTenant } from './tenants-helpers.js'
 import { degradationPolicy } from '../../src/lib/server/redis-breakers.js'
 
@@ -21,14 +21,66 @@ async function readCount(page) {
 async function open(page) {
 	await page.goto('/demos/checkout')
 	await waitForWS(page)
-	// Wait for the live count STREAM to actually hydrate. The element shows
-	// the "0" fallback ({$count ?? 0}) before the first frame lands, so gating
-	// on a numeric text would pass on the fallback and let a delta read snapshot
-	// a stale 0. data-hydrated flips true only once $count is defined.
+	// Wait for the authoritative count before measuring an order's effect.
 	await expect(page.getByTestId('checkout-count')).toHaveAttribute('data-hydrated', 'true', { timeout: 10_000 })
 }
 
 test.describe('/demos/checkout idempotency', () => {
+	test('a refused total recovers without reconnecting or displaying a made-up zero', async ({ page }) => {
+		const seen = await refuseRpc(page, 'demos/checkout/count', { retryAfter: 2000 })
+		await page.goto('/demos/checkout')
+		await expect.poll(() => seen.attempts).toBe(1)
+		const total = page.getByTestId('checkout-count')
+		await expect(total).toHaveText('Unavailable')
+		await expect(total).toHaveAttribute('data-hydrated', 'false')
+		await expect(total).toHaveAttribute('data-hydrated', 'true', { timeout: 10_000 })
+		const before = await readCount(page)
+		await page.getByTestId('checkout-place').click()
+		await expect(total).toHaveText(String(before + 1))
+		expect(seen.attempts).toBe(2)
+		expect(seen.connections).toBe(1)
+	})
+
+	test('checkout opened without a confirmed connection cannot queue actions', async ({ page }) => {
+		let release
+		const gate = new Promise(resolve => { release = resolve })
+		await page.routeWebSocket(/\/ws(\?|$)/, async client => {
+			await gate
+			client.connectToServer()
+		})
+		await page.goto('/demos/checkout')
+		const place = page.getByTestId('checkout-place')
+		try {
+			const reason = page.getByTestId('checkout-connection')
+			await expect(reason).toBeVisible()
+			for (const name of ['place', 'retry', 'reset']) {
+				const button = page.getByTestId('checkout-' + name)
+				await expect(button).toBeDisabled()
+				await expect(button).toHaveAccessibleDescription(await reason.innerText())
+				await button.evaluate(el => el.click())
+			}
+			await expect(page.getByRole('dialog')).toHaveCount(0)
+		} finally { release() }
+		await expect(place).toBeEnabled()
+		await expect(page.getByTestId('checkout-count')).toHaveAttribute('data-hydrated', 'true')
+		await place.click()
+		await expect(page.getByTestId('checkout-history-row')).toHaveCount(1)
+	})
+
+	test('the storage notice describes live updates outside checkout', async ({ page }) => {
+		let client
+		await page.routeWebSocket(/\/ws(\?|$)/, ws => { client = ws; ws.connectToServer() })
+		await page.goto('/demos/effect')
+		await waitForWS(page)
+		const send = (event, data) => client.send(JSON.stringify({ topic: '__realtime', event, data }))
+		send('degraded', degradationPolicy.onDegraded({ from: 'healthy', to: 'broken' }))
+		const notice = page.locator('#service-notice')
+		await expect(notice).toContainText('Real-time updates paused')
+		await expect(notice).not.toContainText(/checkout/i)
+		send('recovered', degradationPolicy.onRecovered({ from: 'broken', to: 'healthy' }))
+		await expect(notice).toHaveText('Shared storage is back.')
+	})
+
 	test('reconnecting to healthy storage ends an outage missed while offline', async ({ page }) => {
 		let first
 		let connections = 0
@@ -52,7 +104,7 @@ test.describe('/demos/checkout idempotency', () => {
 		await expect(place).toBeDisabled()
 		await expect(notice).toHaveText(reason)
 		release()
-		await expect(notice).toHaveText('Shared storage is back. You can use checkout again.')
+		await expect(notice).toHaveText('Shared storage is back.')
 		await expect(place).toBeEnabled()
 		await expect(page.getByTestId('checkout-history-row')).toHaveCount(0)
 		await place.click()
@@ -91,10 +143,10 @@ test.describe('/demos/checkout idempotency', () => {
 		send('recovered', up)
 		send('degraded', down)
 		await expect(notice).toBeVisible()
-		await expect(notice).toHaveText(/^Checkout is paused because shared storage is unavailable\. Check again after .+\.$/)
+		await expect(notice).toHaveText(/^Real-time updates paused because shared storage is unavailable\. Check again after .+\.$/)
 		const reason = await notice.textContent()
 		await expect(place).toBeFocused()
-		await expect(place).toHaveAccessibleDescription(reason)
+		await expect(place).toHaveAccessibleDescription('Checkout is paused. ' + reason)
 		for (const button of [place, reset, retry]) await expect(button).toBeDisabled()
 		await page.keyboard.press('Enter')
 		await retry.evaluate(button => button.click())
@@ -105,7 +157,7 @@ test.describe('/demos/checkout idempotency', () => {
 		await expect(page.getByTestId('outdated-banner')).toBeVisible()
 		await expect(notice).toHaveText(reason)
 		send('recovered', up)
-		const restored = 'Shared storage is back. You can use checkout again.'
+		const restored = 'Shared storage is back.'
 		await expect(notice).toHaveText(restored)
 		await expect(place).toBeFocused()
 		await expect(place).toBeEnabled()
