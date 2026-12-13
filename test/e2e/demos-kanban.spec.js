@@ -255,7 +255,8 @@ test.describe('/demos/kanban', () => {
 	test('a failed reconnect attempt keeps a deletion opened while offline', async ({ page }) => {
 		const seen = await refuseRpc(page, 'visitor/myIdentity', { times: 0 })
 		await openKanban(page)
-		const id = await addCard(page, 'todo', 'offline confirmation')
+		const title = 'offline confirmation ' + crypto.randomUUID()
+		const id = await addCard(page, 'todo', title)
 		let attempts = 0
 		let offline = true
 		await page.routeWebSocket(/\/ws(\?|$)/, async socket => {
@@ -263,17 +264,23 @@ test.describe('/demos/kanban', () => {
 			attempts++
 			await socket.close({ code: 1012 })
 		})
-		await seen.disconnect()
-		await expect.poll(() => attempts).toBeGreaterThan(0)
-		await page.getByTestId('kb-delete-' + id).click()
-		const cancel = page.getByTestId('reset-cancel')
-		await expect(cancel).toBeVisible()
-		const before = attempts
-		await expect.poll(() => attempts, { timeout: 15000 }).toBeGreaterThan(before)
-		await expect(cancel).toBeVisible()
-		await cancel.click()
-		offline = false
-		await expect(cardTitle(page, id)).toHaveText('offline confirmation')
+		try {
+			await seen.disconnect()
+			await expect.poll(() => attempts).toBeGreaterThan(0)
+			await page.getByTestId('kb-delete-' + id).click()
+			const cancel = page.getByTestId('reset-cancel')
+			await expect(cancel).toBeVisible()
+			const before = attempts
+			await expect.poll(() => attempts, { timeout: 15000 }).toBeGreaterThan(before)
+			await expect(cancel).toBeVisible()
+			await cancel.click()
+			await expect(cardTitle(page, id)).toHaveText(title)
+		} finally {
+			offline = false
+			await page.keyboard.press('Escape')
+			await expect(page.getByTestId('kb-synced-badge')).toBeVisible({ timeout: 20_000 })
+			await deleteCard(page, id)
+		}
 	})
 
 	test('cancelling the delete confirmation keeps the card and offers no undo', async ({ page }) => {

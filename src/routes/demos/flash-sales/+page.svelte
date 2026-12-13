@@ -49,7 +49,7 @@
 				const snapshot = await myFlashState()
 				if (live && acceptGeneration(snapshot.salesGeneration) && !couponResult) state = snapshot
 			} catch (error) {
-				if (live && isTemporaryRefusal(error)) {
+				if (live && (isTemporaryRefusal(error) || error?.code === 'DISCONNECTED')) {
 					timer = setTimeout(() => read(attempt + 1), refusalDelay(error, attempt))
 				}
 			}

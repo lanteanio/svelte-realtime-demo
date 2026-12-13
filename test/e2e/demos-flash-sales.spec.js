@@ -68,19 +68,21 @@ test.describe('/demos/flash-sales', () => {
 		expect(seen.attempts).toBe(2)
 	})
 
-	test('a returning coupon holder recovers a refused membership lookup', async ({ page }) => {
-		await reset(page)
-		await page.getByTestId('coupon-claim').click()
-		await expect(page.getByTestId('coupon-result')).toContainText('Claimed')
-		const seen = await refuseRpc(page, 'demos/flash-sales/myFlashState', { retryAfter: 1500 })
-		await page.reload()
-		await expect.poll(() => seen.attempts).toBe(1)
-		await expect(page.getByTestId('coupon-claim')).toHaveText('Re-check coupon', { timeout: 8000 })
-		expect(seen.attempts).toBe(2)
-		expect(seen.at[1] - seen.at[0]).toBeGreaterThanOrEqual(1450)
-		expect(seen.connections).toBe(1)
-		await expect(page.getByTestId('coupon-pool')).toHaveText('49')
-	})
+	for (const code of ['SERVICE_UNAVAILABLE', 'DISCONNECTED']) {
+		test('a returning coupon holder recovers from ' + code, async ({ page }) => {
+			await reset(page)
+			await page.getByTestId('coupon-claim').click()
+			await expect(page.getByTestId('coupon-result')).toContainText('Claimed')
+			const seen = await refuseRpc(page, 'demos/flash-sales/myFlashState', { code, retryAfter: 1500 })
+			await page.reload()
+			await expect.poll(() => seen.attempts).toBe(1)
+			await expect(page.getByTestId('coupon-claim')).toHaveText('Re-check coupon', { timeout: 8000 })
+			expect(seen.attempts).toBe(2)
+			expect(seen.at[1] - seen.at[0]).toBeGreaterThanOrEqual(1450)
+			expect(seen.connections).toBe(1)
+			await expect(page.getByTestId('coupon-pool')).toHaveText('49')
+		})
+	}
 
 	test('a claim reply received after a reset explains that the sale changed', async ({ browser, page }) => {
 		let id
