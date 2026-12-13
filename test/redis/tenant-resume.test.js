@@ -139,7 +139,11 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	const { withBoardNoteLock } = await loadBoardDatabase()
 	const common = {
 		live, TOPICS, validateBoardId, validateNoteId, validateCoord, withBoardNoteLock, publishNoteRow, shuffleGrid,
-		touchBoard: async () => null, activityEvent: () => ({}), publishToEveryScope() {}
+		touchBoard: async () => null, activityEvent: () => ({}), publishToEveryScope() {},
+		dbUpdateNote: async (id, fields) => {
+			committed = committed.map(note => note.note_id === id ? { ...note, ...fields } : note)
+			return committed.find(note => note.note_id === id)
+		}
 	}
 	const writer = await loadNotesModule({
 		...common,
@@ -154,11 +158,7 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	const listNotes = async () => { loads++; return committed }
 	const reader = await loadNotesModule({
 		...common,
-		boardNoteSnapshots: cache, listNotes,
-		dbUpdateNote: async (id, fields) => {
-			committed = committed.map(note => note.note_id === id ? { ...note, ...fields } : note)
-			return committed.find(note => note.note_id === id)
-		}
+		boardNoteSnapshots: cache, listNotes
 	})
 	env.register('layout', { notes: reader.notes })
 
@@ -190,7 +190,7 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	const receive = server.platform.deliverReceived.bind(server.platform)
 	const delayed = []
 	server.platform.deliverReceived = (wire, event, data, options) => {
-		if (event === 'arranged') {
+		if (event === 'arranged' || event === 'updated') {
 			delayed.push(() => receive(wire, event, data, options))
 			return true
 		}
@@ -209,17 +209,24 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	stop = watch()
 	await waitFor(() => rows?.[0]?.content === 'First')
 	const first = rows
+	const received = []
+	t.after(connection.events.subscribe(frame => {
+		if (frame?.topic === acme) received.push(frame.event)
+	}))
+	await writer.finishNoteMove(remote, board, original.note_id, 150, 210)
 	const layout = await writer.shuffleNotes(remote, board)
-	await waitFor(() => delayed.length === 3)
+	await waitFor(() => delayed.length === 6)
 	assert.deepEqual(rows, initial)
 	assert.equal(loads, 1)
 	const visitor = env.connect({ id: 'newcomer', tenant: 'acme' })
 	const joined = await resume(visitor, 'layout/notes', [board])
 	visitor.disconnect()
-	assert.equal(joined.seq, 2)
+	assert.equal(joined.seq, 3)
 	assert.equal(joined.data[0].x, layout[0].x, 'the snapshot already includes the delayed layout')
 	assert.deepEqual(joined.data, committed)
 	for (const deliver of delayed.splice(0)) deliver()
+	await waitFor(() => received.length >= 2)
+	assert.deepEqual(received, ['updated', 'arranged'], 'the join must not turn ordered relays into gap notices')
 	await waitFor(() => rows?.[0]?.x === layout[0].x)
 	assert.deepEqual(rows, initial.map((note, i) => ({ ...note, ...layout[i] })))
 	assert.deepEqual(first, initial)
@@ -231,7 +238,7 @@ test('the board handles delayed peer layouts and resumes an idle tenant in publi
 	assert.equal(loads, 2, 'ordered layouts do not trigger a full reload')
 	for (const wire of [topic, acme, `@t/globex/${topic}`]) {
 		const history = await replay.read(wire, 0)
-		assert.deepEqual(history.events.map(e => e.event), ['created', 'arranged'])
+		assert.deepEqual(history.events.map(e => e.event), ['created', 'updated', 'arranged'])
 	}
 	// The second layout reaches B after its own newer move.
 	const previousLayout = committed

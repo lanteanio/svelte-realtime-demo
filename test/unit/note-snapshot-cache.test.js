@@ -165,6 +165,60 @@ test('worker delivery tracks each notes scope independently and recovers only di
 	assert.deepEqual(await load(), [4])
 })
 
+test('reading ahead on join leaves ordered note deliveries intact', async () => {
+	const id = '12345678-1234-4123-8123-123456789abc'
+	const topic = `board:${id}:notes`
+	const acme = `@t/acme/${topic}`
+	const delivered = []
+	const record = (wire, event, data, options) => delivered.push([wire, event, options.seq])
+	const platform = {
+		replay: { async read() { return { epoch: 5, seq: 13 } } },
+		publish: record,
+		deliverReceived: record,
+		publishBatched(frames) {
+			for (const { topic, event, data, options } of frames) record(topic, event, data, options)
+		}
+	}
+	observeBoardNoteDelivery(platform, createNoteSnapshotCache())
+	platform.publish(topic, 'updated', {}, { epoch: 5, seq: 10 })
+	await platform.replay.read(topic)
+	await platform.replay.read(acme) // No deliveries in this scope yet.
+	platform.deliverReceived(topic, 'updated', {}, { epoch: 5, seq: 11 })
+	platform.publishBatched([
+		{ topic, event: 'arranged', options: { epoch: 5, seq: 12 } },
+		{ topic: acme, event: 'updated', options: { epoch: 5, seq: 11 } }
+	])
+	platform.deliverReceived(topic, 'updated', {}, { epoch: 5, seq: 13 })
+	platform.publish(topic, 'updated', {}, { epoch: 5, seq: 14 })
+	assert.deepEqual(delivered, [
+		[topic, 'updated', 10],
+		[topic, 'updated', 11],
+		[topic, 'arranged', 12],
+		[acme, 'updated', 11],
+		[topic, 'updated', 13],
+		[topic, 'updated', 14]
+	])
+})
+
+test('joins share a board snapshot across scopes when replay matches delivery', async () => {
+	const id = '12345678-1234-4123-8123-123456789abc'
+	const topic = `board:${id}:notes`
+	const scopes = [topic, `@t/acme/${topic}`, `@t/globex/${topic}`]
+	const cache = createNoteSnapshotCache({ now: () => 1 })
+	let head
+	let loads = 0
+	const platform = { publish() {}, replay: { async read() { return head } } }
+	observeBoardNoteDelivery(platform, cache)
+	for (const seq of [1, 2]) {
+		head = { seq, epoch: 5 }
+		for (const wire of scopes) platform.publish(wire, 'updated', {}, head)
+		for (const wire of scopes) {
+			await platform.replay.read(wire)
+			assert.deepEqual(await cache.load(id, async () => [++loads]), [seq])
+		}
+	}
+})
+
 test('a new replay head detaches pending snapshots while equal heads still share one load', async () => {
 	const cache = createNoteSnapshotCache({ now: () => 1 })
 	const id = '12345678-1234-4123-8123-123456789abc'

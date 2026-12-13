@@ -139,6 +139,10 @@ function gapOptions(options) {
 	return { ...options, seq: false, epoch: undefined, relay: false, jitterMs: 100 }
 }
 
+function sameHead(head, seq, epoch) {
+	return head && head.seq === seq && head.epoch === epoch
+}
+
 /**
  * Observe the worker's local delivery surface before the bus wraps it.
  * A local commit can overtake a peer relay even though Redis stored both
@@ -148,20 +152,29 @@ function gapOptions(options) {
 export function observeBoardNoteDelivery(platform, cache = boardNoteSnapshots) {
 	if (!platform || observed.has(platform)) return
 	observed.add(platform)
+	// A subscribe can read past relays still on the wire. Keep both cursors
+	// in one bounded entry, but judge order only against local deliveries.
 	const heads = new Map()
 
 	function observeHead(topic, options, reading = false) {
 		if (typeof topic !== 'string' || !topic.endsWith(':notes') || !BOARD_NOTES_TOPIC_RE.test(topic)) return false
 		const seq = options?.seq
 		const epoch = options?.epoch
-		const head = heads.get(topic)
-		if (reading && head && head.seq === seq && head.epoch === epoch) return false
+		const state = heads.get(topic)
+		const head = state?.delivered
+		if (reading && (sameHead(state?.read, seq, epoch) || sameHead(head, seq, epoch))) return false
 		cache.invalidateTopic(topic)
 		if (!Number.isSafeInteger(seq) || seq < 0) return false
-		if (head && head.epoch === epoch && seq < head.seq) return true
-		if (head) heads.delete(topic)
+		if (!reading && head && head.epoch === epoch && seq < head.seq) return true
+		if (state) heads.delete(topic)
 		else if (heads.size >= MAX_NOTE_TOPICS) heads.delete(heads.keys().next().value)
-		heads.set(topic, { seq, epoch })
+		const cursors = state ?? { read: undefined, delivered: undefined }
+		heads.set(topic, cursors)
+		if (reading) {
+			cursors.read = { seq, epoch }
+			return false
+		}
+		cursors.delivered = { seq, epoch }
 		// The first publish assigns an epoch to a previously empty topic.
 		return Boolean(head?.seq && head.epoch !== epoch)
 	}
