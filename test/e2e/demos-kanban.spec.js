@@ -395,7 +395,8 @@ test.describe('/demos/kanban', () => {
 		}
 	})
 
-	test('offline local edits and online peer edits reconcile after reconnect', async ({ browser }) => {
+	test('offline local edits and online peer edits reconcile after reconnect', async ({ browser, browserName }) => {
+		test.skip(browserName === 'webkit', 'Playwright WebKit context.setOffline(true) does not sever an already-open WebSocket')
 		test.setTimeout(45_000)
 		const ctxA = await browser.newContext()
 		const ctxB = await browser.newContext()

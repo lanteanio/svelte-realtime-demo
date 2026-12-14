@@ -3,16 +3,20 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     # Include installation, service startup and teardown around the serial browser suite.
     timeout-minutes: 60
@@ -30,7 +34,75 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
 
+  browsers-smoke:
+    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      E2E_BROWSER: ${{ matrix.browser }}
+      PLAYWRIGHT_HTML_OPEN: never
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node scripts/run-local-e2e.mjs main test/e2e/board.spec.js test/e2e/presence-cursors.spec.js test/e2e/demos-upload.spec.js test/e2e/demos-offline.spec.js test/e2e/demos-shooter.spec.js --reporter=line,html
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: smoke-${{ matrix.browser }}-failure-evidence
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  browsers-nightly:
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit, msedge]
+    env:
+      E2E_BROWSER: ${{ matrix.browser }}
+      PLAYWRIGHT_HTML_OPEN: never
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Run main and isolated tiers
+        shell: bash
+        run: |
+          main_rc=0
+          PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/main npm run test:e2e:main -- --reporter=line,html || main_rc=$?
+          isolated_rc=0
+          PLAYWRIGHT_HTML_OUTPUT_DIR=playwright-report/isolated npm run test:e2e:isolated -- --reporter=line,html || isolated_rc=$?
+          exit $(( main_rc != 0 || isolated_rc != 0 ))
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: nightly-${{ matrix.browser }}-failure-evidence
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore
+
   cluster:
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -56,6 +128,7 @@ jobs:
           if-no-files-found: ignore
 
   admission:
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

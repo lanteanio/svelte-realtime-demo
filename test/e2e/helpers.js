@@ -903,10 +903,11 @@ export async function waitForBoardReady(page) {
  * context.
  */
 export async function openTouchPage(browser, { width = 390, height = 844, javaScriptEnabled = true } = {}) {
-const context = await browser.newContext({
+	const isFirefox = browser.browserType().name() === 'firefox';
+	const context = await browser.newContext({
 		viewport: { width, height },
 		hasTouch: true,
-		isMobile: true,
+		...(isFirefox ? {} : { isMobile: true }),
 		javaScriptEnabled
 	});
 	const page = await context.newPage();
@@ -921,13 +922,14 @@ const context = await browser.newContext({
 /**
  * Assert a control's rendered box meets the platform touch floor.
  * 44px per Apple HIG / WCAG 2.5.8 AAA; pass minWidth: 0 for full-width
- * controls where only height is the constrained axis.
+ * controls where only height is the constrained axis. Allow half a pixel for
+ * subpixel layout rounding (for example 43.99998px in Firefox).
  */
 export async function expectTouchTarget(locator, { minWidth = 44, minHeight = 44 } = {}) {
-const box = await locator.boundingBox();
+	const box = await locator.boundingBox();
 	expect(box, 'control must be visible to measure').not.toBeNull();
-	if (minHeight > 0) expect(box.height, 'touch-target height').toBeGreaterThanOrEqual(minHeight);
-	if (minWidth > 0) expect(box.width, 'touch-target width').toBeGreaterThanOrEqual(minWidth);
+	if (minHeight > 0) expect(box.height, 'touch-target height').toBeGreaterThanOrEqual(minHeight - 0.5);
+	if (minWidth > 0) expect(box.width, 'touch-target width').toBeGreaterThanOrEqual(minWidth - 0.5);
 }
 
 /**

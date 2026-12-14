@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process'
 import { readdir, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
+import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { needsLoopbackTls, parseE2EBrowser } from './e2e-browser.mjs'
+import { startLoopbackTlsProxy } from './e2e-loopback-tls.mjs'
 import { expiredResults, projectOutput, selectOrphans } from './orphan-sweep.mjs'
 import { startProjectReplicas } from './e2e-topology.mjs'
 import { postgresImage, redisImage } from './test-images.mjs'
@@ -20,6 +23,7 @@ if (!['2', '4'].includes(clusterReplicas)) {
 	console.error('E2E_CLUSTER_REPLICAS must be 2 or 4')
 	process.exit(2)
 }
+const browser = parseE2EBrowser(process.env)
 
 const suffix = `${process.pid}-${Date.now()}`
 const postgresName = `srd-test-postgres-${suffix}`
@@ -50,6 +54,7 @@ const redisPort = await freePort()
 const databaseURL = `postgres://postgres:test@127.0.0.1:${postgresPort}/stickynotes`
 const redisURL = `redis://127.0.0.1:${redisPort}`
 const apps = []
+const tlsProxies = []
 const results = []
 let cleaning = false
 const selectedProjects = projectsFor(tier)
@@ -94,11 +99,31 @@ try {
 			await resetState(project)
 
 			const tierEnv = project === 'field' ? { FIELD_PERFORMANCE_COLLECTION: '1' } : {}
+			const useTls = needsLoopbackTls(browser, project)
+			let metricsBaseURL = ''
+			let extraCaCertPath = ''
 			const targets = await startProjectReplicas(project, Number(clusterReplicas), {
-				freePort, startApp: (port) => startApp(port, {
-					...tierEnv,
-					SRD_LOCAL_E2E_SESSION_RENEWAL: '0'
-				})
+				freePort,
+				startApp: async (port) => {
+					if (!metricsBaseURL) metricsBaseURL = `http://127.0.0.1:${port}`
+					if (useTls) {
+						const certPath = resolve(buildDir, `loopback-ca-${project}-${port}.pem`)
+						const proxy = await startLoopbackTlsProxy(port, certPath)
+						tlsProxies.push(proxy)
+						extraCaCertPath = certPath
+						await startApp(port, {
+							...tierEnv,
+							SRD_LOCAL_E2E_SESSION_RENEWAL: '0',
+							ORIGIN: proxy.origin
+						})
+						return proxy.origin
+					}
+					await startApp(port, {
+						...tierEnv,
+						SRD_LOCAL_E2E_SESSION_RENEWAL: '0'
+					})
+					return `http://127.0.0.1:${port}`
+				}
 			})
 
 			await waitForCronWarmup()
@@ -108,6 +133,7 @@ try {
 				PLAYWRIGHT_OUTPUT_DIR: projectOutput(outputDir, project),
 				...targets,
 				...tierEnv,
+				...(extraCaCertPath ? { NODE_EXTRA_CA_CERTS: extraCaCertPath } : {}),
 				...(project === 'main' ? { LOCAL_E2E_BUILD: buildDir } : {}),
 				...(project === 'resilience' ? { LOCAL_E2E_RESILIENCE: '1' } : {}),
 				// The named destroyer and complete commands are themselves the
@@ -116,7 +142,7 @@ try {
 			}
 			const status = await runProject(project, env)
 			const identityEvidence = project === 'main' && playwrightArgs.length === 0
-				? await mainIdentityEvidence(targets.BASE_URL, env.METRICS_SCRAPE_TOKEN)
+				? await mainIdentityEvidence(metricsBaseURL || targets.BASE_URL, env.METRICS_SCRAPE_TOKEN)
 				: ''
 			const detail = (status === 0 ? 'passed' : `exit ${status}`) + identityEvidence
 			results.push({ name: project, status, detail })
@@ -266,12 +292,12 @@ async function startApp(port, tierEnv) {
 	const child = spawn(process.execPath, [`${buildDir}/index.js`], {
 		env: {
 			...commonEnvironment(),
-			...tierEnv,
 			HOST: '127.0.0.1',
 			PORT: String(port),
 			NODE_ENV: 'production',
 			ORIGIN: `http://127.0.0.1:${port}`,
-			CLUSTER_WORKERS: ''
+			CLUSTER_WORKERS: '',
+			...tierEnv
 		},
 		stdio: 'inherit'
 	})
@@ -415,6 +441,8 @@ async function sweepOrphanedBuilds() {
 
 
 async function stopApps() {
+	const proxies = tlsProxies.splice(0)
+	await Promise.all(proxies.map((proxy) => proxy.close().catch(() => {})))
 	const running = apps.splice(0)
 	await Promise.all(running.map(stopApp))
 }

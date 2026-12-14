@@ -103,7 +103,11 @@ test.describe('WebSocket Connection', () => {
 	});
 
 	for (const armedBeforeNavigation of [false, true]) {
-		test(`a failed start entry outranks its delivered app sibling with ${armedBeforeNavigation ? 'early' : 'late'} observation`, async ({ page }) => {
+		test(`a failed start entry outranks its delivered app sibling with ${armedBeforeNavigation ? 'early' : 'late'} observation`, async ({ page, browserName }) => {
+			test.skip(
+				!armedBeforeNavigation && browserName === 'webkit',
+				'WebKit PerformanceResourceTiming omits responseStatus and aborted requests, and Playwright route.fulfill reports 0 body bytes'
+			);
 			let documentLoads = 0;
 			page.on('framenavigated', (frame) => {
 				if (frame === page.mainFrame()) documentLoads++;
@@ -111,11 +115,11 @@ test.describe('WebSocket Connection', () => {
 			await page.route('**/_app/immutable/entry/*.js', (route) =>
 				/\/entry\/start\./.test(route.request().url())
 					? route.abort('connectionfailed')
-					: route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+					: route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* silent entry stub */' })
 			);
 			if (armedBeforeNavigation) watchWire(page);
 			const importFailure = page.waitForEvent('pageerror', {
-				predicate: (error) => /dynamically imported module/.test(error.message)
+				predicate: (error) => /dynamically imported module|module script failed|load failed/i.test(error.message)
 			});
 			const siblingResponse = page.waitForResponse((response) => /\/entry\/app\./.test(response.url()));
 			await page.goto('/');
@@ -148,7 +152,7 @@ test.describe('WebSocket Connection', () => {
 			if (/\/entry\/(?:start|app)\.fixture\.js$/.test(request.url())) {
 				return route.fulfill({
 					status: /\/start\./.test(request.url()) ? 503 : 200,
-					contentType: 'application/javascript', body: ''
+					contentType: 'application/javascript', body: '/* silent entry stub */'
 				});
 			}
 			if (request.resourceType() === 'document') {
@@ -364,7 +368,7 @@ test.describe('WebSocket Connection', () => {
 		// bundle" here sends the reader to the network and spends the recovery
 		// budget on the wrong thing.
 		await page.route('**/_app/immutable/entry/*.js', (route) =>
-			route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+			route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* silent entry stub */' })
 		);
 		await page.goto('/', { waitUntil: 'commit' });
 
@@ -444,7 +448,11 @@ test.describe('WebSocket Connection', () => {
 		expect(failure.rehydrateReloads, 'there is no asset here to re-fetch').toBe(0);
 	});
 
-	test('an ordinary gate site tells a bundle that arrived and died from one that never arrived', async ({ page }) => {
+	test('an ordinary gate site tells a bundle that arrived and died from one that never arrived', async ({ page, browserName }) => {
+		test.skip(
+			browserName === 'webkit',
+			'Playwright WebKit route.fulfill leaves PerformanceResourceTiming responseStatus undefined and decodedBodySize at 0'
+		);
 		// The empty-but-delivered chunk again, at the ordering every real spec
 		// uses: navigate first, wait second. The Playwright-side record misses
 		// the fetch entirely, and the old reading here was the hedged UNKNOWN -
@@ -452,7 +460,7 @@ test.describe('WebSocket Connection', () => {
 		// naming three owners. The document's resource timeline holds the fetch
 		// with its status, without proving that the complete client was delivered.
 		await page.route('**/_app/immutable/entry/*.js', (route) =>
-			route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+			route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* silent entry stub */' })
 		);
 		await page.goto('/');
 
@@ -467,7 +475,11 @@ test.describe('WebSocket Connection', () => {
 		expect(failure.rehydrateReloads, 'a delivered bundle is not fixed by re-fetching it').toBe(0);
 	});
 
-	test('an ordinary gate site names a delivery failure it never saw, without spending the reload', async ({ page }) => {
+	test('an ordinary gate site names a delivery failure it never saw, without spending the reload', async ({ page, browserName }) => {
+		test.skip(
+			browserName === 'webkit',
+			'WebKit PerformanceResourceTiming omits aborted requests, and Playwright route.fulfill reports 0 body bytes for sibling chunks'
+		);
 		// The delivery-failure owner at the same ordering. The reload predicate
 		// must not move: it is gated on a failure the record saw ITSELF, and
 		// this record was armed after the navigation, so the verdict names the
@@ -477,10 +489,10 @@ test.describe('WebSocket Connection', () => {
 		await page.route('**/_app/immutable/entry/*.js', (route) =>
 			/\/entry\/start\./.test(route.request().url())
 				? route.abort('connectionfailed')
-				: route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+				: route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* silent entry stub */' })
 		);
 		const importFailure = page.waitForEvent('pageerror', {
-			predicate: (error) => /dynamically imported module/.test(error.message)
+			predicate: (error) => /dynamically imported module|module script failed|load failed/i.test(error.message)
 		});
 		await page.goto('/');
 		await importFailure;
@@ -488,6 +500,7 @@ test.describe('WebSocket Connection', () => {
 		const failure = await waitForWS(page, 500).then(() => null, (error) => error);
 		expect(failure, 'a page whose entry chunk never arrived must fail the wait').not.toBeNull();
 		expect(failure.message).toContain('ENTRY CHUNK FETCH FAILED');
+		expect(failure.message).toContain('/_app/immutable/entry/start.');
 		expect(failure.message, 'the verdict must say it does not gate the reload').toContain('does not gate the recovery reload');
 		expect(failure.message).not.toContain('ENTRY CHUNK DELIVERED');
 		expect(failure.message).not.toContain('BUNDLE NEVER REQUESTED');
@@ -505,7 +518,7 @@ test.describe('WebSocket Connection', () => {
 		// more confident here would mean the reporter invents findings when its
 		// second source goes dark too.
 		await page.route('**/_app/immutable/entry/*.js', (route) =>
-			route.fulfill({ status: 200, contentType: 'application/javascript', body: '' })
+			route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* silent entry stub */' })
 		);
 		await page.goto('/');
 		await page.evaluate(() => performance.clearResourceTimings());

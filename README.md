@@ -128,10 +128,10 @@ draws on a canvas, with an 8 ms broadcast interval by default.
 
 ## Tests
 
-Start Docker, install Chromium and run the local checks.
+Start Docker, install the Playwright browsers and run the local checks.
 
 ```bash
-npx playwright install --with-deps chromium
+npx playwright install --with-deps chromium firefox webkit msedge
 npm test
 ```
 

@@ -1,5 +1,6 @@
 import { defineConfig } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { browserUseOptions, isLoopbackHttpsURL, parseE2EBrowser } from './scripts/e2e-browser.mjs';
 import { resolveE2EBaseURL } from './scripts/test-target.mjs';
 
 // Auto-load .env from the project root into process.env so tests that
@@ -18,6 +19,10 @@ try {
 } catch { /* no .env, that's fine */ }
 
 const BASE_URL = resolveE2EBaseURL(process.env);
+const E2E_BROWSER = parseE2EBrowser(process.env);
+const selectableBrowserUse = browserUseOptions(E2E_BROWSER, {
+	loopbackHttps: isLoopbackHttpsURL(BASE_URL)
+});
 
 // The browser suite uses these projects:
 //
@@ -54,7 +59,7 @@ const projects = [
 			'**/destroyer-presence.spec.js'
 		],
 		grepInvert: /alone on the page/,
-		use: { browserName: 'chromium' }
+		use: selectableBrowserUse
 	},
 	{
 		name: 'isolated',
@@ -65,7 +70,7 @@ const projects = [
 			'**/demos-notifications.spec.js'
 		],
 		grep: /alone on the page/,
-		use: { browserName: 'chromium' }
+		use: selectableBrowserUse
 	}
 ];
 

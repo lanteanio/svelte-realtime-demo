@@ -70,7 +70,11 @@ test.describe('/demos/effect', () => {
 		await seen.disconnect()
 		await expect(byline).toHaveCount(0)
 		await expect(header).toHaveText(first.name)
-		const again = await readHeader(await (await page.reload()).text())
+		const reloaded = await page.reload()
+		const reloadHtml = reloaded.status() === 304
+			? await (await page.request.get('/demos/effect')).text()
+			: await reloaded.text()
+		const again = await readHeader(reloadHtml)
 		expect(again).toEqual(first)
 		await expect(header).toHaveText(first.name)
 		await expect(byline).toHaveCount(0)
@@ -303,6 +307,9 @@ test.describe('/demos/effect', () => {
 
 		const columns = page.getByTestId('columns')
 		const columnsTop = async () => (await columns.boundingBox()).y
+		// Firefox's click helper centers the button in the short viewport, pulling
+		// the top of the feeds into view; reset to the top before testing the jump.
+		await page.evaluate(() => window.scrollTo(0, 0))
 		expect(await columnsTop()).toBeGreaterThan(390)
 		await page.getByTestId('receipt-jump').click()
 		await expect.poll(columnsTop, { timeout: 5_000 }).toBeLessThan(200)

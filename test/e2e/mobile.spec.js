@@ -1,7 +1,14 @@
 import { devices, expect, test } from '@playwright/test';
 import { getNotes, waitForBoardReady, waitForWS } from './helpers.js';
 
-test.use({ ...devices['iPhone 13'] });
+const { defaultBrowserType: _ignored, isMobile: _isMobile, ...iphoneProfile } = devices['iPhone 13'];
+// Playwright Firefox rejects isMobile: true in browser.newContext().
+test.use({
+	...iphoneProfile,
+	isMobile: async ({ browserName }, use) => {
+		await use(browserName !== 'firefox');
+	}
+});
 
 async function openTouchBoard(page, name) {
 	await page.goto('/');
@@ -19,6 +26,20 @@ async function createTouchNote(page) {
 	const y = canvas.y + 110;
 	await page.touchscreen.tap(x, y);
 	await page.touchscreen.tap(x, y);
+	const draft = page.getByRole('form', { name: 'New note draft' });
+	const text = draft.getByRole('textbox', { name: 'New note text' });
+	await expect(text).toBeFocused();
+	await text.fill('Written by touch');
+	await draft.getByRole('button', { name: 'Save note' }).tap();
+	await expect(draft).toHaveCount(0);
+	const notes = getNotes(page);
+	await expect(notes).toHaveCount(1);
+	await expect(notes.getByText('Written by touch', { exact: true })).toBeVisible();
+	return notes;
+}
+
+async function createTouchNoteViaButton(page) {
+	await page.getByTestId('board-add-note').tap();
 	const draft = page.getByRole('form', { name: 'New note draft' });
 	const text = draft.getByRole('textbox', { name: 'New note text' });
 	await expect(text).toBeFocused();
@@ -74,12 +95,14 @@ test.describe('Mobile Touch', () => {
 		expect(iconBox.x - labelRight, 'connection icon too close to Demo label at 420px').toBeGreaterThanOrEqual(12);
 	});
 
-	test('can create a note with double-tap', async ({ page }) => {
+	test('can create a note with double-tap', async ({ page, browserName }) => {
+		test.skip(browserName !== 'chromium', 'Playwright touchscreen.tap() does not synthesize dblclick in Firefox or WebKit');
 		await openTouchBoard(page, 'Touch');
 		await createTouchNote(page);
 	});
 
-	test('can drag a note with touch', async ({ page }) => {
+	test('can drag a note with touch', async ({ page, browserName }) => {
+		test.skip(browserName !== 'chromium', 'Synthetic touch drag uses Chromium CDP Input.dispatchTouchEvent; Firefox and WebKit have no CDP touch stream');
 		await openTouchBoard(page, 'Drag');
 		const note = await createTouchNote(page);
 		const box = await note.boundingBox();
@@ -105,13 +128,13 @@ test.describe('Mobile Touch', () => {
 
 	test('note controls are visible on mobile without hover', async ({ page }) => {
 		await openTouchBoard(page, 'Controls');
-		const note = await createTouchNote(page);
+		const note = await createTouchNoteViaButton(page);
 		await expect(note.getByRole('button', { name: 'Delete note' })).toBeVisible();
 	});
 
 	test('can delete a note on mobile', async ({ page }) => {
 		await openTouchBoard(page, 'Delete');
-		const note = await createTouchNote(page);
+		const note = await createTouchNoteViaButton(page);
 		await note.getByRole('button', { name: 'Delete note' }).tap();
 		await expect(note).toHaveCount(0);
 	});

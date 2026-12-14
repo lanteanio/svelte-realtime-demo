@@ -24,16 +24,34 @@ deployment, configure persistent secrets and TLS as described in the
 
 Start Docker before running `npm test` or any browser tier. Each run starts
 disposable PostgreSQL and Redis containers even if your development server
-uses existing services. After `npm ci`, install Playwright's matching Chromium
-build. Repeat the install when Playwright changes. On Linux the system
-dependencies may require administrator privileges.
+uses existing services. After `npm ci`, install Playwright's browsers. Repeat
+the install when Playwright changes. On Linux the system dependencies may
+require administrator privileges.
 
 ```bash
-npx playwright install --with-deps chromium
+npx playwright install --with-deps chromium firefox webkit msedge
 ```
 
 On Windows and macOS with system dependencies already installed, you can
-use `npx playwright install chromium` instead.
+install just Chromium with `npx playwright install chromium` for everyday runs.
+
+Set `E2E_BROWSER` to choose the browser for the `main` and `isolated` projects:
+`chromium` (default), `firefox`, `webkit` or `msedge`. Server-focused tiers
+(`cluster`, `stress`, `destroyer`, `field`, `admission` and `resilience`) stay
+in Chromium.
+
+```bash
+E2E_BROWSER=firefox npm run test:e2e
+E2E_BROWSER=webkit npm run test:e2e:main
+E2E_BROWSER=msedge npm run test:e2e:isolated
+```
+
+Playwright's WebKit build is close to Safari, not Safari itself. The local
+harness fronts `main` and `isolated` WebKit runs with an ephemeral loopback TLS
+proxy so the `Secure` identity cookie behaves as in production without relaxing
+application cookie flags. Browser tests emit no sound: Firefox starts with
+`media.volume_scale` set to `0.0`, and because WebKit has no equivalent mute
+switch, run WebKit inside a Linux container on a desktop machine.
 
 The browser suite covers the following areas.
 
@@ -77,7 +95,7 @@ npm run test:e2e:destroyer
 npm run test:all
 ```
 
-CI runs the safe verification gate and the complete functional cluster tier as separate jobs on every push and pull request. The cluster job starts four replicas, fails on any assertion failure, and retains failed-test traces, screenshots, videos and the HTML report for 14 days as the `cluster-failure-evidence` artifact. Its timeout is 35 minutes.
+CI runs the safe verification gate, the complete functional cluster tier, the admission tier, and a cross-browser smoke set (board, cursors, uploads, offline, shooter) in Firefox and WebKit on every push and pull request. Every night, CI runs the full `main` and `isolated` tiers in Firefox, WebKit and Edge. The cluster job starts four replicas, fails on any assertion failure, and retains failed-test traces, screenshots, videos and the HTML report for 14 days as the `cluster-failure-evidence` artifact. Its timeout is 35 minutes.
 
 Set `E2E_CLUSTER_REPLICAS=4` when running the cluster or diagnostics tier to start four isolated app processes (the default is two). The arena four-replica spec checks explicit interest-exit removals and re-entry on each process, using distinct loopback origins. It also checks that the received set stays bounded after panning. This exercises the shared Redis authority and relay topology; it does not emulate Linux SO_REUSEPORT socket distribution.
 

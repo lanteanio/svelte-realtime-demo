@@ -3,6 +3,57 @@ import { getCanvas, waitForAppWebSocket, waitForBoardReady, waitForWS } from './
 import { expectOnline, openBoard } from './board-helpers.js';
 import { expectBoardPresence, openHome } from './home-helpers.js';
 
+const clientEntry = import.meta.resolve('svelte-adapter-uws/client');
+const { parseBinaryFrame, WIRE_BINARY_TAG } = await import(new URL('./runtime/wire.js', clientEntry).href);
+const { CURSOR_MOVE_INGRESS_KIND, CURSOR_MOVE_SCHEMA_VERSION } = await import(new URL('./runtime/handler/cursor-ingress.js', clientEntry).href);
+
+/**
+ * Observe outgoing cursor frames (JSON `type: "cursor"` or bound `0x03`
+ * `cursor.move:1` binary ingress frames). Reads raw IEEE-754 float64 coords
+ * without discarding non-finite values so corrupt coordinates fail assertions.
+ */
+function createOutgoingCursorTracker() {
+	const cursorIngressIds = new Set();
+	/** @type {{ x: unknown, y: unknown }[]} */
+	const cursorCoords = [];
+	/** @type {any[]} */
+	const viewportFrames = [];
+
+	function onFrameSent(payload) {
+		if (typeof payload === 'string') {
+			let msg;
+			try { msg = JSON.parse(payload); } catch { return; }
+			const messages = Array.isArray(msg?.batch) ? msg.batch : [msg];
+			for (const item of messages) {
+				if (!item || typeof item !== 'object') continue;
+				if (item.type === 'ingress-bind') {
+					if (item.kind === CURSOR_MOVE_INGRESS_KIND) cursorIngressIds.add(item.id);
+					else cursorIngressIds.delete(item.id);
+				} else if (item.type === 'cursor') {
+					cursorCoords.push({ x: item.data?.x, y: item.data?.y });
+				} else if (item.type === 'cursor-viewport') {
+					viewportFrames.push(item);
+				}
+			}
+			return;
+		}
+		if (payload instanceof Uint8Array || Buffer.isBuffer(payload)) {
+			const bytes = new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+			if (bytes.byteLength === 0 || bytes[0] !== WIRE_BINARY_TAG) return;
+			const parsed = parseBinaryFrame(bytes);
+			if (!parsed || !cursorIngressIds.has(parsed.topicId)) return;
+			if (parsed.schemaVersion !== CURSOR_MOVE_SCHEMA_VERSION || parsed.payload.byteLength !== 16) {
+				cursorCoords.push({ x: Number.NaN, y: Number.NaN });
+				return;
+			}
+			const view = new DataView(parsed.payload.buffer, parsed.payload.byteOffset, 16);
+			cursorCoords.push({ x: view.getFloat64(0, false), y: view.getFloat64(8, false) });
+		}
+	}
+
+	return { onFrameSent, cursorCoords, viewportFrames };
+}
+
 test.describe('Presence & Cursors', () => {
 	let boardUrl;
 
@@ -84,11 +135,11 @@ test.describe('Presence & Cursors', () => {
 	});
 
 	test('moving cursor sends data over WebSocket', async ({ page }) => {
-		const sentFrames = [];
+		const tracker = createOutgoingCursorTracker();
 		const wsPromise = waitForAppWebSocket(page, {
 			timeout: 15_000,
 			onOpen(ws) {
-				ws.on('framesent', (frame) => sentFrames.push(frame.payload));
+				ws.on('framesent', (frame) => tracker.onFrameSent(frame.payload));
 			}
 		});
 		await page.goto(boardUrl, { waitUntil: 'commit' });
@@ -102,9 +153,7 @@ test.describe('Presence & Cursors', () => {
 		await page.mouse.move(box.x + 200, box.y + 200);
 
 		await expect.poll(
-			() => sentFrames.some((payload) => (
-				typeof payload === 'string' && payload.includes('"type":"cursor"')
-			)),
+			() => tracker.cursorCoords.length > 0,
 			{ timeout: 5_000 }
 		).toBe(true);
 	});
@@ -115,12 +164,12 @@ test.describe('Presence & Cursors', () => {
 		const pageA = await ctxA.newPage();
 		const pageB = await ctxB.newPage();
 		try {
-			const sentFrames = [];
+			const tracker = createOutgoingCursorTracker();
 			const wsPromise = waitForAppWebSocket(pageA, {
 				timeout: 15_000,
 				onOpen(ws) {
 					ws.on('framesent', (frame) => {
-						if (typeof frame.payload === 'string') sentFrames.push(frame.payload);
+						tracker.onFrameSent(frame.payload);
 					});
 				}
 			});
@@ -171,30 +220,18 @@ test.describe('Presence & Cursors', () => {
 				await pageA.waitForTimeout(40);
 			}
 
-			// Every outgoing cursor frame must carry integer coordinates, and
-			// viewport reports must carry valid integer rects with zoom === 1.
-			await expect.poll(() => {
-				let cursorCount = 0;
-				let viewportCount = 0;
-				for (const raw of sentFrames) {
-					try {
-						const msg = JSON.parse(raw);
-						if (msg.type === 'cursor') cursorCount++;
-						if (msg.type === 'cursor-viewport') viewportCount++;
-					} catch { /* ignore non-JSON frames */ }
-				}
-				return cursorCount > 0 && viewportCount > 0;
-			}, { timeout: 10_000 }).toBe(true);
+			// Every outgoing cursor frame (JSON or binary) must carry integer coordinates,
+			// and viewport reports must carry valid integer rects with zoom === 1.
+			await expect.poll(
+				() => tracker.cursorCoords.length > 0 && tracker.viewportFrames.length > 0,
+				{ timeout: 10_000 }
+			).toBe(true);
 
-			const parsedFrames = sentFrames.flatMap((raw) => {
-				try { return [JSON.parse(raw)]; } catch { return []; }
-			});
-			const cursorFrames = parsedFrames.filter((m) => m.type === 'cursor');
-			const viewportFrames = parsedFrames.filter((m) => m.type === 'cursor-viewport');
-			expect(cursorFrames.length).toBeGreaterThan(0);
-			for (const frame of cursorFrames) {
-				expect(Number.isInteger(frame.data?.x)).toBe(true);
-				expect(Number.isInteger(frame.data?.y)).toBe(true);
+			const { cursorCoords, viewportFrames } = tracker;
+			expect(cursorCoords.length).toBeGreaterThan(0);
+			for (const coords of cursorCoords) {
+				expect(Number.isInteger(coords.x)).toBe(true);
+				expect(Number.isInteger(coords.y)).toBe(true);
 			}
 			expect(viewportFrames.length).toBeGreaterThan(0);
 			for (const frame of viewportFrames) {

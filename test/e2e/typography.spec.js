@@ -63,7 +63,7 @@ for (const width of [320, 768, 1366]) {
 		try {
 			for (const route of routes) {
 				const response = await page.goto(route)
-				expect(response.status(), route).toBe(200)
+				expect([200, 304], route).toContain(response.status())
 				const found = await headings(page.locator('h1, h2, h3'))
 				expect(found.filter((h) => h.level === 'H1').length, `${route} page title`).toBe(1)
 				for (const heading of found) {

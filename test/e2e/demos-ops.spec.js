@@ -191,8 +191,28 @@ test.describe('/demos/ops', () => {
 	// that the rest existed. A Copy button answers that only if it copies:
 	// asserting the button is VISIBLE, which is all the suite did before,
 	// would survive a control wired to nothing at all.
-	test('the admin one-liner is actually copyable, not merely offered', async ({ page, context }) => {
-		await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+	test('the admin one-liner is actually copyable, not merely offered', async ({ page, context, browserName }) => {
+		if (browserName === 'chromium') {
+			await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+		} else {
+			// clipboard-read / clipboard-write permission names exist only in
+			// Chromium. Wrap the browser's own navigator.clipboard.writeText
+			// without fabricating a missing clipboard or swallowing rejections.
+			await page.addInitScript(() => {
+				window.__copiedText = null
+				const clipboard = navigator.clipboard
+				if (!clipboard || typeof clipboard.writeText !== 'function') return
+				const original = clipboard.writeText.bind(clipboard)
+				Object.defineProperty(clipboard, 'writeText', {
+					configurable: true,
+					value: async (text) => {
+						const result = await original(text)
+						window.__copiedText = String(text)
+						return result
+					}
+				})
+			})
+		}
 		await openOps(page)
 
 		await page.getByTestId('ops-curl-copy').click()
@@ -202,7 +222,9 @@ test.describe('/demos/ops', () => {
 		// ...and this is the part the old pin never checked. What lands on the
 		// clipboard must be exactly what the card displays, or the control
 		// hands over a command the page never showed.
-		const clipboard = await page.evaluate(() => navigator.clipboard.readText())
+		const clipboard = browserName === 'chromium'
+			? await page.evaluate(() => navigator.clipboard.readText())
+			: await page.evaluate(() => window.__copiedText ?? '')
 		const shown = (await page.getByTestId('ops-curl').textContent())?.trim()
 		expect(clipboard.trim()).toBe(shown)
 		expect(clipboard).toContain('Authorization: Bearer $ADMIN_TOKEN')

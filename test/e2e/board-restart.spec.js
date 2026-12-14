@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
+import { startLoopbackTlsProxy } from '../../scripts/e2e-loopback-tls.mjs'
 import { assertSafeE2ETarget } from '../../scripts/test-target.mjs'
 import { boardNotes, createFreshBoard, createNoteAt, editNote, expectOnline, moveBoardCursor, openBoard, overlayHasInk } from './board-helpers.js'
 import { isAppWebSocket } from './helpers.js'
@@ -9,7 +10,7 @@ import { isAppWebSocket } from './helpers.js'
 async function localReplica(baseURL) {
 	const origin = assertSafeE2ETarget(baseURL, { ALLOW_REMOTE_E2E: '0' })
 	const suffix = /^srd-test-redis-([0-9]+-[0-9]+)$/.exec(process.env.TEST_REDIS_CONTAINER ?? '')?.[1]
-	if (process.env.LOCAL_E2E !== '1' || origin.protocol !== 'http:' ||
+	if (process.env.LOCAL_E2E !== '1' || (origin.protocol !== 'http:' && origin.protocol !== 'https:') ||
 		!suffix || process.env.TEST_POSTGRES_CONTAINER !== 'srd-test-postgres-' + suffix) {
 		throw new Error('Run the board restart test through the local E2E provisioner')
 	}
@@ -26,7 +27,9 @@ async function localReplica(baseURL) {
 	const closed = once(listener, 'close')
 	listener.close()
 	await closed
-	const replicaOrigin = 'http://127.0.0.1:' + port
+	const plainOrigin = 'http://127.0.0.1:' + port
+	const tlsProxy = origin.protocol === 'https:' ? await startLoopbackTlsProxy(port) : null
+	const replicaOrigin = tlsProxy ? tlsProxy.origin : plainOrigin
 	const entry = 'build-runs/srd-build-' + suffix + '/index.js'
 	/** @type {import('node:child_process').ChildProcess | undefined} */
 	let child
@@ -43,8 +46,13 @@ async function localReplica(baseURL) {
 			clearTimeout(deadline)
 		}
 	}
+	async function close() {
+		await stop()
+		if (tlsProxy) await tlsProxy.close()
+	}
 	return {
 		origin: replicaOrigin,
+		tls: Boolean(tlsProxy),
 		async start() {
 			if (child && child.exitCode === null && child.signalCode === null) {
 				throw new Error('Local board replica is already running')
@@ -76,7 +84,7 @@ async function localReplica(baseURL) {
 					if (stopped) throw new Error('Local board replica exited before readiness')
 					if (!loaded) return false
 					try {
-						const response = await fetch(replicaOrigin + '/healthz', { signal: AbortSignal.timeout(2000) })
+						const response = await fetch(plainOrigin + '/healthz', { signal: AbortSignal.timeout(2000) })
 						return response.ok && (await response.json()).status === 'ok'
 					} catch {
 						return false
@@ -87,7 +95,8 @@ async function localReplica(baseURL) {
 				throw err
 			}
 		},
-		stop
+		stop,
+		close
 	}
 }
 
@@ -95,7 +104,10 @@ test('a board reconnects to a restarted server and catches edits made on the sur
 	test.skip(process.env.LOCAL_E2E !== '1', 'requires provisioned local production build and isolated stores')
 	test.setTimeout(150_000)
 	const replica = await localReplica(baseURL)
-	const peer = await browser.newContext({ baseURL: replica.origin })
+	const peer = await browser.newContext({
+		baseURL: replica.origin,
+		...(replica.tls ? { ignoreHTTPSErrors: true } : {})
+	})
 	try {
 		await replica.start()
 		const path = await createFreshBoard(a, 'Restart ' + Date.now())
@@ -135,6 +147,6 @@ test('a board reconnects to a restarted server and catches edits made on the sur
 		const report = JSON.stringify({ recoveredMs, socketsOpenedDuringRestart: connections - priorConnections, sameDocument: true })
 		await testInfo.attach('board-restart.json', { body: report, contentType: 'application/json' })
 	} finally {
-		try { await peer.close() } finally { await replica.stop() }
+		try { await peer.close() } finally { await replica.close() }
 	}
 })

@@ -100,7 +100,8 @@ test.describe('/demos/counter-resume', () => {
 		await expect.poll(() => counterValue(page), { timeout: 8_000 }).toBeGreaterThan(low)
 	})
 
-	test('offline freezes the counter, then reconnect catches up and marks the filled gap', async ({ page, context }) => {
+	test('offline freezes the counter, then reconnect catches up and marks the filled gap', async ({ page, context, browserName }) => {
+		test.skip(browserName === 'webkit', 'Playwright WebKit context.setOffline(true) does not sever an already-open WebSocket')
 		test.setTimeout(60_000)
 		await open(page)
 		await expect.poll(() => counterValue(page), { timeout: 10_000 }).toBeGreaterThan(1)

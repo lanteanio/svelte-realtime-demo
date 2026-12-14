@@ -69,3 +69,43 @@ test('safe projects exclude all cluster files and diagnostic probes', () => {
 			/^cluster-.*probe\.spec\.js$/.test(name)), [], project)
 	}
 })
+
+test('E2E_BROWSER switches main and isolated while leaving server tiers in Chromium', async () => {
+	const loadConfig = async (env) => {
+		const prev = new Map()
+		for (const [key, value] of Object.entries(env)) {
+			prev.set(key, process.env[key])
+			if (value === undefined) delete process.env[key]
+			else process.env[key] = value
+		}
+		try {
+			const mod = await import(`../../playwright.config.js?t=${Date.now()}-${Math.random()}`)
+			return mod.default
+		} finally {
+			for (const [key, value] of prev.entries()) {
+				if (value === undefined) delete process.env[key]
+				else process.env[key] = value
+			}
+		}
+	}
+
+	const firefoxCfg = await loadConfig({ E2E_BROWSER: 'firefox', E2E_OPTIONAL_PROJECT: 'cluster', BASE_URL: 'http://127.0.0.1:4301' })
+	const byName = (cfg) => Object.fromEntries((cfg.projects ?? []).map((p) => [p.name, p.use]))
+	assert.equal(byName(firefoxCfg).main.browserName, 'firefox')
+	assert.equal(byName(firefoxCfg).main.launchOptions?.firefoxUserPrefs?.['media.volume_scale'], '0.0')
+	assert.equal(byName(firefoxCfg).isolated.browserName, 'firefox')
+	assert.equal(byName(firefoxCfg).cluster.browserName, 'chromium')
+
+	const edgeCfg = await loadConfig({ E2E_BROWSER: 'msedge', E2E_OPTIONAL_PROJECT: 'stress', BASE_URL: 'http://127.0.0.1:4301' })
+	assert.equal(byName(edgeCfg).main.browserName, 'chromium')
+	assert.equal(byName(edgeCfg).main.channel, 'msedge')
+	assert.equal(byName(edgeCfg).isolated.channel, 'msedge')
+	assert.equal(byName(edgeCfg).stress.browserName, 'chromium')
+	assert.equal(byName(edgeCfg).stress.channel, undefined)
+
+	const webkitCfg = await loadConfig({ E2E_BROWSER: 'webkit', E2E_OPTIONAL_PROJECT: 'destroyer', BASE_URL: 'https://127.0.0.1:4301' })
+	assert.equal(byName(webkitCfg).main.browserName, 'webkit')
+	assert.equal(byName(webkitCfg).main.ignoreHTTPSErrors, true)
+	assert.equal(byName(webkitCfg).isolated.browserName, 'webkit')
+	assert.equal(byName(webkitCfg).destroyer.browserName, 'chromium')
+})

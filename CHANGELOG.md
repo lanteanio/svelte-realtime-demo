@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `main` and `isolated` browser test suites now support Firefox, WebKit and Microsoft Edge via `E2E_BROWSER`, with CI smoke checks in Firefox and WebKit on every push and full nightly runs in all three browsers.
 - Checkout pauses affected buttons during a storage outage. A polite status message explains why, keeps one retry time and announces recovery without moving focus.
 - The [demo gallery](docs/gallery.md) links to examples of shared editing, orders, jobs, presence, replay and privacy.
 - The Jobs demo recovers a submission receipt after a lost response and keeps it for ten minutes.

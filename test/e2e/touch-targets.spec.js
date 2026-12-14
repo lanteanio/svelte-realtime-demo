@@ -129,7 +129,7 @@ test.describe('coarse-pointer control floor', () => {
 				// domcontentloaded back until they apply; with scripts off nothing
 				// does, so domcontentloaded can fire before they have.
 				const response = await page.goto(route, { waitUntil: 'load' })
-				expect(response?.status(), route).toBe(200)
+				expect([200, 304], route).toContain(response?.status())
 				expect(await page.evaluate(() => ({
 					theme: document.documentElement.getAttribute('data-theme'),
 					booted: Object.keys(window).some((key) => key.startsWith('__sveltekit_')),
@@ -198,7 +198,7 @@ test('controls rendered after hydration meet the touch floor and drawn sizes', a
 				await openSale(page)
 			} else {
 				const response = await page.goto(route, { waitUntil: 'load' })
-				expect(response?.status(), `${route}: document status`).toBe(200)
+				expect([200, 304], `${route}: document status`).toContain(response?.status())
 			}
 			await waitForWS(page)
 			let todoRow

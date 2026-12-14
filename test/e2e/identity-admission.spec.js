@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
+import { isLoopbackHttpsURL } from '../../scripts/e2e-browser.mjs'
 import { connect, visitor } from './visitor-sockets.js'
 import { localWorker } from './local-worker.js'
 import { callRpc } from './ws-rpc.js'
@@ -91,7 +92,7 @@ test('session capacity and the temporary identity notice follow the production R
 	}
 })
 
-test('one connected visitor keeps its session while navigating between pages', async ({ page }) => {
+test('one connected visitor keeps its session while navigating between pages', async ({ page, baseURL }) => {
 	test.skip(!process.env.LOCAL_E2E_BUILD, 'uses the local main harness production build')
 	const url = new URL(process.env.REDIS_URL)
 	expect(url.hostname).toBe('127.0.0.1')
@@ -101,7 +102,7 @@ test('one connected visitor keeps its session while navigating between pages', a
 	const sockets = []
 	page.on('websocket', socket => sockets.push(socket))
 	try {
-		worker = await localWorker({ fastRenewal: true })
+		worker = await localWorker({ fastRenewal: true, tls: isLoopbackHttpsURL(baseURL ?? '') })
 		await page.goto(worker.origin + '/demos/chat')
 		await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible()
 		const cookie = (await page.context().cookies()).find(value => value.name === 'identity')

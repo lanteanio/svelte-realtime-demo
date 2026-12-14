@@ -248,7 +248,12 @@ test.describe('/board/[slug]', () => {
 			await first.press('F2')
 			const editor = page.getByRole('textbox', { name: 'Edit note text' })
 			await expect(editor).toBeFocused()
-			await canvas.evaluate(node => node.scrollTo(node.scrollWidth, node.scrollHeight))
+			// WebKit can scroll a newly focused editor back into view on the next
+			// animation frame; re-apply the scroll until the distant note settles.
+			await expect.poll(async () => {
+				await canvas.evaluate(node => node.scrollTo(node.scrollWidth, node.scrollHeight))
+				return last.isVisible()
+			}).toBe(true)
 			await expect(last).toBeInViewport()
 			await expect(editor).toBeFocused()
 			await editor.blur()
@@ -256,7 +261,10 @@ test.describe('/board/[slug]', () => {
 			await expect(first).toHaveCount(0)
 
 			await last.focus()
-			await canvas.evaluate(node => node.scrollTo(0, 0))
+			await expect.poll(async () => {
+				await canvas.evaluate(node => node.scrollTo(0, 0))
+				return first.isVisible()
+			}).toBe(true)
 			await expect(first).toBeInViewport()
 			await expect(last).toBeFocused()
 			await last.blur()
@@ -328,9 +336,12 @@ test.describe('/board/[slug]', () => {
 			if (!box) throw new Error('note has no bounding box')
 			const x = box.x + box.width / 2
 			const y = box.y + box.height / 2
+			const before = await notePosition(note)
 			await page.mouse.move(x, y)
 			await page.mouse.down()
 			await page.mouse.move(x + 130, y + 70, { steps: 6 })
+			// WebKit applies the final pointermove transform on the next frame.
+			await expect.poll(async () => (await notePosition(note)).left).toBeGreaterThanOrEqual(before.left + 125)
 			const expected = await notePosition(note)
 			await note.dispatchEvent(eventName, { pointerId: 1 })
 			await page.mouse.up()
@@ -365,9 +376,11 @@ test.describe('/board/[slug]', () => {
 			await page.mouse.up()
 			await expect.poll(() => calls.sent).toBe(1)
 
+			const beforeSecond = await notePosition(note)
 			await page.mouse.move(x + 110, y + 60)
 			await page.mouse.down()
 			await page.mouse.move(x + 220, y + 120, { steps: 6 })
+			await expect.poll(async () => (await notePosition(note)).left).toBeGreaterThanOrEqual(beforeSecond.left + 105)
 			const expected = await notePosition(note)
 			await page.mouse.up()
 			await client.query('ROLLBACK')
