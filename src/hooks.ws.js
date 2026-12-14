@@ -301,8 +301,10 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 export async function init({ platform }) {
 	wireDrainSignals()
 	disposedAfterDrain = false
-	process.off('sveltekit:shutdown', disposeAfterDrain)
-	process.on('sveltekit:shutdown', disposeAfterDrain)
+	if (!import.meta.env?.DEV) {
+		process.off('sveltekit:shutdown', disposeAfterDrain)
+		process.on('sveltekit:shutdown', disposeAfterDrain)
+	}
 	// A jobs schema difference leaves only the jobs demo unavailable; it never
 	// rejects boot.
 	await activateTaskInfrastructure()
@@ -448,8 +450,6 @@ async function disposeAfterDrain() {
 	process.off('sveltekit:shutdown', disposeAfterDrain)
 	if (disposedAfterDrain) return
 	disposedAfterDrain = true
-	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
-	destroyTaskInfrastructure()
 	sessionRenewal.stop()
 	documents.stop()
 	setTenantScopeTracker(null)
@@ -471,13 +471,19 @@ async function disposeAfterDrain() {
  * Teardown one-shot (pre-drain phase).
  *
  * Fires once per worker before the listen socket closes and before
- * existing connections are kicked. Keeps per-socket coordinators alive until
- * `sveltekit:shutdown` so WS 1001 close hooks and draining HTTP requests can
- * finish cleanly.
+ * existing connections are kicked. Stops background work and task pollers
+ * immediately (before `db.js` closes the PostgreSQL pool on
+ * `sveltekit:shutdown`), while keeping per-socket coordinators alive until
+ * `sveltekit:shutdown` in production so WS 1001 close hooks and draining HTTP
+ * requests finish cleanly. In Vite dev / direct shutdown calls without a
+ * production shutdown reason, disposes coordinators immediately to avoid
+ * leaking timers or listeners across HMR reloads.
  *
  * - `realtimeConfig.shutdown(ctx)` - refuses new RPC and cron work with
  *   UNAVAILABLE and waits up to 5s for the work in flight, before the
  *   stores that work may still use are closed.
+ * - `destroyTaskInfrastructure()` - drops task/idempotency timers before
+ *   draining and before `db.js`'s `sveltekit:shutdown` closes the PG pool.
  * - `leader.stop()` - best-effort releases the Redis lease via
  *   compare-and-delete so a sibling worker can take over within
  *   `renewMs` (10s) instead of waiting for the full `leaseMs` (30s).
@@ -485,11 +491,16 @@ async function disposeAfterDrain() {
 export async function shutdown(ctx) {
 	markDraining()
 	await awaitBestEffort('realtime drain', () => realtimeConfig.shutdown(ctx))
+	// Drop task/idempotency timers before draining and before db.js closes PG.
+	destroyTaskInfrastructure()
 	stopChatRoomRenewal()
 	stopChatRoomRenewal = () => {}
 	stopPressureTicker()
 	stopPressureTicker = () => {}
 	await Promise.allSettled([leader.stop()])
+	if (import.meta.env?.DEV || !ctx?.reason) {
+		await disposeAfterDrain()
+	}
 }
 
 /**
