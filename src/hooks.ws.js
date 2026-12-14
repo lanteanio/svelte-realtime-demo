@@ -300,6 +300,9 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
  */
 export async function init({ platform }) {
 	wireDrainSignals()
+	disposedAfterDrain = false
+	process.off('sveltekit:shutdown', disposeAfterDrain)
+	process.on('sveltekit:shutdown', disposeAfterDrain)
 	// A jobs schema difference leaves only the jobs demo unavailable; it never
 	// rejects boot.
 	await activateTaskInfrastructure()
@@ -432,12 +435,45 @@ export async function init({ platform }) {
 	stopPressureTicker = armPressureTicker(pressurePlatform)
 }
 
+let disposedAfterDrain = false
+
 /**
- * Teardown one-shot.
+ * Post-drain coordinator teardown, registered on `sveltekit:shutdown` in
+ * `init()`. Runs AFTER WS 1001 close hooks and HTTP request drain complete so
+ * `presence.hooks.close`, `cursor.hooks.close`, `registry.hooks.close`,
+ * `galleryPresence.close`, `documents.close`, and `tenantScopeTracker.close`
+ * still see live coordinators during disconnect.
+ */
+async function disposeAfterDrain() {
+	process.off('sveltekit:shutdown', disposeAfterDrain)
+	if (disposedAfterDrain) return
+	disposedAfterDrain = true
+	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
+	destroyTaskInfrastructure()
+	sessionRenewal.stop()
+	documents.stop()
+	setTenantScopeTracker(null)
+	await Promise.allSettled([
+		tenantScopeTracker.stop(),
+		sessionRevocation.stop(),
+		galleryPresence.stop(),
+		aggregateGenerations.destroy(),
+		presence.destroy(),
+		cursor.destroy(),
+		registry.destroy(),
+		bus.deactivate(),
+		destroyRedisCoordinators(),
+		stopLocalHealthServer()
+	])
+}
+
+/**
+ * Teardown one-shot (pre-drain phase).
  *
  * Fires once per worker before the listen socket closes and before
- * existing connections are kicked. Best-effort: throws are logged
- * and swallowed by the adapter, so cleanup is safe to attempt.
+ * existing connections are kicked. Keeps per-socket coordinators alive until
+ * `sveltekit:shutdown` so WS 1001 close hooks and draining HTTP requests can
+ * finish cleanly.
  *
  * - `realtimeConfig.shutdown(ctx)` - refuses new RPC and cron work with
  *   UNAVAILABLE and waits up to 5s for the work in flight, before the
@@ -445,33 +481,15 @@ export async function init({ platform }) {
  * - `leader.stop()` - best-effort releases the Redis lease via
  *   compare-and-delete so a sibling worker can take over within
  *   `renewMs` (10s) instead of waiting for the full `leaseMs` (30s).
- * - `registry.destroy()` - stops the connection registry's
- *   heartbeat timer and Redis subscriber so the worker can exit
- *   cleanly.
  */
 export async function shutdown(ctx) {
 	markDraining()
 	await awaitBestEffort('realtime drain', () => realtimeConfig.shutdown(ctx))
-	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
-	destroyTaskInfrastructure()
-	sessionRenewal.stop()
-	documents.stop()
 	stopChatRoomRenewal()
 	stopChatRoomRenewal = () => {}
 	stopPressureTicker()
 	stopPressureTicker = () => {}
-	setTenantScopeTracker(null)
-	await Promise.allSettled([
-		tenantScopeTracker.stop(),
-		sessionRevocation.stop(),
-		leader.stop(),
-		galleryPresence.stop(),
-		aggregateGenerations.destroy(),
-		presence.destroy(),
-		registry.destroy(),
-		destroyRedisCoordinators(),
-		stopLocalHealthServer()
-	])
+	await Promise.allSettled([leader.stop()])
 }
 
 /**
