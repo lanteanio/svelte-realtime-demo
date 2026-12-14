@@ -58,10 +58,11 @@
 	})
 
 	// --- Inbox: incoming pushes waiting for the user to ack ---
-	// Server push timeout is 8s (notifications.js PUSH_TIMEOUT_MS); auto-expire
-	// unanswered cards shortly after so timed-out cards do not leave dead buttons.
+	// Server push timeout is 8s (notifications.js PUSH_TIMEOUT_MS); mark
+	// unanswered cards expired shortly after so timed-out cards keep showing
+	// in the inbox while disabling the stale "Got it" ack button.
 	const CARD_EXPIRY_MS = 8500
-	/** @type {{ id: string, fromUserName: string, fromUserColor: string, text: string, sentAt: number, resolve: (v: any) => void, timer: ReturnType<typeof setTimeout> }[]} */
+	/** @type {{ id: string, fromUserName: string, fromUserColor: string, text: string, sentAt: number, expired: boolean, resolve: (v: any) => void, timer: ReturnType<typeof setTimeout> }[]} */
 	let incoming = $state([])
 
 	let unregisterPush = null
@@ -69,7 +70,7 @@
 		unregisterPush = onPush('demos:notification', (data) => {
 			return new Promise((resolve) => {
 				const timer = setTimeout(() => {
-					incoming = incoming.filter((c) => c.id !== data.id)
+					incoming = incoming.map((c) => (c.id === data.id ? { ...c, expired: true } : c))
 				}, CARD_EXPIRY_MS)
 				const card = {
 					id: data.id,
@@ -77,6 +78,7 @@
 					fromUserColor: data.fromUserColor,
 					text: data.text,
 					sentAt: data.sentAt,
+					expired: false,
 					resolve,
 					timer
 				}
@@ -93,7 +95,7 @@
 		const card = incoming.find((c) => c.id === cardId)
 		if (!card) return
 		clearTimeout(card.timer)
-		card.resolve({ ack })
+		if (!card.expired) card.resolve({ ack })
 		incoming = incoming.filter((c) => c.id !== cardId)
 	}
 
@@ -129,6 +131,7 @@
 		const delay = scheduleSec
 		busy = true
 		busyStart = Date.now()
+		nowMs = busyStart
 		pendingReplyFrom = delay === 0 ? recipient.name : ''
 		text = ''
 		outcome = null
@@ -168,8 +171,8 @@
 	// --- Live "fires in Ns" countdown for scheduled entries ---
 	let nowMs = $state(Date.now())
 	const clockIntervalMs = $derived(
-		scheduledList.length > 0 ? 250 :
-		activityList.length > 0 ? 1000 :
+		scheduledList.length > 0 || pendingReplyFrom ? 250 :
+		activityList.length > 0 || incoming.length > 0 ? 1000 :
 		0
 	)
 	$effect(() => {
@@ -272,8 +275,11 @@
 								</div>
 								<div class="text-sm" data-testid="inbox-card-text">{card.text}</div>
 							</div>
-							<div class="flex gap-2">
-								<button class="btn btn-sm btn-success" onclick={() => ackIncoming(card.id, 'ok')} data-testid="inbox-ack-ok">
+							<div class="flex gap-2 items-center">
+								{#if card.expired}
+									<span class="badge badge-warning badge-sm" data-testid="inbox-card-expired">Expired</span>
+								{/if}
+								<button class="btn btn-sm btn-success" disabled={card.expired} onclick={() => ackIncoming(card.id, 'ok')} data-testid="inbox-ack-ok">
 									Got it
 								</button>
 								<button class="btn btn-sm btn-ghost" onclick={() => ackIncoming(card.id, 'dismiss')} data-testid="inbox-ack-dismiss">

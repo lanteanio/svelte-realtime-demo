@@ -59,9 +59,6 @@
 			if (s?.running) {
 				seedInput = String(s.seed)
 				dropRate = s.dropRate
-				if (s.runId) {
-					activeRun = { runId: s.runId, seed: s.seed, dropRate: s.dropRate }
-				}
 			}
 		} catch (err) {
 			actionError = `Could not read chaos state: ${err?.message ?? err}`

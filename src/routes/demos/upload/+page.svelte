@@ -104,7 +104,7 @@
 			maxFiles = s?.maxFiles ?? maxFiles
 			idempotencyEnabled = Boolean(s?.idempotencyEnabled)
 		} catch (err) {
-			lastError = err?.message ? `Could not load upload limits: ${err.message}` : ''
+			lastError = `Could not load upload limits: ${err?.message || String(err)}`
 		}
 	})
 

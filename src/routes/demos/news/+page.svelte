@@ -92,6 +92,7 @@
 		speedVal = Number(e.target.value)
 		try {
 			await setSpeed(speedVal)
+			publishError = ''
 		} catch (err) {
 			publishError = err?.message ?? String(err)
 		}

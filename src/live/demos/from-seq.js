@@ -50,6 +50,8 @@ const NEXT_SEQ_KEY = 'demos:fromseq:next'
 const DURABLE_KEY = 'demos:fromseq:durable'
 const FAST_NEXT_SEQ_KEY = 'demos:fromseq:fast:next'
 const FAST_DURABLE_KEY = 'demos:fromseq:fast:durable'
+const BOOT_WARMUP_TICKS = 2
+let bootWarmed = false
 
 async function getNextSeq(key = NEXT_SEQ_KEY) {
 	const v = await redis.redis.get(key)
@@ -108,7 +110,13 @@ export const myFromSeqState = live(async () => ({
  * has its own replay cursor, separate from the number on the row.
  */
 export const tickEvents = live.cron('* * * * * *', TOPICS.demoFromSeqEvents, async (ctx) => {
-	if (!fromSeqFirehose.observed(ctx)) return
+	if (!fromSeqFirehose.observed(ctx)) {
+		if (bootWarmed) return
+		if ((await getNextSeq()) >= BOOT_WARMUP_TICKS) {
+			bootWarmed = true
+			return
+		}
+	}
 	const now = Date.now()
 	const topic = TOPICS.demoFromSeqEvents
 	await publishTick(redis.redis, NEXT_SEQ_KEY, DURABLE_KEY, 'evt-', now, STORE_RETAIN, PHRASES, async entry => {
