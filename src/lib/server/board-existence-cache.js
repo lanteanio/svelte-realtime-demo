@@ -18,6 +18,15 @@ export function createBoardExistenceCache(lookup, { ttlMs = DEFAULT_TTL_MS, maxE
 	const cache = new Map()
 	/** @type {Map<string, Promise<boolean>>} */
 	const inFlight = new Map()
+	/** @type {Map<string, number>} */
+	const versions = new Map()
+
+	function bumpVersion(boardId) {
+		const next = (versions.get(boardId) ?? 0) + 1
+		if (versions.size >= maxEntries * 2) versions.clear()
+		versions.set(boardId, next)
+		return next
+	}
 
 	function setEntry(boardId, exists) {
 		if (cache.has(boardId)) cache.delete(boardId)
@@ -38,10 +47,11 @@ export function createBoardExistenceCache(lookup, { ttlMs = DEFAULT_TTL_MS, maxE
 			const pending = inFlight.get(boardId)
 			if (pending) return pending
 
+			const version = versions.get(boardId) ?? 0
 			const promise = Promise.resolve(lookup(boardId))
 				.then((row) => {
 					const found = Boolean(row)
-					setEntry(boardId, found)
+					if ((versions.get(boardId) ?? 0) === version) setEntry(boardId, found)
 					return found
 				})
 				.finally(() => {
@@ -52,15 +62,18 @@ export function createBoardExistenceCache(lookup, { ttlMs = DEFAULT_TTL_MS, maxE
 		},
 		/** @param {string} boardId */
 		invalidate(boardId) {
+			bumpVersion(boardId)
 			cache.delete(boardId)
 		},
 		/** @param {string} boardId @param {boolean} exists */
 		prime(boardId, exists) {
+			bumpVersion(boardId)
 			setEntry(boardId, Boolean(exists))
 		},
 		clear() {
 			cache.clear()
 			inFlight.clear()
+			versions.clear()
 		}
 	}
 }

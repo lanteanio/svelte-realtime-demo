@@ -34,8 +34,9 @@ test('isAuthorizedAdminBearer rejects empty or unset ADMIN_TOKEN and matches exa
 		headers: value === undefined ? {} : { authorization: value }
 	})
 
-	// Critical regression guard: empty ADMIN_TOKEN must never accept "Bearer "
+	// Critical regression guard: empty or whitespace-only ADMIN_TOKEN must never accept "Bearer "
 	assert.equal(isAuthorizedAdminBearer(reqAuth('Bearer '), ''), false)
+	assert.equal(isAuthorizedAdminBearer(reqAuth('Bearer    '), '   '), false)
 	assert.equal(isAuthorizedAdminBearer(reqAuth('Bearer '), undefined), false)
 	assert.equal(isAuthorizedAdminBearer(reqAuth(undefined), 'real-admin-secret'), false)
 	assert.equal(isAuthorizedAdminBearer(reqAuth('Bearer wrong'), 'real-admin-secret'), false)

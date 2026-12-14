@@ -34,13 +34,20 @@ const MAX_OPEN_TABLES = 64
 
 const TABLE_ID_RE = /^(?:0|[1-9]\d{0,10})$/
 
-/** @type {Map<string, number>} */
+/** @type {Map<string, Set<string>>} */
 const activeTables = new Map()
 
-function tableIdFromTopic(topic) {
+function tableScopeKey(tenantId, id) {
+	return `${tenantId ?? ''}:${id}`
+}
+
+function tableKeyFromTopic(topic) {
 	if (typeof topic !== 'string') return null
+	const tenantMatch = /^@t\/([^/]+)\//.exec(topic)
+	const tenantId = tenantMatch ? tenantMatch[1] : ''
 	const idx = topic.lastIndexOf(':')
-	return idx >= 0 ? topic.slice(idx + 1) : null
+	if (idx < 0) return null
+	return `${tenantId}:${topic.slice(idx + 1)}`
 }
 
 function validTableId(id) {
@@ -71,21 +78,32 @@ export const lobby = live.room({
 	// inference stays intact on the room's owner sub-stream. Bound new open
 	// tables so random table-id floods cannot grow the enumerable directory
 	// unboundedly.
-	guard: (_ctx, id) => {
+	guard: (ctx, id) => {
 		requireTableId(id)
-		if (!activeTables.has(id) && activeTables.size >= MAX_OPEN_TABLES) {
+		const key = tableScopeKey(ctx?.tenantId, id)
+		if (!activeTables.has(key) && activeTables.size >= MAX_OPEN_TABLES) {
 			throw new LiveError('FULL', 'Too many open lobby tables right now. Join an existing table or try again shortly.')
 		}
 	},
-	onJoin: (_ctx, id) => {
-		activeTables.set(id, (activeTables.get(id) ?? 0) + 1)
+	onJoin: (ctx, id) => {
+		if (!ctx?.ws || !ctx?.user?.id) return
+		const key = tableScopeKey(ctx.tenantId, id)
+		let members = activeTables.get(key)
+		if (!members) {
+			members = new Set()
+			activeTables.set(key, members)
+		}
+		members.add(ctx.user.id)
 	},
-	onLeave: (_ctx, topic) => {
-		const id = tableIdFromTopic(topic)
-		if (!id) return
-		const next = (activeTables.get(id) ?? 0) - 1
-		if (next <= 0) activeTables.delete(id)
-		else activeTables.set(id, next)
+	onLeave: (ctx, topic) => {
+		const key = tableKeyFromTopic(topic)
+		if (!key) return
+		const members = activeTables.get(key)
+		if (!members) return
+		const userId = ctx?.user?.id
+		if (userId) members.delete(userId)
+		else members.clear()
+		if (members.size === 0) activeTables.delete(key)
 	},
 	init: async () => [],
 	// meta is resolved once when the table opens (first subscriber) and is

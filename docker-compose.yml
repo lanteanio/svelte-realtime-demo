@@ -83,6 +83,7 @@ services:
       # for trusted internal-only scraping. Constant-time checked via
       # X-Scrape-Token on /metrics and /api/field-performance.
       METRICS_SCRAPE_TOKEN: ${METRICS_SCRAPE_TOKEN:-}
+      METRICS_ALLOW_UNAUTHENTICATED: ${METRICS_ALLOW_UNAUTHENTICATED:-}
       # Optional aggregate browser performance collection. Keep unset unless
       # the operator has approved collection and the 32-day retention. Enables
       # both the endpoint and the browser collector.

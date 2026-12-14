@@ -15,7 +15,7 @@ import { tokenEquals } from 'svelte-adapter-uws-extensions/prometheus'
  * @returns {boolean}
  */
 export function isAuthorizedScrape(request, sourceEnv = process.env) {
-	const expected = sourceEnv.METRICS_SCRAPE_TOKEN
+	const expected = sourceEnv.METRICS_SCRAPE_TOKEN?.trim()
 	if (expected) {
 		const provided = request.headers.get('x-scrape-token')
 		return typeof provided === 'string' && tokenEquals(provided, expected)
@@ -28,16 +28,17 @@ export function isAuthorizedScrape(request, sourceEnv = process.env) {
 
 /**
  * Constant-time bearer-token gate for the fail-closed /__realtime/* admin plane.
- * Always rejects when `expectedToken` is empty or unset so `"Bearer "` is never
- * accepted against an empty token.
+ * Always rejects when `expectedToken` is empty, whitespace-only, or unset so
+ * `"Bearer "` is never accepted against an empty token.
  *
  * @param {Request} request
  * @param {string | undefined} expectedToken
  * @returns {boolean}
  */
 export function isAuthorizedAdminBearer(request, expectedToken) {
-	if (!expectedToken) return false
+	const trimmed = expectedToken?.trim()
+	if (!trimmed) return false
 	const provided = request.headers.get('authorization')
 	if (typeof provided !== 'string') return false
-	return tokenEquals(provided, `Bearer ${expectedToken}`)
+	return tokenEquals(provided, `Bearer ${trimmed}`)
 }

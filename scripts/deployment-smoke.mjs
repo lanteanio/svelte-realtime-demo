@@ -37,6 +37,8 @@ async function fetchWithin(path) {
 if (!skipReadiness) {
 	const health = await fetchWithin('/healthz')
 	if (health.status !== 200) throw new Error(`/healthz returned ${health.status}`)
+	const ready = await fetchWithin('/readyz')
+	if (ready.status !== 200) throw new Error(`/readyz returned ${ready.status}`)
 }
 
 const page = await fetchWithin('/')

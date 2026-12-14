@@ -1,6 +1,9 @@
-import { createHash } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/g
+// Ephemeral per-process key so repeated refusals from the same client IP stay
+// correlatable within logs while preventing offline reversal of the IPv4 space.
+const IP_HMAC_KEY = randomBytes(32)
 
 /**
  * Format an untrusted header or URL field for single-line structured logs so
@@ -28,7 +31,7 @@ export function sanitizeLogValue(value, maxLen = 200) {
  */
 export function redactClientIp(ip) {
 	if (typeof ip !== 'string' || !ip.trim()) return '(unknown)'
-	return 'ip:' + createHash('sha256').update(ip.trim()).digest('hex').slice(0, 12)
+	return 'ip:' + createHmac('sha256', IP_HMAC_KEY).update(ip.trim()).digest('hex').slice(0, 12)
 }
 
 /**

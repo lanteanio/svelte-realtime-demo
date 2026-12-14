@@ -1,17 +1,30 @@
 import http from 'node:http'
 import https from 'node:https'
+import { existsSync, readdirSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 const port = Number.parseInt(process.env.PORT ?? '443', 10)
 const origin = new URL(process.env.ORIGIN ?? `https://127.0.0.1:${port}`)
 const socketPath = process.env.LOCAL_HEALTH_SOCKET
 
-// Prefer the container-local Unix socket. With host networking and
-// SO_REUSEPORT, 127.0.0.1:443 could otherwise be answered by a healthy sibling
-// and falsely certify this container. The HTTPS branch remains a useful
-// fallback for running the script outside the production image.
-const request = socketPath
-	? http.request({ socketPath, path: '/readyz', method: 'GET', timeout: 3_000 })
-	: https.request({
+function probeSocket(target) {
+	return new Promise((resolve) => {
+		const request = http.request({ socketPath: target, path: '/readyz', method: 'GET', timeout: 3_000 })
+		request.once('response', (response) => {
+			response.resume()
+			resolve({ ok: response.statusCode === 200, statusCode: response.statusCode, target })
+		})
+		request.once('timeout', () => request.destroy(new Error('health probe timed out')))
+		request.once('error', (error) => {
+			resolve({ ok: false, error, target })
+		})
+		request.end()
+	})
+}
+
+function probeHttps() {
+	return new Promise((resolve) => {
+		const request = https.request({
 			host: '127.0.0.1',
 			port,
 			path: '/readyz',
@@ -20,14 +33,62 @@ const request = socketPath
 			rejectUnauthorized: false,
 			timeout: 3_000
 		})
+		request.once('response', (response) => {
+			response.resume()
+			resolve({ ok: response.statusCode === 200, statusCode: response.statusCode, target: origin.href })
+		})
+		request.once('timeout', () => request.destroy(new Error('health probe timed out')))
+		request.once('error', (error) => {
+			resolve({ ok: false, error, target: origin.href })
+		})
+		request.end()
+	})
+}
 
-request.once('response', (response) => {
-	response.resume()
-	process.exitCode = response.statusCode === 200 ? 0 : 1
-})
-request.once('timeout', () => request.destroy(new Error('health probe timed out')))
-request.once('error', (error) => {
-	console.error(`[healthcheck] ${error.message}`)
-	process.exitCode = 1
-})
-request.end()
+// Prefer container-local Unix sockets. In single-process mode the main thread
+// binds `socketPath`; in worker-thread cluster mode each worker binds
+// `<socketPath>.w<threadId>` so workers never clobber each other.
+async function main() {
+	if (!socketPath) {
+		const result = await probeHttps()
+		if (!result.ok) {
+			if (result.error) console.error(`[healthcheck] ${result.error.message}`)
+			process.exitCode = 1
+		}
+		return
+	}
+
+	/** @type {string[]} */
+	let targets = []
+	if (existsSync(socketPath)) {
+		targets = [socketPath]
+	} else {
+		const dir = dirname(socketPath)
+		const prefix = basename(socketPath) + '.w'
+		try {
+			targets = readdirSync(dir)
+				.filter((name) => name.startsWith(prefix))
+				.sort()
+				.map((name) => join(dir, name))
+		} catch {
+			targets = []
+		}
+	}
+
+	if (targets.length === 0) {
+		console.error(`[healthcheck] no health socket found at ${socketPath}`)
+		process.exitCode = 1
+		return
+	}
+
+	const results = await Promise.all(targets.map(probeSocket))
+	const liveResults = results.filter((r) => !(r.error && (r.error.code === 'ENOENT' || r.error.code === 'ECONNREFUSED')))
+	if (liveResults.length === 0 || liveResults.some((r) => !r.ok)) {
+		for (const r of results) {
+			if (!r.ok && r.error) console.error(`[healthcheck] ${r.target}: ${r.error.message}`)
+		}
+		process.exitCode = 1
+	}
+}
+
+await main()

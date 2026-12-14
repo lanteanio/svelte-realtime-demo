@@ -82,3 +82,27 @@ test('lobby topic function stays plain so replay pattern inference succeeds on p
 	})
 	assert.equal(mod.lobby.topic({}, probe), 'demos:lobbies:__probe__')
 })
+
+test('lobby active table tracking is idempotent across multi-tab joins and cleans up on identity leave', async () => {
+	const mod = await lobbiesModule()
+	const ws1 = {}
+	const ws2 = {}
+	const ctxA1 = { ws: ws1, tenantId: null, user: { id: 'user-a', name: 'A', color: '#111' } }
+	const ctxA2 = { ws: ws2, tenantId: null, user: { id: 'user-a', name: 'A', color: '#111' } }
+
+	// Fill 64 distinct tables with multi-tab joins from the same visitor, then leave once per identity.
+	for (let i = 1; i <= 64; i++) {
+		const id = String(i)
+		mod.lobby.guard(ctxA1, id)
+		mod.lobby.onJoin(ctxA1, id)
+		mod.lobby.onJoin(ctxA2, id)
+	}
+	// Table 65 is rejected while 64 tables are genuinely open.
+	assert.throws(() => mod.lobby.guard(ctxA1, '65'), { code: 'FULL' })
+	// Existing open table 1 still admits joins.
+	assert.doesNotThrow(() => mod.lobby.guard(ctxA2, '1'))
+
+	// Single onLeave per identity (matching room.js) clears table 1 cleanly so table 65 can open.
+	mod.lobby.onLeave(ctxA1, 'demos:lobbies:1')
+	assert.doesNotThrow(() => mod.lobby.guard(ctxA1, '65'))
+})

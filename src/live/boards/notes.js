@@ -573,6 +573,7 @@ export const undoNoteDeletion = live(async (ctx, boardId, token) => {
 		if (!restored) throw new LiveError('CONFLICT', 'Undo expired, was already used, or the note already exists')
 		afterCommit(() => {
 			_deleteCachedNote(boardId, restored.note_id)
+			_clearMissingNote(boardId, restored.note_id)
 			boardNoteSnapshots.invalidate(boardId)
 			return publishNoteWindow(ctx, boardId, restored, 'created', restored)
 		})
