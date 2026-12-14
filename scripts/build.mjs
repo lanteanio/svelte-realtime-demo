@@ -1,5 +1,7 @@
+import { join } from 'node:path'
 import { BUILD_LOCK, withBuildLock } from './build-lock.mjs'
 import { buildOutDir, versionHashMismatch } from './build-output.mjs'
+import { stripServerSourcemaps } from './strip-server-sourcemaps.mjs'
 import { viteBuild } from './vite-build.mjs'
 
 // One build at a time in this checkout. Every build goes through this script,
@@ -13,7 +15,9 @@ import { viteBuild } from './vite-build.mjs'
 process.exitCode = await withBuildLock(BUILD_LOCK, async () => {
 	const code = await viteBuild()
 	if (code !== 0) return code
-	const problem = versionHashMismatch(buildOutDir())
+	const outDir = buildOutDir()
+	stripServerSourcemaps(join(outDir, 'server'))
+	const problem = versionHashMismatch(outDir)
 	if (problem === null) return 0
 	console.error(`build check failed: ${problem}`)
 	return 1

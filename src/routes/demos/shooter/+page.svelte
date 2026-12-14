@@ -62,8 +62,8 @@
 	}
 
 	// --- One-shot visuals: muzzle flash lines and hit sparks ---
-	let flashes = $state([])
-	let sparks = $state([])
+	let flashes = $state.raw([])
+	let sparks = $state.raw([])
 	let fxId = 0
 
 	function addFlash(angle) {
@@ -90,7 +90,7 @@
 	// that feels dead gets clicked again. The ring says "click received, send
 	// queued" at the click point the moment it happens; the flash still says
 	// "sent" when the send leaves.
-	let clickRings = $state([])
+	let clickRings = $state.raw([])
 
 	function addClickRing(x, y) {
 		const id = ++fxId

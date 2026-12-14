@@ -47,7 +47,13 @@
 				biasEditor = v?.changedBy ?? ''
 			})
 		]
-		return () => { for (const off of offs) off() }
+		return () => {
+			for (const off of offs) off()
+			if (speedSendTimer) {
+				clearTimeout(speedSendTimer)
+				speedSendTimer = null
+			}
+		}
 	})
 
 	onMount(async () => {

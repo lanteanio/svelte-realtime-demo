@@ -41,11 +41,16 @@ const RETRY_MAX_MS = 5_000
  * }} options
  */
 export function createFirehoseInterest({ createAggregator, breaker, onError = report, now = Date.now }) {
-	/** @type {Map<string, Map<string, number>>} */
+	/** @type {Map<string, { topics: Map<string, number>, graceMs: number, lastLocalSeen: number }>} */
 	const firehoses = new Map()
 	const aggregator = createAggregator(() => {
+		const t = now()
 		const subjects = []
-		for (const [name, topics] of firehoses) subjects.push({ topic: name, count: total(topics) })
+		for (const [name, entry] of firehoses) {
+			const direct = total(entry.topics)
+			const count = direct > 0 ? direct : (entry.graceMs > 0 && t - entry.lastLocalSeen < entry.graceMs ? 1 : 0)
+			subjects.push({ topic: name, count })
+		}
 		return subjects
 	})
 	/** @type {Promise<void> | null} */
@@ -108,8 +113,13 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 	}
 
 	function observersHere() {
+		const t = now()
 		let sum = 0
-		for (const topics of firehoses.values()) sum += total(topics)
+		for (const entry of firehoses.values()) {
+			const direct = total(entry.topics)
+			if (direct > 0) sum += direct
+			else if (entry.graceMs > 0 && t - entry.lastLocalSeen < entry.graceMs) sum += 1
+		}
 		return sum
 	}
 
@@ -137,17 +147,23 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 		/**
 		 * Lifecycle hooks and a gate for one firehose. Pass the hooks to the
 		 * options of every stream, aggregate or derived output it feeds.
+		 * Optional `graceMs` keeps a firehose active across temporary client
+		 * disconnects/pauses (e.g. simulate-offline and pause/resume demos)
+		 * before idling to zero Redis writes.
 		 * @param {string} name
+		 * @param {{ graceMs?: number }} [options]
 		 */
-		firehose(name) {
+		firehose(name, { graceMs = 0 } = {}) {
 			if (firehoses.has(name)) throw new Error(`firehose interest: ${name} is already registered`)
 			/** @type {Map<string, number>} */
 			const topics = new Map()
-			firehoses.set(name, topics)
+			const entry = { topics, graceMs, lastLocalSeen: -Infinity }
+			firehoses.set(name, entry)
 			return {
 				hooks: {
 					onSubscribe(ctx, topic) {
 						topics.set(topic, (topics.get(topic) ?? 0) + 1)
+						entry.lastLocalSeen = now()
 						if (ctx?.platform) lastPlatform = ctx.platform
 						if (!retryTimer) activate(ctx?.platform)
 					},
@@ -155,6 +171,7 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 						const others = Number(remaining)
 						if (others > 0) topics.set(topic, others)
 						else topics.delete(topic)
+						entry.lastLocalSeen = now()
 						if (observersHere() === 0) {
 							lastBusy = now()
 							clearRetry()
@@ -164,7 +181,7 @@ export function createFirehoseInterest({ createAggregator, breaker, onError = re
 						}
 					}
 				},
-				/** Whether anyone in the cluster watches this firehose. */
+				/** Whether anyone in the cluster watches this firehose (or did within graceMs). */
 				observed(ctx) {
 					lastBusy = now()
 					clearRetry()

@@ -16,7 +16,7 @@
 	recent feeds.
 -->
 <script>
-	import { onMount, onDestroy } from 'svelte'
+	import { onMount } from 'svelte'
 	import { recipients as globalPresence } from '$lib/gallery-streams'
 	import { retryRefusedStream } from '$lib/refusal-retry'
 	import { status as wsStatus } from 'svelte-adapter-uws/client'
@@ -66,16 +66,11 @@
 
 	// Redis owns the deadline. Elapse its remaining time on a monotonic
 	// clock so changing the visitor's wall clock cannot reopen bidding.
+	// Pause the 10 Hz clock when no active auctions or bid-request cards need
+	// sub-second countdowns (drop to 1 Hz for recent-result timestamps, 0 Hz idle).
 	let serverOffset = $state(null)
 	let tickMs = $state(performance.now())
 	const nowMs = $derived(tickMs + (serverOffset ?? (Date.now() - performance.now())))
-	let clockTimer = null
-	onMount(() => {
-		clockTimer = setInterval(() => { tickMs = performance.now() }, 100)
-	})
-	onDestroy(() => {
-		if (clockTimer) clearInterval(clockTimer)
-	})
 
 	function secondsLeft(deadlineAt) {
 		return Math.max(0, Math.ceil((deadlineAt - nowMs) / 1000))
@@ -114,6 +109,18 @@
 	 */
 	/** @type {BidCard[]} */
 	let inbox = $state([])
+
+	const clockIntervalMs = $derived(
+		activeList.length > 0 || inbox.length > 0 ? 100 :
+		recentList.length > 0 ? 1000 :
+		0
+	)
+	$effect(() => {
+		if (!clockIntervalMs) return
+		tickMs = performance.now()
+		const timer = setInterval(() => { tickMs = performance.now() }, clockIntervalMs)
+		return () => clearInterval(timer)
+	})
 
 	let unregisterPush = null
 	let pushHandlerInstalled = $state(false)

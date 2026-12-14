@@ -28,6 +28,7 @@ async function pressureTicker() {
 	const deps = {
 		TOPICS: { demoPressureTick: 'pressure' },
 		publishPlatformToEveryScope,
+		pressureFirehose: { observed: () => true },
 		leader: { isLeader: () => isLeader, instanceId: 'replica' },
 		redis: { redis: {
 			set: async (_key, value, mode, seconds) => {

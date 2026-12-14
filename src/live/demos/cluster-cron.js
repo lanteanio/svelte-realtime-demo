@@ -42,6 +42,7 @@ import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { publishToEveryScope } from '$lib/server/tenants'
 import { leader, redis } from '$lib/server/redis'
+import { clusterCronFirehose } from '$lib/server/firehoses'
 
 const TICK_CAP = 30
 
@@ -107,7 +108,7 @@ export const myClusterCronState = live(async () => {
 export const clusterTicks = live.stream(
 	TOPICS.demoClusterCronTick,
 	async () => readRecentTicks(),
-	{ merge: 'crud', key: 'id' }
+	{ merge: 'crud', key: 'id', ...clusterCronFirehose.hooks }
 )
 
 /**
@@ -127,6 +128,7 @@ export const clusterTicks = live.stream(
  * in src/hooks.ws.js init.
  */
 export const cronTick = live.cron('* * * * * *', TOPICS.demoClusterCronTick, async (ctx) => {
+	if (!clusterCronFirehose.observed(ctx)) return
 	const stamp = {
 		id: crypto.randomUUID(),
 		instanceId: leader.instanceId,

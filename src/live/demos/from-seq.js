@@ -31,6 +31,7 @@ import { TOPICS } from '$lib/server/topics'
 import { redis, replay } from '$lib/server/redis'
 import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { publishTick, publishReplayRow } from '$lib/server/from-seq-store'
+import { fromSeqFirehose } from '$lib/server/firehoses'
 
 const STORE_RETAIN = 200
 const RECENT_WINDOW = 20
@@ -107,6 +108,7 @@ export const myFromSeqState = live(async () => ({
  * has its own replay cursor, separate from the number on the row.
  */
 export const tickEvents = live.cron('* * * * * *', TOPICS.demoFromSeqEvents, async (ctx) => {
+	if (!fromSeqFirehose.observed(ctx)) return
 	const now = Date.now()
 	const topic = TOPICS.demoFromSeqEvents
 	await publishTick(redis.redis, NEXT_SEQ_KEY, DURABLE_KEY, 'evt-', now, STORE_RETAIN, PHRASES, async entry => {
@@ -173,7 +175,8 @@ export const eventStream = live.stream(
 		// The flag also routes cron publishes through `replay.publish`
 		// so they pick up the wire-level seq numbers the resume cursor
 		// is expressed in.
-		replay: true
+		replay: true,
+		...fromSeqFirehose.hooks
 	}
 )
 
@@ -191,6 +194,7 @@ export const eventStreamFast = live.stream(
 		max: STORE_RETAIN,
 		delta: {
 			fromSeq: loadFastEventsFromSeq
-		}
+		},
+		...fromSeqFirehose.hooks
 	}
 )

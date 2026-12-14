@@ -24,8 +24,17 @@
 	import { myIdentity } from '$live/visitor'
 	import { isTemporaryRefusal, refusalDelay } from '$lib/refusal-retry'
 	import { browser } from '$app/env'
+	import { page } from '$app/state'
 	import { onMount } from 'svelte'
 	import { Icon, Wifi, WifiOff, Sun, Moon, User, Globe, TriangleExclamationPoint } from '@lucide/svelte'
+	import {
+		OG_IMAGE_ALT,
+		OG_IMAGE_HEIGHT,
+		OG_IMAGE_PATH,
+		OG_IMAGE_WIDTH,
+		SITE_NAME,
+		resolveRouteMeta
+	} from '$lib/route-meta'
 
 	// Lucide ships no brand icons, so the GitHub link draws the github glyph
 	// from Lucide's ISC-licensed set through its generic Icon component.
@@ -128,13 +137,23 @@
 		{ value: '#e9d5ff', name: 'purple' }
 	]
 
-	let noteColor = $state(
-		(typeof localStorage !== 'undefined' && localStorage.getItem('noteColor')) || NOTE_COLORS[0].value
-	)
+	function readStoredNoteColor() {
+		try {
+			return (typeof localStorage !== 'undefined' && localStorage.getItem('noteColor')) || NOTE_COLORS[0].value
+		} catch {
+			return NOTE_COLORS[0].value
+		}
+	}
+
+	let noteColor = $state(readStoredNoteColor())
 
 	function setNoteColor(color) {
 		noteColor = color
-		localStorage.setItem('noteColor', color)
+		try {
+			localStorage.setItem('noteColor', color)
+		} catch {
+			// Private mode: the choice still applies for this session.
+		}
 	}
 
 	// --- Theme ---
@@ -183,7 +202,45 @@
 		$status === 'disconnected' ? 'Reconnecting to live updates' :
 		'Connecting to live updates'
 	)
+	const routeMeta = $derived(resolveRouteMeta(page.url.pathname, page.data))
+	const canonicalUrl = $derived(`${page.url.origin}${routeMeta.canonicalPath}`)
+	const ogImageUrl = $derived(`${page.url.origin}${OG_IMAGE_PATH}`)
+	const jsonLd = $derived(
+		JSON.stringify({
+			'@context': 'https://schema.org',
+			'@type': 'WebPage',
+			name: routeMeta.title,
+			description: routeMeta.description,
+			url: canonicalUrl,
+			isPartOf: {
+				'@type': 'WebApplication',
+				name: SITE_NAME,
+				applicationCategory: 'DeveloperApplication',
+				operatingSystem: 'Any'
+			}
+		}).replaceAll('<', '\\u003c')
+	)
 </script>
+
+<svelte:head>
+	<title>{routeMeta.title}</title>
+	<meta name="description" content={routeMeta.description} />
+	<link rel="canonical" href={canonicalUrl} />
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content={SITE_NAME} />
+	<meta property="og:title" content={routeMeta.title} />
+	<meta property="og:description" content={routeMeta.description} />
+	<meta property="og:url" content={canonicalUrl} />
+	<meta property="og:image" content={ogImageUrl} />
+	<meta property="og:image:width" content={String(OG_IMAGE_WIDTH)} />
+	<meta property="og:image:height" content={String(OG_IMAGE_HEIGHT)} />
+	<meta property="og:image:alt" content={OG_IMAGE_ALT} />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:title" content={routeMeta.title} />
+	<meta name="twitter:description" content={routeMeta.description} />
+	<meta name="twitter:image" content={ogImageUrl} />
+	{@html `<script type="application/ld+json">${jsonLd}</script>`}
+</svelte:head>
 
 <div class="min-h-dvh flex flex-col bg-base-100">
 	<div class="navbar bg-base-100 border-b border-base-300 px-2 sm:px-4 min-h-0 h-12 shrink-0">
@@ -198,7 +255,7 @@
 		     justify-content of its own). -->
 		<div class="navbar-start gap-2 min-w-0">
 			<a href="/" aria-label="Svelte Realtime Demo" class="flex items-center gap-1.5 sm:gap-2 font-bold text-base sm:text-lg min-w-0">
-				<img src="/svelte_orange_logo_only.png" alt="svelte-realtime" width="32" height="32" />
+				<img src="/Svelte_Logo.svg" alt="svelte-realtime" width="32" height="32" />
 				<span class="hidden sm:inline truncate">Svelte Realtime Demo</span>
 				<span class="hidden min-[420px]:inline sm:hidden">Demo</span>
 			</a>

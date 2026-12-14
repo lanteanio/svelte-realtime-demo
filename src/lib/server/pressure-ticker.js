@@ -1,6 +1,7 @@
 import { TOPICS } from '$lib/server/topics'
 import { redis, leader } from '$lib/server/redis'
 import { publishPlatformToEveryScope } from '$lib/server/tenants'
+import { pressureFirehose } from '$lib/server/firehoses'
 
 const TICK_INTERVAL_MS = 500
 
@@ -109,6 +110,7 @@ export function armPressureTicker(platform) {
 	if (ticker) return stopPressureTicker
 	const generation = ++tickerGeneration
 	let lastGood = null
+	let seeded = false
 	let nextWarningAt = -Infinity
 	let inFlight = false
 
@@ -125,6 +127,7 @@ export function armPressureTicker(platform) {
 			lastGood = null
 			return
 		}
+		if (seeded && !pressureFirehose.observed({ platform })) return
 		inFlight = true
 		try {
 			let payload
@@ -141,6 +144,7 @@ export function armPressureTicker(platform) {
 			// Cache the same status that live subscribers receive, including the
 			// original measurement time when a previous reading is carried forward.
 			try { await redis.redis.set(LAST_SNAPSHOT_KEY, JSON.stringify(payload), 'EX', 30) } catch {}
+			seeded = true
 			if (generation !== tickerGeneration || !leader.isLeader()) return
 			await publishPlatformToEveryScope(platform, TOPICS.demoPressureTick, 'set', payload)
 		} catch {
@@ -149,6 +153,7 @@ export function armPressureTicker(platform) {
 			inFlight = false
 		}
 	}, TICK_INTERVAL_MS)
+	ticker.unref?.()
 	return stopPressureTicker
 }
 

@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @plugin "daisyui" {
 	themes: light --default, dark;
+	exclude: aura, breadcrumbs, calendar, carousel, chat, collapse, diff, divider, dock, drawer, fab, fieldset, filter, footer, hero, hover3d, hovergallery, indicator, kbd, list, mask, megamenu, menu, mockup, otp, radialprogress, radio, rating, stack, stat, status, steps, textrotate, timeline, validator;
 }
 
 /* Mix opaque theme colours so a muted caption inside another muted

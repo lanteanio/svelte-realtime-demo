@@ -91,7 +91,7 @@ test.describe('home + gallery', () => {
 	test('navbar identity, connection, default colors, GitHub, and theme all work', async ({ browser, page }) => {
 		await openHome(page)
 		await expect(page.locator('.navbar')).toBeVisible()
-		await expect(page.locator('.navbar img[alt="svelte-realtime"]')).toHaveAttribute('src', '/svelte_orange_logo_only.png')
+		await expect(page.locator('.navbar img[alt="svelte-realtime"]')).toHaveAttribute('src', '/Svelte_Logo.svg')
 		await expect(page.locator('.navbar a[href="/"]')).toContainText('Svelte Realtime Demo')
 		await expect(page.getByRole('button', { name: 'Connection status: Live updates connected' })).toBeVisible()
 

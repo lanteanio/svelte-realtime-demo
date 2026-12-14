@@ -133,6 +133,7 @@ test('pressure shed mutations and clear publish to public and both tenant scopes
 		TOPICS: { demoPressureTick: 'tick', demoPressureShed: 'shed', demoPressureNoise: 'noise' },
 		leader: { isLeader: () => true, instanceId: 'worker-1' },
 		loadPressureSnapshot: async () => null,
+		pressureFirehose: { hooks: {} },
 		publishToEveryScope,
 		redis: {
 			redis: {

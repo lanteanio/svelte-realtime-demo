@@ -43,6 +43,7 @@ import { TOPICS } from '$lib/server/topics'
 import { redis, leader } from '$lib/server/redis'
 import { publishToEveryScope } from '$lib/server/tenants'
 import { loadPressureSnapshot, recordGeneratedPublishes } from '$lib/server/pressure-ticker'
+import { pressureFirehose } from '$lib/server/firehoses'
 
 const SHED_MAX = 50
 const LOAD_CAP = 5000
@@ -69,7 +70,7 @@ function remainingLoadBudget(now) {
 export const pressureSnapshot = live.stream(
 	TOPICS.demoPressureTick,
 	loadPressureSnapshot,
-	{ merge: 'set' }
+	{ merge: 'set', ...pressureFirehose.hooks }
 )
 
 export const shedEvents = live.stream(

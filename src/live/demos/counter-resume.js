@@ -29,6 +29,7 @@ import { live } from 'svelte-realtime/server'
 import { TOPICS } from '$lib/server/topics'
 import { DEMO_TENANTS, publishToEveryScope } from '$lib/server/tenants'
 import { redis } from '$lib/server/redis'
+import { counterResumeFirehose } from '$lib/server/firehoses'
 
 const COUNTER_KEY = 'demos:counter-resume:counter'
 // Use the existing count key's Redis slot. Each frame carries the reset
@@ -58,6 +59,7 @@ function snapshot(reply) {
  * tenant publishes deliver the same tick to each tenant connection.
  */
 export const tick = live.cron('* * * * * *', TOPICS.demoCounterTick, async (ctx) => {
+	if (!counterResumeFirehose.observed(ctx)) return
 	const next = snapshot(await redis.redis.eval(TICK, 2, COUNTER_KEY, RESET_KEY))
 	for (const tenantId of DEMO_TENANTS) ctx.tenant(tenantId).publish(TOPICS.demoCounterTick, 'set', next)
 	return next
@@ -65,7 +67,7 @@ export const tick = live.cron('* * * * * *', TOPICS.demoCounterTick, async (ctx)
 
 export const count = live.stream(TOPICS.demoCounterTick, async () => {
 	return snapshot(await redis.redis.mget(COUNTER_KEY, RESET_KEY))
-}, { merge: 'set', replay: true })
+}, { merge: 'set', replay: true, ...counterResumeFirehose.hooks })
 
 export const reset = live(async (ctx) => {
 	const start = snapshot(await redis.redis.eval(RESET, 2, COUNTER_KEY, RESET_KEY))
