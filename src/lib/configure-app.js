@@ -36,6 +36,7 @@ let activeOptions = { ...BASE_OPTIONS }
 
 /** Merge the app defaults and prior page-local options under new options. */
 export function configureApp(options = {}) {
+	if (typeof window === 'undefined') return
 	activeOptions = {
 		...BASE_OPTIONS,
 		...activeOptions,

@@ -689,7 +689,7 @@
 					{/if}
 				</div>
 			</form>
-			<div role="status" aria-live="polite" aria-atomic="true" class="space-y-2">
+			<div role="status" aria-live="polite" aria-atomic="true" class={lastResult ? 'space-y-2' : 'sr-only'}>
 				{#if lastResult}
 					<div class="alert alert-success py-2" data-testid="list-result">
 						<span class="text-sm" data-testid="list-result-text">{lastResultLabel(lastResult)}</span>

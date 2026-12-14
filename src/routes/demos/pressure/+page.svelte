@@ -255,7 +255,7 @@
 					Simulate shed
 				</button>
 			</div>
-			<div role="status" aria-live="polite" aria-atomic="true">
+			<div role="status" aria-live="polite" aria-atomic="true" class={lastBurst && burstFresh ? '' : 'sr-only'}>
 				{#if lastBurst && burstFresh}
 					<p class="text-xs" data-testid="last-burst">
 						sent +{lastBurst.count} events at {fmtTs(lastBurst.ts)}.

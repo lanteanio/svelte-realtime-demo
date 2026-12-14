@@ -11,6 +11,7 @@ const DEFAULT_COOLDOWN_MS = 250
 const DEFAULT_BURST = 240
 const DEFAULT_REFILL_PER_SEC = 40
 const DEFAULT_MAX_TOPICS = 320
+const DEFAULT_MAX_TOPIC_LENGTH = 512
 
 /**
  * @param {{
@@ -18,6 +19,7 @@ const DEFAULT_MAX_TOPICS = 320
  *   burst?: number,
  *   refillPerSec?: number,
  *   maxTopics?: number,
+ *   maxTopicLength?: number,
  *   now?: () => number
  * }} [options]
  */
@@ -26,7 +28,8 @@ export function createSnapshotLimiter({
 	burst = DEFAULT_BURST,
 	refillPerSec = DEFAULT_REFILL_PER_SEC,
 	maxTopics = DEFAULT_MAX_TOPICS,
-	now = Date.now
+	maxTopicLength = DEFAULT_MAX_TOPIC_LENGTH,
+	now = () => performance.now()
 } = {}) {
 	/** @type {WeakMap<object, { tokens: number, lastRefill: number, topics: Map<string, number> }>} */
 	const sockets = new WeakMap()
@@ -39,8 +42,9 @@ export function createSnapshotLimiter({
 		 * @returns {boolean}
 		 */
 		allow(ws, type, topic) {
-			if (!ws || typeof ws !== 'object' || typeof topic !== 'string' || topic.length === 0) return false
+			if (!ws || typeof ws !== 'object' || typeof topic !== 'string' || topic.length === 0 || topic.length > maxTopicLength) return false
 			const ts = now()
+			if (!Number.isFinite(ts)) return false
 			let state = sockets.get(ws)
 			if (!state) {
 				state = { tokens: burst, lastRefill: ts, topics: new Map() }
@@ -62,13 +66,10 @@ export function createSnapshotLimiter({
 			if (state.topics.has(key)) state.topics.delete(key)
 			state.topics.set(key, ts)
 
-			if (state.topics.size > maxTopics) {
-				for (const [entryKey, entryTs] of state.topics) {
-					if (ts - entryTs >= cooldownMs || state.topics.size > maxTopics) {
-						state.topics.delete(entryKey)
-					}
-					if (state.topics.size <= maxTopics) break
-				}
+			while (state.topics.size > maxTopics) {
+				const oldest = state.topics.keys().next().value
+				if (oldest === undefined) break
+				state.topics.delete(oldest)
 			}
 			return true
 		}

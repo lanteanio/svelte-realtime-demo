@@ -45,3 +45,14 @@ test('snapshot limiter bounds sustained distinct-topic flood via token bucket', 
 	assert.equal(limiter.allow(ws, 'presence-snapshot', 'board:5'), true)
 	assert.equal(limiter.allow(ws, 'presence-snapshot', 'board:6'), false)
 })
+
+test('snapshot limiter rejects oversized topics and non-finite clock values', () => {
+	const limiter = createSnapshotLimiter({ now: () => 100 })
+	const ws = {}
+	assert.equal(limiter.allow(ws, 'presence-snapshot', ''), false)
+	assert.equal(limiter.allow(ws, 'presence-snapshot', 'x'.repeat(513)), false)
+	assert.equal(limiter.allow(ws, 'presence-snapshot', 'x'.repeat(512)), true)
+
+	const badClock = createSnapshotLimiter({ now: () => Number.NaN })
+	assert.equal(badClock.allow(ws, 'presence-snapshot', 'board:1'), false)
+})

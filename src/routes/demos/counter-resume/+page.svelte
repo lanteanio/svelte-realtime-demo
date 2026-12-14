@@ -165,7 +165,7 @@
 			<div class="text-sm text-muted">Server tick count</div>
 			<div
 				class="text-7xl font-bold tabular-nums"
-				class:text-muted={$status !== 'open'}
+				class:text-muted={$status !== 'open' && $status !== 'suspended'}
 				data-testid="counter"
 				data-hydrated={hydrated}
 			>
@@ -174,7 +174,7 @@
 			<div class="text-xs text-muted mt-2">
 				WebSocket: <span class="badge badge-xs font-mono {statusBadge($status)}" data-testid="ws-status">{$status}</span>
 			</div>
-			{#if $status !== 'open'}
+			{#if $status !== 'open' && $status !== 'suspended'}
 				<div class="text-xs text-warning mt-1" data-testid="offline-elapsed">
 					offline for {offlineFor}s - the reconnect will fill the gap in one frame
 				</div>

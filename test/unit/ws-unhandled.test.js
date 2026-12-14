@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { storageSnapshot } from '../../src/lib/server/redis-breakers.js'
+import { createSnapshotLimiter } from '../../src/lib/server/snapshot-limiter.js'
 import { registerDiagnosticSocket, reportSocketDiagnostic } from '../../src/lib/server/socket-diagnostics.js'
 
 // Replay accepted connections in process, with only the gallery membership
@@ -39,8 +40,8 @@ function extractOnUnhandled(deps) {
 		${source.slice(observeDecl.start, observeDecl.end)}
 		return ({ ${source.slice(onUnhandledProp.start, onUnhandledProp.end)} }).onUnhandled
 	`
-	return new Function('sessionRevocation', 'reportSocketDiagnostic', 'cursor', 'presence', code)(
-		deps.sessionRevocation, deps.reportSocketDiagnostic, deps.cursor, deps.presence
+	return new Function('sessionRevocation', 'reportSocketDiagnostic', 'cursor', 'presence', 'snapshotLimiter', code)(
+		deps.sessionRevocation, deps.reportSocketDiagnostic, deps.cursor, deps.presence, deps.snapshotLimiter ?? createSnapshotLimiter()
 	)
 }
 
