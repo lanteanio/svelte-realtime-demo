@@ -85,6 +85,8 @@ export const arena = live.smooth({
 	initial: (key) => spawnFor(key),
 	tickMs: TICK_MS,
 	broadcastHz: 20,
+	maxCommandsPerTick: 4,
+	queueCap: 32,
 	onMissing: drift,
 	wire: { state: arenaState },
 	onTick(world, time) {

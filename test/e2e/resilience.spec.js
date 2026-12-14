@@ -203,7 +203,7 @@ async function startContainer(name) {
 }
 
 async function readHealth(request) {
-	const response = await request.get('/healthz', {
+	const response = await request.get('/readyz', {
 		failOnStatusCode: false,
 		timeout: 7500
 	})

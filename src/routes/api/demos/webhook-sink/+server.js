@@ -2,37 +2,12 @@
  * POST /api/demos/webhook-sink - the receiving end of the
  * /demos/outbound-webhooks delivery pipeline.
  *
- * Plays the "partner API" role for `live.webhooks.outbound`: it reads
- * the raw body plus the `x-webhook-signature` and `idempotency-key`
- * headers, verifies the HMAC-SHA256 signature against the shared
- * secret, and records a receipt in a bounded Redis list the demo page
- * polls. It has no live ctx and publishes nothing - a deliberate
- * demonstration that the receiver of an outbound webhook is just a
- * plain HTTP endpoint.
+ * Plays the "partner API" role for `live.webhooks.outbound`: reads the raw
+ * body (bounded to MAX_BODY_BYTES), verifies the HMAC-SHA256 signature against
+ * the shared secret, and records a bounded receipt summary in Redis.
  *
- * Signature verification follows the documented receiver contract via
- * the sender package's own `verifyWebhookSignature`: the signed
- * material is `<x-webhook-timestamp>.<rawBody>` (timestamped so a
- * captured delivery stops verifying once the freshness window passes),
- * the header carries one or more comma-separated `sha256=<hex>` entries
- * (several during a key rotation), any entry may match, and the compare
- * is constant-time. An invalid signature is still recorded (with
- * `sigValid: false`) rather than rejected, so the page can SHOW the
- * verification result - a real receiver would return 401 and process
- * nothing.
- *
- * Failure mode: when the delivered order carries `data.mode === 'fail'`
- * the sink answers 500, standing in for a receiver outage. The sender
- * then retries with backoff and, once the attempts are exhausted,
- * dead-letters the event - which is exactly what the demo page's DLQ
- * card is there to show. Each failed attempt still logs a receipt, so
- * the retries (same idempotency key, repeated) are visible too.
- *
- * The dev-fallback secret is acceptable here, unlike in webhook
- * receivers that mutate state: this sink only logs receipts, so the
- * worst a forged POST can do is add a `sigValid: false` line to the
- * demo's own list. Deployments override DEMO_OUTBOUND_WEBHOOK_SECRET
- * anyway to make the signature demonstration honest.
+ * Per-source rate limiting, a 16 KiB body cap, and 128-char field caps prevent
+ * unauthenticated HTTP floods from amplifying Redis list memory.
  */
 
 import { json } from '@sveltejs/kit'
@@ -41,17 +16,96 @@ import { redis } from '$lib/server/redis'
 
 const RECEIPTS_KEY = 'demos:outbound:receipts'
 const RECEIPTS_MAX = 30
+const MAX_BODY_BYTES = 16 * 1024
+const MAX_FIELD_LEN = 128
+const RATE_WINDOW_MS = 10_000
+const RATE_MAX_REQUESTS = 60
+const RATE_BUCKETS_MAX = 1024
 
 const WEBHOOK_SECRET = process.env.DEMO_OUTBOUND_WEBHOOK_SECRET || 'demo-outbound-secret'
 
-export async function POST({ request }) {
+/** @type {Map<string, { count: number, resetAt: number }>} */
+const rateBuckets = new Map()
+
+/** @param {string} key @param {number} now */
+function consumeSinkRate(key, now) {
+	const existing = rateBuckets.get(key)
+	if (!existing || existing.resetAt <= now) {
+		if (!existing && rateBuckets.size >= RATE_BUCKETS_MAX) {
+			const oldest = rateBuckets.keys().next().value
+			if (oldest !== undefined) rateBuckets.delete(oldest)
+		}
+		rateBuckets.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS })
+		return { allowed: true, retryAfter: 0 }
+	}
+	if (existing.count >= RATE_MAX_REQUESTS) {
+		return { allowed: false, retryAfter: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)) }
+	}
+	existing.count++
+	return { allowed: true, retryAfter: 0 }
+}
+
+/** @param {unknown} value */
+function boundedString(value) {
+	if (typeof value !== 'string') return null
+	return value.length > MAX_FIELD_LEN ? value.slice(0, MAX_FIELD_LEN) : value
+}
+
+/** @param {Request} request @param {number} limit */
+async function readBoundedBody(request, limit) {
+	const contentLength = Number(request.headers.get('content-length'))
+	if (Number.isFinite(contentLength) && contentLength > limit) return null
+	const reader = request.body?.getReader?.()
+	if (!reader) {
+		const raw = await request.arrayBuffer()
+		return raw.byteLength > limit ? null : raw
+	}
+	/** @type {Uint8Array[]} */
+	const chunks = []
+	let total = 0
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		total += value.byteLength
+		if (total > limit) {
+			await reader.cancel().catch(() => {})
+			return null
+		}
+		chunks.push(value)
+	}
+	const combined = new Uint8Array(total)
+	let offset = 0
+	for (const chunk of chunks) {
+		combined.set(chunk, offset)
+		offset += chunk.byteLength
+	}
+	return combined.buffer
+}
+
+export async function POST({ request, getClientAddress }) {
+	let sourceKey = 'unknown'
+	try {
+		sourceKey = getClientAddress() || 'unknown'
+	} catch { /* non-socket request */ }
+	const rate = consumeSinkRate(sourceKey, Date.now())
+	if (!rate.allowed) {
+		return json(
+			{ ok: false, reason: 'rate limit exceeded' },
+			{ status: 429, headers: { 'retry-after': String(rate.retryAfter) } }
+		)
+	}
+
+	const rawBody = await readBoundedBody(request, MAX_BODY_BYTES)
+	if (rawBody === null) {
+		return json({ ok: false, reason: 'payload too large' }, { status: 413 })
+	}
+
 	// The signature covers the exact bytes the sender shipped, so hand
 	// the verifier the raw buffer and decode for JSON only afterwards.
-	const rawBody = await request.arrayBuffer()
 	const sigValid = verifyWebhookSignature(Object.fromEntries(request.headers), rawBody, {
 		secret: WEBHOOK_SECRET
 	})
-	const idempotencyKey = request.headers.get('idempotency-key') ?? null
+	const idempotencyKey = boundedString(request.headers.get('idempotency-key'))
 
 	const body = Buffer.from(rawBody).toString('utf8')
 	let payload = null
@@ -59,11 +113,11 @@ export async function POST({ request }) {
 	const failRequested = payload?.data?.mode === 'fail'
 
 	// Body summary only - the receipt list is page-rendered, so keep it
-	// to the fields the demo displays rather than mirroring the payload.
+	// to bounded fields rather than mirroring arbitrary payloads.
 	const receipt = {
 		at: Date.now(),
-		event: typeof payload?.event === 'string' ? payload.event : null,
-		orderId: typeof payload?.data?.id === 'string' ? payload.data.id : null,
+		event: boundedString(payload?.event),
+		orderId: boundedString(payload?.data?.id),
 		mode: failRequested ? 'fail' : 'ok',
 		idempotencyKey,
 		sigValid,

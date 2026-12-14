@@ -32,9 +32,9 @@ test('board cleanup compacts and expires on the lock session and removes committ
 		assert.equal(queryable, session)
 		return [{ board_id: 'expired', slug: 'old-board' }]
 	}
-	const run = new Function('withAdvisoryLock', 'compactProtectedNotes', 'compactOversizedStaleBoard', 'deleteStaleBoards', 'publishToEveryScope', 'TOPICS', 'PROTECTED_SLUGS', 'CLEANUP_LOCK_ID', 'BOARD_TTL_MS',
+	const run = new Function('withAdvisoryLock', 'compactProtectedNotes', 'compactOversizedStaleBoard', 'deleteStaleBoards', 'boardExistence', 'publishToEveryScope', 'TOPICS', 'PROTECTED_SLUGS', 'CLEANUP_LOCK_ID', 'BOARD_TTL_MS',
 		'return ' + source.slice(handler.start, handler.end))(
-		async (_id, work) => work(session), compact, oversized, stale, publishToEveryScope, { notes: id => 'notes:' + id, boards: 'boards' }, ['stress-me-out'], 900001, 3600_000)
+		async (_id, work) => work(session), compact, oversized, stale, { invalidate() {} }, publishToEveryScope, { notes: id => 'notes:' + id, boards: 'boards' }, ['stress-me-out'], 900001, 3600_000)
 	const sent = []
 	const publish = scope => (topic, event, data) => sent.push([scope, topic, event, data])
 	const ctx = { publish: publish(null), tenant: scope => ({ publish: publish(scope) }) }

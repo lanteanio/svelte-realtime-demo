@@ -8,7 +8,8 @@ import { TOPICS } from '../../src/lib/server/topics.js'
 import { createBoardPresenceLifecycle, isBoardDataTopic, usesExplicitBoardPresenceLifecycle } from '../../src/lib/server/board-presence.js'
 import { DOCUMENT_FEEDBACK } from '../../src/lib/document-feedback.js'
 import { documentPage } from '../../src/lib/server/document-limits.js'
-import { isPerFrameRpc } from '../../src/lib/server/rpc-limits.js'
+import { isHighCeilingBoardRpc, isPerFrameRpc } from '../../src/lib/server/rpc-limits.js'
+import { createBoardExistenceCache } from '../../src/lib/server/board-existence-cache.js'
 import { requireSubscribeHooks, topicDenial } from '../../src/lib/server/subscribe-hooks.js'
 import { createSessionRevocation, sessionOf } from '../../src/lib/server/session-revocation.js'
 import { createSessionRenewal } from '../../src/lib/server/session-renewal.js'
@@ -39,9 +40,10 @@ export function boardStreams(presence, cursor, getBoard) {
 		const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node
 		return source.slice(declaration.start, declaration.end)
 	}).join('\n')
-	return new Function('live', 'LiveError', 'TOPICS', 'validateBoardId', 'presence', 'cursor', 'getBoard', 'createBoardPresenceLifecycle',
+	const boardExistence = createBoardExistenceCache(getBoard)
+	return new Function('live', 'LiveError', 'TOPICS', 'validateBoardId', 'presence', 'cursor', 'boardExistence', 'createBoardPresenceLifecycle',
 		`${body}; return { observeBoard, participateBoard }`)(
-		live, LiveError, TOPICS, validateBoardId, presence, cursor, getBoard, createBoardPresenceLifecycle)
+		live, LiveError, TOPICS, validateBoardId, presence, cursor, boardExistence, createBoardPresenceLifecycle)
 }
 
 export function boardBeforeExecute(
@@ -49,16 +51,18 @@ export function boardBeforeExecute(
 	sessionRevocation = localRevocation(),
 	sourceLimiter = { consume: async () => ({ allowed: true, resetMs: 0 }) },
 	documentLimiter = { consume: async (_socket, _bytes) => ({ allowed: true, resetMs: 0 }) },
-	documentSourceLimiter = { consume: async (_socket, _bytes) => ({ allowed: true, resetMs: 0 }) }
+	documentSourceLimiter = { consume: async (_socket, _bytes) => ({ allowed: true, resetMs: 0 }) },
+	highCeilingLimiter = { consume: async () => ({ allowed: true, resetMs: 0 }) },
+	highCeilingSourceLimiter = { consume: async () => ({ allowed: true, resetMs: 0 }) }
 ) {
 	const source = readFileSync(new URL('../../src/hooks.ws.js', import.meta.url), 'utf8')
 	const nodes = (/** @type {any} */ (parseAst(source))).body
 	const message = nodes.find((node) => node.type === 'ExportNamedDeclaration'
 		&& node.declaration?.declarations?.[0]?.id.name === 'message')?.declaration.declarations[0].init
 	const hook = message.arguments[0].properties.find((property) => property.key.name === 'beforeExecute')
-	return new Function('documentPage', 'documentLimiter', 'documentSourceLimiter', 'documents', 'DOCUMENT_FEEDBACK', 'limiter', 'sourceLimiter', 'isPerFrameRpc', 'LiveError', 'sessionRevocation',
+	return new Function('documentPage', 'documentLimiter', 'documentSourceLimiter', 'documents', 'DOCUMENT_FEEDBACK', 'limiter', 'sourceLimiter', 'highCeilingLimiter', 'highCeilingSourceLimiter', 'isHighCeilingBoardRpc', 'isPerFrameRpc', 'LiveError', 'sessionRevocation',
 		'isRedisAdmissionUnavailable', 'REDIS_BREAKER_RESET_MS', `return ({${source.slice(hook.start, hook.end)}}).beforeExecute`)(
-		documentPage, documentLimiter, documentSourceLimiter, { sync() {}, release() {} }, DOCUMENT_FEEDBACK, limiter, sourceLimiter, isPerFrameRpc, LiveError, sessionRevocation, isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS)
+		documentPage, documentLimiter, documentSourceLimiter, { sync() {}, release() {} }, DOCUMENT_FEEDBACK, limiter, sourceLimiter, highCeilingLimiter, highCeilingSourceLimiter, isHighCeilingBoardRpc, isPerFrameRpc, LiveError, sessionRevocation, isRedisAdmissionUnavailable, REDIS_BREAKER_RESET_MS)
 }
 
 /**

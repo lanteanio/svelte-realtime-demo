@@ -121,6 +121,7 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
 		if (client === null) await input.verifyActive()
 		const created = await dbCreateNote(input, client)
 		afterCommit(() => {
+			_clearMissingNote(boardId, created.note_id)
 			boardNoteSnapshots.invalidate(boardId)
 			return publishNoteRow(ctx, TOPICS.notes(boardId), 'created', created)
 		})
@@ -146,10 +147,41 @@ export const createNote = live.idempotent({ ttl: 60 }, async (ctx, boardId, { co
  */
 const _noteCache = new Map() // boardId -> Map<noteId, { boardId, note, dirty, version, flushPromise, lastTouch, ctx }>
 const _inFlightCold = new Map() // `${boardId}:${noteId}` -> Set<{ cancelled: boolean }>
+const _missingNotes = new Map() // `${boardId}:${noteId}` -> { code: string, expiresAt: number }
+const _lastMoveBySocket = new WeakMap() // ws -> last moveNote timestamp ms
 const _FLUSH_INTERVAL_MS = 100
 const _CACHE_TTL_MS = 10_000
+const _MISSING_NOTE_TTL_MS = 10_000
+const _MISSING_NOTE_MAX = 2048
+const _COLD_MOVE_MAX = 64
+const _MOVE_THROTTLE_MS = 8
 let _flushTimer = null
 let _lastFlushWarningAt = 0
+
+function _getMissingNote(boardId, noteId, now) {
+	const key = _coldMoveKey(boardId, noteId)
+	const entry = _missingNotes.get(key)
+	if (!entry) return null
+	if (entry.expiresAt <= now) {
+		_missingNotes.delete(key)
+		return null
+	}
+	return entry.code
+}
+
+function _recordMissingNote(boardId, noteId, code, now) {
+	const key = _coldMoveKey(boardId, noteId)
+	if (_missingNotes.has(key)) _missingNotes.delete(key)
+	else if (_missingNotes.size >= _MISSING_NOTE_MAX) {
+		const oldest = _missingNotes.keys().next().value
+		if (oldest !== undefined) _missingNotes.delete(oldest)
+	}
+	_missingNotes.set(key, { code, expiresAt: now + _MISSING_NOTE_TTL_MS })
+}
+
+function _clearMissingNote(boardId, noteId) {
+	_missingNotes.delete(_coldMoveKey(boardId, noteId))
+}
 
 function _getCachedNote(boardId, noteId) {
 	return _noteCache.get(boardId)?.get(noteId)
@@ -339,12 +371,28 @@ export const moveNote = live.volatile(async (ctx, boardId, noteId, x, y) => {
 	const cy = validateCoord(y, 'y')
 	const now = Date.now()
 
+	// Per-socket 8ms throttle (~125 Hz) prevents volatile drag floods from
+	// saturating Redis pub/sub while staying transparent at 60-120 Hz.
+	if (ctx.ws) {
+		const prev = _lastMoveBySocket.get(ctx.ws) ?? 0
+		if (now - prev < _MOVE_THROTTLE_MS) return
+		_lastMoveBySocket.set(ctx.ws, now)
+	}
+
 	let entry = _getCachedNote(boardId, noteId)
 	if (!entry) {
+		const cachedMiss = _getMissingNote(boardId, noteId, now)
+		if (cachedMiss) return
+		if (_inFlightCold.size >= _COLD_MOVE_MAX) return
 		const token = _trackColdMove(boardId, noteId)
 		let fresh
 		try {
 			fresh = await verifyNoteOwnership(noteId, boardId)
+		} catch (error) {
+			if (error instanceof LiveError && (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN')) {
+				_recordMissingNote(boardId, noteId, error.code, Date.now())
+			}
+			throw error
 		} finally {
 			_untrackColdMove(boardId, noteId, token)
 		}

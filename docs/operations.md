@@ -569,11 +569,12 @@ approved cleanup, rerun the same measurements and record actual reclaimed space.
 
 ## Admin plane and probes
 
-- `/healthz` checks PostgreSQL and Redis. It also reports the Jobs schema
-  status without gating readiness on it. The adapter's built-in health route is disabled
-  (`healthCheckPath: false` in `kit.config.js`) so it cannot shadow it.
-- `/readyz` is the adapter's readiness probe. The maintenance restart checks it
-  separately; deployment and Compose healthchecks gate on `/healthz`.
+- `/healthz` is the zero-dependency liveness probe (200 OK while the event loop
+  is responsive, even during transient PostgreSQL or Redis outages).
+- `/readyz` is the drain-aware readiness probe: returns 503 immediately once
+  graceful shutdown begins, otherwise checks PostgreSQL (including applied
+  migrations) and Redis, and reports Jobs schema status without failing on it.
+  Compose healthchecks and deployment cutovers gate on `/readyz`.
 - `/__realtime/*` is the fail-closed admin plane (introspect snapshot, DLQ
   inspect + replay, lifeline metrics). Requests need `Authorization: Bearer
   $ADMIN_TOKEN`; with `ADMIN_TOKEN` unset every request is denied. The

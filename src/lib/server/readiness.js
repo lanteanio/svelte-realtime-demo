@@ -4,6 +4,7 @@
  * strings never leave this module.
  */
 
+import { isMainThread, parentPort } from 'node:worker_threads'
 import * as env from '$app/env/private'
 import { databasePool } from '$lib/server/db'
 import { breaker, redis } from '$lib/server/redis'
@@ -13,6 +14,53 @@ import { jobsStatus } from '$lib/server/tasks'
 
 const DEFAULT_TIMEOUT_MS = 2500
 const READINESS_TIMEOUT_MS = boundedIntEnv(process.env.READINESS_TIMEOUT_MS, { min: 250, max: 10_000, fallback: DEFAULT_TIMEOUT_MS })
+
+let draining = false
+let drainSignalsWired = false
+
+export function markDraining() {
+	draining = true
+}
+
+export function isProcessDraining() {
+	return draining
+}
+
+export function resetDrainForTest() {
+	draining = false
+}
+
+/**
+ * Wire server-runtime drain notifications so /readyz flips to 503 the moment
+ * graceful shutdown begins (including before any load-balancer drain delay).
+ * Called from hooks.ws.js init() so importing this module in unit tests never
+ * intercepts OS signals.
+ */
+export function wireDrainSignals() {
+	if (drainSignalsWired) return
+	drainSignalsWired = true
+	if (typeof process !== 'undefined' && typeof process.on === 'function') {
+		process.on('sveltekit:shutdown', markDraining)
+		if (isMainThread) {
+			for (const signal of ['SIGTERM', 'SIGINT']) {
+				if (process.listenerCount(signal) > 0) process.on(signal, markDraining)
+			}
+		}
+	}
+	if (!isMainThread && parentPort) {
+		parentPort.on('message', (msg) => {
+			if (msg?.type === 'drain' || msg?.type === 'shutdown') markDraining()
+		})
+	}
+}
+
+/**
+ * Pure process liveness check: zero database or Redis coupling so transient
+ * dependency outages never trigger container restart loops.
+ */
+export function checkLiveness() {
+	return { status: 'ok' }
+}
 
 async function withinBudget(operation) {
 	let timer
@@ -81,6 +129,12 @@ async function checkRedis() {
  * roll the deployment back into the same state. Only /demos/jobs is degraded.
  */
 export async function checkReadiness() {
+	if (draining) {
+		return {
+			status: 'draining',
+			checks: { drain: { status: 'draining' } }
+		}
+	}
 	const [postgres, redisCheck] = await Promise.all([checkPostgres(), checkRedis()])
 	const acceptable = new Set(['ok', 'disabled'])
 	const ok = acceptable.has(postgres.status) && acceptable.has(redisCheck.status)

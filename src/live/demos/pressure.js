@@ -46,7 +46,25 @@ import { loadPressureSnapshot, recordGeneratedPublishes } from '$lib/server/pres
 
 const SHED_MAX = 50
 const LOAD_CAP = 5000
+const LOAD_WINDOW_MS = 5000
+const LOAD_WINDOW_BUDGET = 10_000
 const SHED_KEY = 'demos:pressure:shed'
+
+// Single-flight + rolling per-replica budget prevents parallel generateLoad
+// storms from driving cluster-wide PUBLISH_RATE shedding while keeping serial
+// demo controls (+100, +1000, +5000) responsive.
+let activeLoad = false
+/** @type {Array<{ at: number, count: number }>} */
+const recentLoads = []
+
+function remainingLoadBudget(now) {
+	while (recentLoads.length > 0 && now - recentLoads[0].at >= LOAD_WINDOW_MS) {
+		recentLoads.shift()
+	}
+	let used = 0
+	for (const entry of recentLoads) used += entry.count
+	return Math.max(0, LOAD_WINDOW_BUDGET - used)
+}
 
 export const pressureSnapshot = live.stream(
 	TOPICS.demoPressureTick,
@@ -105,6 +123,15 @@ async function pushShed(ctx, entry) {
  */
 export const generateLoad = live(async (ctx, count) => {
 	const safe = Math.min(Math.max(parseInt(count) || 100, 1), LOAD_CAP)
+	if (activeLoad) {
+		throw new LiveError('RATE_LIMITED', 'A load burst is already running on this replica. Retry shortly.', { retryAfter: 1500 })
+	}
+	const now = Date.now()
+	if (remainingLoadBudget(now) < safe) {
+		throw new LiveError('RATE_LIMITED', 'Load generator cooldown active on this replica. Retry in a few seconds.', { retryAfter: 2000 })
+	}
+	activeLoad = true
+	recentLoads.push({ at: now, count: safe })
 
 	// Small bursts (<=200) fire in a single tick so the +100 button
 	// stays snappy. Larger bursts spread over ~1.5s in 100ms chunks
@@ -121,29 +148,34 @@ export const generateLoad = live(async (ctx, count) => {
 			messages[i] = {
 				topic: TOPICS.demoPressureNoise,
 				event: 'tick',
-				data: { i: start + i, ts: Date.now() }
+				data: { i: start + i, ts: Date.now() },
+				options: { relay: false }
 			}
 		}
 		return messages
 	}
 
 	let sent = 0
-	if (safe <= SMALL_THRESHOLD) {
-		ctx.platform.publishBatched(buildChunk(0, safe))
-		recordGeneratedPublishes(safe)
-		sent = safe
-	} else {
-		const chunks = Math.max(1, Math.round(SPREAD_MS / CHUNK_MS))
-		const perChunk = Math.ceil(safe / chunks)
-		for (let c = 0; c < chunks && sent < safe; c++) {
-			const n = Math.min(perChunk, safe - sent)
-			ctx.platform.publishBatched(buildChunk(sent, n))
-			recordGeneratedPublishes(n)
-			sent += n
-			if (c < chunks - 1 && sent < safe) {
-				await new Promise((resolve) => setTimeout(resolve, CHUNK_MS))
+	try {
+		if (safe <= SMALL_THRESHOLD) {
+			ctx.platform.publishBatched(buildChunk(0, safe))
+			recordGeneratedPublishes(safe)
+			sent = safe
+		} else {
+			const chunks = Math.max(1, Math.round(SPREAD_MS / CHUNK_MS))
+			const perChunk = Math.ceil(safe / chunks)
+			for (let c = 0; c < chunks && sent < safe; c++) {
+				const n = Math.min(perChunk, safe - sent)
+				ctx.platform.publishBatched(buildChunk(sent, n))
+				recordGeneratedPublishes(n)
+				sent += n
+				if (c < chunks - 1 && sent < safe) {
+					await new Promise((resolve) => setTimeout(resolve, CHUNK_MS))
+				}
 			}
 		}
+	} finally {
+		activeLoad = false
 	}
 
 	// Check pressure AFTER the final chunk so the shed observation

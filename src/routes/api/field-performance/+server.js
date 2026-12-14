@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit'
+import { isAuthorizedScrape } from '$lib/server/scrape-auth'
 import { redis } from '$lib/server/redis'
 import {
 	fieldPerformanceEnabled,
@@ -30,8 +31,7 @@ export async function POST({ request }) {
 
 export async function GET({ request, url }) {
 	enabled()
-	const expected = process.env.METRICS_SCRAPE_TOKEN
-	if (expected && request.headers.get('x-scrape-token') !== expected) error(401, 'Unauthorized')
+	if (!isAuthorizedScrape(request)) error(401, 'Unauthorized')
 	const day = url.searchParams.get('date') ?? new Date().toISOString().slice(0, 10)
 	try {
 		return Response.json(await readFieldPerformanceDay(redis.redis, day), {

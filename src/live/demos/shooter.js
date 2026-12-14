@@ -63,6 +63,8 @@ export const shooter = live.smooth({
 	wire: { command: clientCommandCodec, state: shooterState },
 	initial: (key) => spawnFor(key),
 	tickMs: TICK_MS,
+	maxCommandsPerTick: 4,
+	queueCap: 32,
 	onTick(world, t) {
 		const ts = t / 1000
 		for (const o of ORBITS) {

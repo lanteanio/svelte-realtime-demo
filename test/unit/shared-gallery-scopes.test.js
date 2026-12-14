@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseAst } from 'vite'
 import { getPlatform, setCronPlatform } from 'svelte-realtime/server'
-import { onClose, states } from '../../src/lib/server/chaos-state.js'
+import { MAX_CHAOS_RUNS, deleteRun, onClose, setOnEmpty, states, trackSubscriber, untrackSubscriber } from '../../src/lib/server/chaos-state.js'
 import { publishToEveryScope } from '../../src/lib/server/tenants.js'
 
 async function evalModule(relativePath, deps) {
@@ -29,24 +29,27 @@ test('chaos ticker publishes each active user run to that user tenant wire topic
 		stream: (_topicFn, loader) => loader
 	})
 	const mod = await evalModule('../../src/live/demos/chaos.js', {
-		live, states,
+		live, MAX_CHAOS_RUNS, deleteRun, setOnEmpty, states, trackSubscriber, untrackSubscriber,
 		TOPICS: { demoChaosTick: (uid) => `demos:chaos:tick:${uid}` },
-		setInterval: (fn) => { tickFn = fn; return 1 }
+		setInterval: (fn) => { tickFn = fn; return { unref() {} } },
+		clearInterval: () => { tickFn = null }
 	})
 	const platform = { publish: (...args) => wire.push(args) }
 	await mod.chaosTicks({ user: { id: 'u-acme' }, platform })
-	assert.equal(typeof tickFn, 'function')
 
 	await mod.startChaos({
 		user: { id: 'u-acme' },
 		tenantId: 'acme',
+		platform,
 		publish: (...args) => ctxPubs.push(['acme', ...args])
 	}, { seed: 42, dropRate: 0.5 })
 	await mod.startChaos({
 		user: { id: 'u-pub' },
 		tenantId: null,
+		platform,
 		publish: (...args) => ctxPubs.push([null, ...args])
 	}, { seed: 7, dropRate: 0.2 })
+	assert.equal(typeof tickFn, 'function')
 
 	if (!tickFn) throw new Error('expected chaos ticker to arm')
 	tickFn()

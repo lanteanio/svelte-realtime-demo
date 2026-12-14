@@ -112,6 +112,25 @@ export const sourceLimiter = createRateLimit(redis, {
 	tenant: () => null
 })
 
+// Dedicated high-ceiling limiter for board role setup & drag RPCs
+// (observeBoard, participateBoard, moveNote): generous enough for 100-board
+// home-page reconnects and 120 Hz drags, bounded against PG/Redis flood abuse.
+export const highCeilingLimiter = createRateLimit(redis, {
+	points: 150,
+	interval: 1000,
+	breaker,
+	keyBy: (ws) => 'hc:' + rpcBudgetKey(ws),
+	tenant: () => null
+})
+
+export const highCeilingSourceLimiter = createRateLimit(redis, {
+	points: 450,
+	interval: 1000,
+	breaker,
+	keyBy: (ws) => 'hc:' + rpcSourceBudgetKey(ws),
+	tenant: () => null
+})
+
 export const galleryPresence = createGalleryPresence({ redis, countBoard: topic => activePresence().count(topic) })
 
 /**

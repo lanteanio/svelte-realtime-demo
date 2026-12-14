@@ -84,7 +84,7 @@ async function localReplica(baseURL) {
 					if (stopped) throw new Error('Local board replica exited before readiness')
 					if (!loaded) return false
 					try {
-						const response = await fetch(plainOrigin + '/healthz', { signal: AbortSignal.timeout(2000) })
+						const response = await fetch(plainOrigin + '/readyz', { signal: AbortSignal.timeout(2000) })
 						return response.ok && (await response.json()).status === 'ok'
 					} catch {
 						return false

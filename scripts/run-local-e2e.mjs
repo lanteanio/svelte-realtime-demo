@@ -202,6 +202,7 @@ function commonEnvironment() {
 		TEST_REDIS_CONTAINER: redisName,
 		METRICS_SCRAPE_TOKEN: 'local-e2e-token',
 		DEMO_NEWS_WEBHOOK_SECRET: 'local-e2e-webhook-secret',
+		DEMO_PRIVACY_SECRET: 'local-e2e-privacy-secret',
 		// The demo purge crons trim user-appended content on a wall-clock
 		// schedule; a tick landing mid-tier would delete rows a running spec
 		// just created. No spec exercises the cron itself, so disable both.
@@ -228,6 +229,7 @@ async function ensureProductionBuild() {
 	const buildEnv = {
 		...process.env,
 		DEMO_NEWS_WEBHOOK_SECRET: 'local-e2e-webhook-secret',
+		DEMO_PRIVACY_SECRET: 'local-e2e-privacy-secret',
 		BUILD_OUT_DIR: buildDir
 	}
 	// Admission and long-running observation use the shipped WebSocket

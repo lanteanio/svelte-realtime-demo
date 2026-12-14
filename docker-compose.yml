@@ -79,10 +79,9 @@ services:
       # The build script supplies a temporary value for route analysis.
       # Only the runtime key below verifies incoming newsroom webhooks.
       DEMO_NEWS_WEBHOOK_SECRET: ${DEMO_NEWS_WEBHOOK_SECRET:?required}
-      # Optional. When set, /metrics requires the scraper to send a matching
-      # X-Scrape-Token header and 401s otherwise. When unset (default), the
-      # endpoint stays open - no behavior change for existing deployments
-      # scraping without auth.
+      # Required in production unless METRICS_ALLOW_UNAUTHENTICATED=1 is set
+      # for trusted internal-only scraping. Constant-time checked via
+      # X-Scrape-Token on /metrics and /api/field-performance.
       METRICS_SCRAPE_TOKEN: ${METRICS_SCRAPE_TOKEN:-}
       # Optional aggregate browser performance collection. Keep unset unless
       # the operator has approved collection and the 32-day retention. Enables
@@ -97,10 +96,10 @@ services:
       # unguessable across deploys.
       DEMO_OUTBOUND_WEBHOOK_SECRET: ${DEMO_OUTBOUND_WEBHOOK_SECRET:-}
       ROOMS_CODE_SECRET: ${ROOMS_CODE_SECRET:-}
-      # Keys the /demos/privacy differential-privacy noise stream; with the
-      # dev fallback the noise is recomputable from the repo. Same value on
-      # every replica so their draws agree.
-      DEMO_PRIVACY_SECRET: ${DEMO_PRIVACY_SECRET:-}
+      # Keys the /demos/privacy differential-privacy noise stream. Required in
+      # production so the noise is never recomputable from the public repo.
+      # Same value on every replica so their draws agree.
+      DEMO_PRIVACY_SECRET: ${DEMO_PRIVACY_SECRET:?required}
       # Cursor per-connection and per-topic throttle, in milliseconds. Default
       # 8ms = ~120Hz both layers; set to 16 / 33 to match a 60Hz / 30Hz client
       # publish rate (CURSOR_INTERVAL_MS on the destroyer side). The two must
@@ -152,7 +151,7 @@ services:
     restart: "no"
 
   certbot:
-    image: certbot/certbot
+    image: certbot/certbot:v3.2.0
     volumes:
       - certs:/etc/letsencrypt
       - ./scripts/verify-served-cert.sh:/usr/local/bin/verify-served-cert:ro

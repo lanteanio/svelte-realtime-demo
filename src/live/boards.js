@@ -12,6 +12,7 @@
 
 import { live, LiveError } from 'svelte-realtime/server'
 import { listBoards, createBoard as dbCreateBoard, deleteStaleBoards, compactProtectedNotes, compactOversizedStaleBoard, withAdvisoryLock } from '$lib/server/db'
+import { boardExistence } from '$lib/server/board-existence'
 import { boardOwnerBinding } from '$lib/server/board-owner-session'
 import { boardWrite } from '$lib/server/board-capacity-metrics'
 import { publishToEveryScope } from '$lib/server/tenants'
@@ -61,6 +62,7 @@ export const createBoard = live.idempotent({ ttl: 60 }, async (ctx, title) => {
 		}
 	}
 	if (!board) throw new LiveError('SERVER_ERROR', 'Could not generate a unique board URL, please try again')
+	boardExistence.prime(board.board_id, true)
 	publishToEveryScope(ctx, TOPICS.boards, 'created', board)
 	return board
 })
@@ -107,7 +109,10 @@ export const cleanupStaleBoards = live.cron('* * * * *', TOPICS.boards, async (c
 		publishChanges(await compactOversizedStaleBoard(BOARD_TTL_MS, PROTECTED_SLUGS, lockClient))
 		const stale = await deleteStaleBoards(BOARD_TTL_MS, PROTECTED_SLUGS, lockClient)
 		if (stale.length > 0) {
-			for (const board of stale) publishToEveryScope(ctx, TOPICS.boards, 'deleted', { board_id: board.board_id })
+			for (const board of stale) {
+				boardExistence.invalidate(board.board_id)
+				publishToEveryScope(ctx, TOPICS.boards, 'deleted', { board_id: board.board_id })
+			}
 			console.log(`[cleanup] Deleted ${stale.length} stale board(s): ${stale.map(b => b.slug).join(', ')}`)
 		}
 	})

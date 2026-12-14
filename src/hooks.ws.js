@@ -23,6 +23,8 @@ import {
 	bus,
 	limiter,
 	sourceLimiter,
+	highCeilingLimiter,
+	highCeilingSourceLimiter,
 	documentLimiter,
 	documentSourceLimiter,
 	documents,
@@ -44,13 +46,16 @@ import { activateTaskInfrastructure, destroyTaskInfrastructure, idempotencyStore
 import { chatIdempotency, checkoutIdempotency, flashIdempotency, offlineIdempotency } from '$lib/server/demo-idempotency'
 import { forgetDraftIdempotency } from '$lib/server/forget-demo'
 import { startLocalHealthServer, stopLocalHealthServer } from '$lib/server/local-health'
+import { markDraining, wireDrainSignals } from '$lib/server/readiness'
+import { isAuthorizedAdminBearer } from '$lib/server/scrape-auth'
+import { redactClientIp, sanitizeLogValue } from '$lib/server/log-sanitize'
 import { lookupSession, attachPeerSource, createAnonymousSocket, tryParseLegacyJsonCookie, sessionRevocation } from '$lib/server/identity-session'
 import { attachSession, sessionOf } from '$lib/server/session-revocation'
 import { createSessionRenewal } from '$lib/server/session-renewal'
 import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-policy'
 import { documentBudgetKey, documentPage } from '$lib/server/document-limits'
 import { DOCUMENT_FEEDBACK } from '$lib/document-feedback'
-import { isPerFrameRpc } from '$lib/server/rpc-limits'
+import { isHighCeilingBoardRpc, isPerFrameRpc } from '$lib/server/rpc-limits'
 import { isBoardDataTopic, usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
 import { createTenantScopeTracker, setTenantScopeTracker } from '$lib/server/tenants'
@@ -231,8 +236,8 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
 		// metric label: it is unbounded, and a per-address time series would
 		// retain far more than a refusal count needs.
 		console.warn(
-			`[ws-upgrade] refused reason=${admission.reason}` +
-			` origin=${headers?.origin ?? '(absent)'} ip=${remoteAddress ?? '(unknown)'}`
+			`[ws-upgrade] refused reason=${sanitizeLogValue(admission.reason)}` +
+			` origin=${sanitizeLogValue(headers?.origin)} ip=${redactClientIp(remoteAddress)}`
 		)
 		return false
 	}
@@ -293,6 +298,7 @@ export async function upgrade({ headers, cookies, remoteAddress }) {
  * shape is forward-compatible.
  */
 export async function init({ platform }) {
+	wireDrainSignals()
 	// A jobs schema difference leaves only the jobs demo unavailable; it never
 	// rejects boot.
 	await activateTaskInfrastructure()
@@ -443,6 +449,7 @@ export async function init({ platform }) {
  *   cleanly.
  */
 export async function shutdown(ctx) {
+	markDraining()
 	await awaitBestEffort('realtime drain', () => realtimeConfig.shutdown(ctx))
 	// Drop task/idempotency timers before closing their shared PostgreSQL pool.
 	destroyTaskInfrastructure()
@@ -697,6 +704,20 @@ export const message = createMessage({
 			}
 			return
 		}
+		if (isHighCeilingBoardRpc(rpcPath)) {
+			try {
+				const { allowed, resetMs } = await highCeilingLimiter.consume(ws)
+				if (!allowed) throw new LiveError('RATE_LIMITED', `Retry in ${Math.ceil(resetMs / 1000)}s`, { retryAfter: resetMs })
+				const source = await highCeilingSourceLimiter.consume(ws)
+				if (!source.allowed) throw new LiveError('RATE_LIMITED', `Your network address has reached its shared request limit. Retry in ${Math.ceil(source.resetMs / 1000)}s.`, { retryAfter: source.resetMs })
+			} catch (error) {
+				if (isRedisAdmissionUnavailable(error)) {
+					throw new LiveError('SERVICE_UNAVAILABLE', 'Request admission is temporarily unavailable.', { retryAfter: REDIS_BREAKER_RESET_MS })
+				}
+				throw error
+			}
+			return
+		}
 		if (isPerFrameRpc(rpcPath)) return
 		try {
 			const { allowed, resetMs } = await limiter.consume(ws)
@@ -842,16 +863,21 @@ export const resume = replay.resumeHook()
  *   must override DEMO_PRIVACY_SECRET or the noise is recomputable by
  *   anyone who reads this repo.
  */
+const privacySecret = env.DEMO_PRIVACY_SECRET || (
+	process.env.NODE_ENV === 'production'
+		? (() => { throw new Error('DEMO_PRIVACY_SECRET is required in production') })()
+		: 'demo-privacy-noise-secret'
+)
+
 const realtimeConfig = realtime({
 	message,
 	aggregateGenerationStore: aggregateGenerations,
 	tenant: (user) => user?.tenant ?? null,
 	subscribe: subscribeGate,
 	subscribeBatch: subscribeBatchGate,
-	privacySecret: env.DEMO_PRIVACY_SECRET || 'demo-privacy-noise-secret',
+	privacySecret,
 	admin: {
-		requires: (request) =>
-			Boolean(env.ADMIN_TOKEN) && request.headers.get('authorization') === `Bearer ${env.ADMIN_TOKEN}`
+		requires: (request) => isAuthorizedAdminBearer(request, env.ADMIN_TOKEN)
 	},
 	protocolVersion: PROTOCOL_VERSION
 })

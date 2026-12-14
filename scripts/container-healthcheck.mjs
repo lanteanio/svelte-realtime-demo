@@ -10,11 +10,11 @@ const socketPath = process.env.LOCAL_HEALTH_SOCKET
 // and falsely certify this container. The HTTPS branch remains a useful
 // fallback for running the script outside the production image.
 const request = socketPath
-	? http.request({ socketPath, path: '/healthz', method: 'GET', timeout: 3_000 })
+	? http.request({ socketPath, path: '/readyz', method: 'GET', timeout: 3_000 })
 	: https.request({
 			host: '127.0.0.1',
 			port,
-			path: '/healthz',
+			path: '/readyz',
 			method: 'GET',
 			headers: { host: origin.host },
 			rejectUnauthorized: false,

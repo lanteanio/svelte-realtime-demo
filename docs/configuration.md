@@ -30,7 +30,7 @@ and still expose the secret to anyone who can read the repository.
 | `DEMO_OUTBOUND_WEBHOOK_SECRET` | Dev fallback | Signing key shared by the outbound demo and its sink. Replace in production. |
 | `ROOMS_CODE_SECRET` | Dev fallback | Lobby share code secret. Replace in production. |
 | `REDIS_PASSWORD` | Unset | Enables Redis password authentication for the server, app and health check. Recommended beyond one trusted host. |
-| `METRICS_SCRAPE_TOKEN` | Unset | Require a matching `X-Scrape-Token` for `/metrics` and enabled field exports. Recommended for public deployments. |
+| `METRICS_SCRAPE_TOKEN` | Unset | Constant-time `X-Scrape-Token` secret for `/metrics` and enabled field exports. Required in production unless `METRICS_ALLOW_UNAUTHENTICATED=1`. |
 | `ADMIN_TOKEN` | Unset | Bearer token for the [admin plane](operations.md#admin-plane-and-probes). Unset denies all admin requests. |
 | `FIELD_PERFORMANCE_COLLECTION` | Off | Use `1` for [isolated tests](operations.md#field-performance-collection-and-exports) only. Aggregate buckets expire after 32 days. |
 | `ALLOWED_ORIGINS` | Unset | Comma-separated full origins for multiple names, including the primary origin. Rebuild the app for WebSocket policy changes. For HTTP Host checks also supply the list at runtime. Compose passes it only as a build argument. |

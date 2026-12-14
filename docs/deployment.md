@@ -56,7 +56,10 @@ the processes. Redis handles cross-process pub/sub.
    - Set `ROOMS_CODE_SECRET` and `DEMO_OUTBOUND_WEBHOOK_SECRET` in
      production to replace the development defaults.
    - Set `METRICS_SCRAPE_TOKEN` on public deployments and supply it in
-     your scraper's `X-Scrape-Token` header. Otherwise `/metrics` is open.
+     your scraper's `X-Scrape-Token` header. In production `/metrics` and
+     `/api/field-performance` fail closed (401) when unset unless
+     `METRICS_ALLOW_UNAUTHENTICATED=1` is explicitly configured for trusted
+     internal-only scraping.
      Set `REDIS_PASSWORD` if access extends beyond one trusted host.
      It is optional for loopback on a trusted host.
    - Leave `ADMIN_TOKEN` empty to deny all admin requests. Set a separate

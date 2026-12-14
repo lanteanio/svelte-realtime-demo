@@ -12,29 +12,28 @@
  *
  * Important: this surface is a PEDAGOGICAL re-implementation of the
  * idea, NOT the test harness itself. The actual `createTestEnv`
- * harness lives in `svelte-realtime/test`, which is not part of
+ * harness lives in `svelte-realtime/testing`, which is not part of
  * the production runtime. Use this page to internalise the model;
  * use `createTestEnv` in your test files for real chaos tests.
  *
  * Architecture:
  * - Per-user state: { seed, dropRate, tickN, deliveredN, rng }
- *   keyed by `ctx.user.id`. Module-level Map; cleared on
- *   `stopChaos` (explicit) or on WS close via the exported
- *   `onClose(ws)` hook wired from `src/hooks.ws.js`.
- * - One module-level 100ms ticker arms on first subscribe and
- *   iterates every active user. For each, advance the RNG, decide
- *   drop, publish a record on `demos:chaos:tick:{userId}`. The
- *   record carries `dropped: true|false` so the client can render
- *   the full decision log including drops.
- *
- * Why publish drops instead of withholding them: the demo's
- * subject IS the decision sequence. A test harness logs every
- * decision; this page does too. For "actual wire-drop" semantics
- * the realtime test harness is the right tool.
+ *   keyed by `ctx.user.id`, bounded by MAX_CHAOS_RUNS. Cleared on
+ *   `stopChaos`, on SPA navigation (`onUnsubscribe`), or on final WS
+ *   close via `onClose(ws)` wired from `src/hooks.ws.js` (multi-tab safe).
+ * - One module-level 100ms `.unref()` ticker runs ONLY while at least one
+ *   run is active and stops automatically when `states` empties.
  */
 
 import { live } from 'svelte-realtime/server'
-import { states } from '$lib/server/chaos-state'
+import {
+	MAX_CHAOS_RUNS,
+	deleteRun,
+	setOnEmpty,
+	states,
+	trackSubscriber,
+	untrackSubscriber
+} from '$lib/server/chaos-state'
 import { TOPICS } from '$lib/server/topics'
 
 const TICK_MS = 100
@@ -52,12 +51,28 @@ function makeRng(seedInput) {
 	}
 }
 
-let armed = false
+/** @type {ReturnType<typeof setInterval> | null} */
+let ticker = null
+/** @type {any} */
+let activePlatform = null
+
+function stopTicker() {
+	if (ticker !== null) {
+		clearInterval(ticker)
+		ticker = null
+	}
+}
+
+setOnEmpty(stopTicker)
 
 function armTicker(platform) {
-	if (armed) return
-	armed = true
-	setInterval(() => {
+	if (platform) activePlatform = platform
+	if (ticker !== null || states.size === 0 || !activePlatform) return
+	ticker = setInterval(() => {
+		if (states.size === 0) {
+			stopTicker()
+			return
+		}
 		for (const [userId, state] of states) {
 			state.tickN++
 			const roll = state.rng()
@@ -65,7 +80,7 @@ function armTicker(platform) {
 			if (!dropped) state.deliveredN++
 			const topic = TOPICS.demoChaosTick(userId)
 			const wireTopic = state.tenantId ? `@t/${state.tenantId}/${topic}` : topic
-			platform.publish(wireTopic, 'created', {
+			activePlatform.publish(wireTopic, 'created', {
 				id: state.tickN,
 				runId: state.runId,
 				tickN: state.tickN,
@@ -76,6 +91,7 @@ function armTicker(platform) {
 			})
 		}
 	}, TICK_MS)
+	ticker.unref?.()
 }
 
 /**
@@ -88,15 +104,29 @@ function armTicker(platform) {
 export const chaosTicks = live.stream(
 	(ctx) => TOPICS.demoChaosTick(ctx.user.id),
 	async (ctx) => {
+		activePlatform = ctx.platform
+		trackSubscriber(ctx.ws, ctx.user?.id)
 		armTicker(ctx.platform)
 		return []
 	},
-	{ merge: 'crud', key: 'id', max: HISTORY_MAX }
+	{
+		merge: 'crud',
+		key: 'id',
+		max: HISTORY_MAX,
+		onUnsubscribe: (ctx) => {
+			untrackSubscriber(ctx.ws, ctx.user?.id)
+		}
+	}
 )
 
-export const startChaos = live(async (ctx, { seed, dropRate }) => {
+export const startChaos = live(async (ctx, options) => {
+	if (!options || typeof options !== 'object') return { ok: false, error: 'Invalid chaos configuration' }
+	const { seed, dropRate } = options
 	const seedNum = Number(seed)
 	if (!Number.isFinite(seedNum)) return { ok: false, error: 'Invalid seed' }
+	if (!states.has(ctx.user.id) && states.size >= MAX_CHAOS_RUNS) {
+		return { ok: false, error: 'Too many active chaos runs right now. Please try again shortly.' }
+	}
 	const drop = Math.max(0, Math.min(1, Number(dropRate) || 0))
 	const runId = crypto.randomUUID()
 	// A new run reuses tick ids from 1. Replace the mounted CRUD stream before
@@ -112,11 +142,12 @@ export const startChaos = live(async (ctx, { seed, dropRate }) => {
 		deliveredN: 0,
 		rng: makeRng(seedNum)
 	})
+	armTicker(ctx.platform)
 	return { ok: true, runId, seed: seedNum | 0, dropRate: drop }
 })
 
 export const stopChaos = live(async (ctx) => {
-	states.delete(ctx.user.id)
+	deleteRun(ctx.user.id)
 	return { ok: true }
 })
 
@@ -127,6 +158,7 @@ export const myChaosState = live(async (ctx) => {
 	return {
 		...base,
 		running: true,
+		runId: s.runId,
 		seed: s.seed,
 		dropRate: s.dropRate,
 		tickN: s.tickN,

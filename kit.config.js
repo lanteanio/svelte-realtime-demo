@@ -45,13 +45,12 @@ const config = {
 	version: { name: process.env.SRD_BUILD_VERSION || String(Date.now()) },
 	adapter: adapter({
 		out,
-		// The app ships its own /healthz route with per-dependency readiness
-		// (Postgres incl. applied migrations, Redis) - the adapter's built-in
-		// liveness probe would shadow it, so it is disabled. /readyz stays on:
-		// it is the only probe that knows about graceful drain (503 the moment
-		// shutdown begins), which the app route cannot see.
+		// Both probes are served by SvelteKit routes so /healthz stays a pure
+		// zero-dependency liveness probe (200 OK even during transient DB/Redis
+		// blips) and /readyz combines graceful drain-state 503 with Postgres
+		// (incl. applied migrations) and Redis readiness checks.
 		healthCheckPath: false,
-		readinessCheckPath: '/readyz',
+		readinessCheckPath: false,
 		websocket: {
 			// `metrics: './src/lib/server/metrics.js'` is deliberately NOT
 			// set. Pointing the adapter at that module makes it bundle a

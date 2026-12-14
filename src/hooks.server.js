@@ -13,6 +13,7 @@ import { STRESS_BOARD_TITLE } from '$lib/board-title'
 import { live } from 'svelte-realtime/server'
 import * as env from '$app/env/private'
 import { deploymentHosts, isAcceptableHost } from '$lib/server/origin-policy'
+import { redactClientIp, sanitizeLogValue, summarizeLogError } from '$lib/server/log-sanitize'
 
 /**
  * Every hostname this deployment answers to, read once at startup. Empty for
@@ -49,17 +50,21 @@ function initializeApplicationData() {
 }
 
 export async function handle({ event, resolve }) {
-	// The readiness route reports dependency health itself and must answer even
-	// when Postgres is down; gating it here would turn its structured 503 into
-	// an opaque 500. Let it (and its sub-paths) through untouched.
-	if (event.url.pathname === '/healthz' || event.url.pathname.startsWith('/healthz/')) {
+	// Liveness (/healthz) and readiness (/readyz) report process and dependency
+	// health directly and must answer even when Postgres is down; gating them
+	// here would turn a structured 503 into an opaque 500.
+	const pathname = event.url.pathname
+	if (
+		pathname === '/healthz' || pathname.startsWith('/healthz/')
+		|| pathname === '/readyz' || pathname.startsWith('/readyz/')
+	) {
 		return resolve(event)
 	}
 	const hostHeader = event.request.headers.get('host')
 	if (!isAcceptableHost(hostHeader, acceptedHosts)) {
 		console.warn(
-			`[host-check] refused host=${hostHeader ?? '(absent)'}` +
-			` path=${event.url.pathname} ip=${event.getClientAddress()}`
+			`[host-check] refused host=${sanitizeLogValue(hostHeader)}` +
+			` path=${sanitizeLogValue(pathname)} ip=${redactClientIp(event.getClientAddress())}`
 		)
 		return new Response('Bad Request', { status: 400, headers: { 'content-type': 'text/plain' } })
 	}
@@ -70,14 +75,20 @@ export async function handle({ event, resolve }) {
 		await initializeApplicationData()
 	}
 	const response = await resolve(event)
-	// Only the framing directive. A full policy would have to enumerate every
-	// script, style and connect source the demo pages use, and getting that
-	// wrong breaks the app; this one directive stands on its own and is the
-	// piece that stops the pages being embedded under another name.
+	// Direct-TLS baseline security headers. Only the framing directive is set
+	// for CSP because pages rely on inline Svelte/Tailwind/chart assets; the
+	// remaining headers harden MIME sniffing, referrer leakage, feature access,
+	// and HTTPS transport without affecting HTTP localhost development.
 	response.headers.set('content-security-policy', "frame-ancestors 'self'")
+	response.headers.set('x-content-type-options', 'nosniff')
+	response.headers.set('referrer-policy', 'strict-origin-when-cross-origin')
+	response.headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()')
+	if (event.url.protocol === 'https:' || (typeof env.ORIGIN === 'string' && env.ORIGIN.startsWith('https://'))) {
+		response.headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains')
+	}
 	return response
 }
 
 export function handleError({ error }) {
-	console.error('[handleError]', error)
+	console.error('[handleError]', summarizeLogError(error))
 }

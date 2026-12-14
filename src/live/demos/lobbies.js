@@ -30,8 +30,18 @@ const codes = shortCodes({
 })
 
 const MESSAGE_MAX = 140
+const MAX_OPEN_TABLES = 64
 
 const TABLE_ID_RE = /^(?:0|[1-9]\d{0,10})$/
+
+/** @type {Map<string, number>} */
+const activeTables = new Map()
+
+function tableIdFromTopic(topic) {
+	if (typeof topic !== 'string') return null
+	const idx = topic.lastIndexOf(':')
+	return idx >= 0 ? topic.slice(idx + 1) : null
+}
 
 function validTableId(id) {
 	if (typeof id !== 'string' || !TABLE_ID_RE.test(id)) return false
@@ -58,9 +68,24 @@ export const lobby = live.room({
 	topic: (ctx, id) => TOPICS.demoLobbiesRoom(id),
 	topicArgs: 1,
 	// Validate the table id in guard rather than inside topic so replay pattern
-	// inference stays intact on the room's owner sub-stream.
+	// inference stays intact on the room's owner sub-stream. Bound new open
+	// tables so random table-id floods cannot grow the enumerable directory
+	// unboundedly.
 	guard: (_ctx, id) => {
 		requireTableId(id)
+		if (!activeTables.has(id) && activeTables.size >= MAX_OPEN_TABLES) {
+			throw new LiveError('FULL', 'Too many open lobby tables right now. Join an existing table or try again shortly.')
+		}
+	},
+	onJoin: (_ctx, id) => {
+		activeTables.set(id, (activeTables.get(id) ?? 0) + 1)
+	},
+	onLeave: (_ctx, topic) => {
+		const id = tableIdFromTopic(topic)
+		if (!id) return
+		const next = (activeTables.get(id) ?? 0) - 1
+		if (next <= 0) activeTables.delete(id)
+		else activeTables.set(id, next)
 	},
 	init: async () => [],
 	// meta is resolved once when the table opens (first subscriber) and is

@@ -7,7 +7,7 @@
 import { live } from 'svelte-realtime/server'
 import { cursor, presence } from '$lib/server/redis'
 import { TOPICS } from '$lib/server/topics'
-import { getBoard } from '$lib/server/db'
+import { boardExistence } from '$lib/server/board-existence'
 import { validateBoardId } from '$lib/server/validate'
 import { createBoardPresenceLifecycle } from '$lib/server/board-presence'
 
@@ -19,7 +19,7 @@ export const observeBoard = live.stream(
 	(ctx) => boardLifecycle.load(ctx),
 	{
 		merge: 'set',
-		access: async (_ctx, boardId) => Boolean(await getBoard(validateBoardId(boardId))),
+		access: async (_ctx, boardId) => boardExistence.exists(validateBoardId(boardId)),
 		onSubscribe: (ctx, topic) => boardLifecycle.attach(ctx, topic, 'observer'),
 		onUnsubscribe: (ctx, topic) => boardLifecycle.detach(ctx, topic, 'observer')
 	}
@@ -32,7 +32,7 @@ export const participateBoard = live.stream(
 	{
 		merge: 'set',
 		classOfService: 'background',
-		access: async (_ctx, boardId) => Boolean(await getBoard(validateBoardId(boardId))),
+		access: async (_ctx, boardId) => boardExistence.exists(validateBoardId(boardId)),
 		onSubscribe: (ctx, topic) => boardLifecycle.attach(ctx, topic, 'participant'),
 		onUnsubscribe: (ctx, topic) => boardLifecycle.detach(ctx, topic, 'participant')
 	}
