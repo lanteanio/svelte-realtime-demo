@@ -60,8 +60,10 @@
 		// Speed and bias deliberately do NOT come from here any more; the
 		// streams above own them. The item catalog is fixed server config, so
 		// a one-shot read is the right shape for it.
-		const s = await myTopkState()
-		items = s?.items ?? []
+		try {
+			const s = await myTopkState()
+			items = s?.items ?? []
+		} catch { /* catalog falls back to item ids */ }
 	})
 
 	function nameById(id) {
@@ -76,7 +78,7 @@
 		if (!speedSendTimer) {
 			speedSendTimer = setTimeout(() => {
 				speedSendTimer = null
-				setSpeed(speedVal)
+				void setSpeed(speedVal).catch(() => {})
 			}, 250)
 		}
 	}
@@ -86,12 +88,16 @@
 			clearTimeout(speedSendTimer)
 			speedSendTimer = null
 		}
-		await setSpeed(speedVal)
+		try {
+			await setSpeed(speedVal)
+		} catch { /* stream control reconciles authoritative value */ }
 	}
 
 	async function handleBias(b) {
 		biasVal = b
-		await setBias(b)
+		try {
+			await setBias(b)
+		} catch { /* stream control reconciles authoritative value */ }
 	}
 
 	const BIASES = [

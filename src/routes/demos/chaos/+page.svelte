@@ -9,7 +9,7 @@
 
 	This is the property `createTestEnv({ chaos: { dropRate, seed } })`
 	gives you in realtime's test harness. The page is a runtime
-	teaching aid; the real harness lives in `svelte-realtime/test`.
+	teaching aid; the real harness lives in `svelte-realtime/testing`.
 -->
 <script>
 	import { onMount } from 'svelte'
@@ -53,11 +53,18 @@
 	})
 
 	onMount(async () => {
-		const s = await myChaosState()
-		running = !!s?.running
-		if (s?.running) {
-			seedInput = String(s.seed)
-			dropRate = s.dropRate
+		try {
+			const s = await myChaosState()
+			running = !!s?.running
+			if (s?.running) {
+				seedInput = String(s.seed)
+				dropRate = s.dropRate
+				if (s.runId) {
+					activeRun = { runId: s.runId, seed: s.seed, dropRate: s.dropRate }
+				}
+			}
+		} catch (err) {
+			actionError = `Could not read chaos state: ${err?.message ?? err}`
 		}
 	})
 

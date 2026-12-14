@@ -58,20 +58,27 @@
 	})
 
 	// --- Inbox: incoming pushes waiting for the user to ack ---
-	/** @type {{ id: string, fromUserName: string, fromUserColor: string, text: string, sentAt: number, resolve: (v: any) => void }[]} */
+	// Server push timeout is 8s (notifications.js PUSH_TIMEOUT_MS); auto-expire
+	// unanswered cards shortly after so timed-out cards do not leave dead buttons.
+	const CARD_EXPIRY_MS = 8500
+	/** @type {{ id: string, fromUserName: string, fromUserColor: string, text: string, sentAt: number, resolve: (v: any) => void, timer: ReturnType<typeof setTimeout> }[]} */
 	let incoming = $state([])
 
 	let unregisterPush = null
 	onMount(() => {
 		unregisterPush = onPush('demos:notification', (data) => {
 			return new Promise((resolve) => {
+				const timer = setTimeout(() => {
+					incoming = incoming.filter((c) => c.id !== data.id)
+				}, CARD_EXPIRY_MS)
 				const card = {
 					id: data.id,
 					fromUserName: data.fromUserName,
 					fromUserColor: data.fromUserColor,
 					text: data.text,
 					sentAt: data.sentAt,
-					resolve
+					resolve,
+					timer
 				}
 				incoming = [...incoming, card]
 			})
@@ -79,11 +86,13 @@
 	})
 	onDestroy(() => {
 		unregisterPush?.()
+		for (const card of incoming) clearTimeout(card.timer)
 	})
 
 	function ackIncoming(cardId, ack) {
 		const card = incoming.find((c) => c.id === cardId)
 		if (!card) return
+		clearTimeout(card.timer)
 		card.resolve({ ack })
 		incoming = incoming.filter((c) => c.id !== cardId)
 	}
@@ -158,12 +167,16 @@
 
 	// --- Live "fires in Ns" countdown for scheduled entries ---
 	let nowMs = $state(Date.now())
-	let clockTimer = null
-	onMount(() => {
-		clockTimer = setInterval(() => { nowMs = Date.now() }, 250)
-	})
-	onDestroy(() => {
-		if (clockTimer) clearInterval(clockTimer)
+	const clockIntervalMs = $derived(
+		scheduledList.length > 0 ? 250 :
+		activityList.length > 0 ? 1000 :
+		0
+	)
+	$effect(() => {
+		if (!clockIntervalMs) return
+		nowMs = Date.now()
+		const timer = setInterval(() => { nowMs = Date.now() }, clockIntervalMs)
+		return () => clearInterval(timer)
 	})
 
 	function secondsUntil(fireAt) {

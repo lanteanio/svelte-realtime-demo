@@ -73,8 +73,8 @@
 			draft = ''
 			sendError = null
 		} catch (err) {
-			if (!refusalCodes.includes(err?.code)) throw err
-			sendError = err
+			if (refusalCodes.includes(err?.code)) sendError = err
+			else retryWarning = err?.message ? `Could not send message: ${err.message}` : 'Could not send message.'
 		} finally {
 			sending = false
 		}

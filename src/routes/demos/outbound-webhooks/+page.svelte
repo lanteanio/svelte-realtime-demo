@@ -20,6 +20,7 @@
 	const me = $derived(visitor.current)
 
 	const POLL_MS = 3000
+	const PENDING_FAIL_TIMEOUT_MS = 30_000
 
 	let receipts = $state(/** @type {any[]} */ ([]))
 	let dlqRows = $state(/** @type {any[]} */ ([]))
@@ -49,7 +50,10 @@
 			receipts = Array.isArray(r) ? r : []
 			dlqRows = Array.isArray(d) ? d : []
 			pollError = ''
-			if (pendingFail && dlqRows.some((row) => row.orderId === pendingFail.id)) {
+			if (pendingFail && (
+				dlqRows.some((row) => row.orderId === pendingFail.id)
+				|| Date.now() - pendingFail.placedAt >= PENDING_FAIL_TIMEOUT_MS
+			)) {
 				pendingFail = null
 			}
 		} catch (err) {
@@ -66,6 +70,9 @@
 			// Poll fast while a failing delivery is in flight so the
 			// dead-letter lands on screen close to when it really happened.
 			nowMs = Date.now()
+			if (pendingFail && nowMs - pendingFail.placedAt >= PENDING_FAIL_TIMEOUT_MS) {
+				pendingFail = null
+			}
 			if (pendingFail) refresh()
 		}, 1000)
 		const slowTimer = setInterval(() => {
@@ -201,6 +208,9 @@
 			<h2 class="section-title card-title">
 				Sink receipts <span class="font-normal">(<span data-testid="ow-receipts-count">{receipts.length}</span>)</span>
 			</h2>
+			{#if pollError}
+				<p class="text-xs text-error" role="alert" data-testid="ow-poll-error">Could not refresh receipts/DLQ: {pollError}</p>
+			{/if}
 			<ul class="text-xs font-mono space-y-1" data-testid="ow-receipts">
 				{#each receipts as r, i (r.at + ':' + i)}
 					<li class="flex flex-wrap items-center gap-2" data-testid="ow-receipt-row">

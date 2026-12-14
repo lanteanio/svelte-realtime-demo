@@ -46,6 +46,8 @@
 	// deliberately has no replay sequence for gap-fill.
 	let notesResume = $state(0)
 	const notesStore = $derived(boardNotes(notes(boardId, notesResume)))
+	const notesError = $derived(notesStore.error)
+	const noteRows = $derived($notesStore)
 	const noteMovesStore = $derived(noteMoves(boardId))
 	const settingsStore = $derived(settings(boardId))
 	const activityStore = $derived(activity(boardId))
@@ -445,7 +447,11 @@
 			if (item.note_id === noteId) current = z
 			else otherMax = Math.max(otherMax, z)
 		}
-		if (current !== undefined && current <= otherMax) focusNote(boardId, noteId, Math.max(0, otherMax) + 1)
+		if (current !== undefined && current <= otherMax) {
+			focusNote(boardId, noteId, Math.max(0, otherMax) + 1).catch(error =>
+				reportNoteError(error?.message ?? 'Could not focus the note')
+			)
+		}
 	}
 
 	let viewport = $state.raw(null)
@@ -536,11 +542,11 @@
 	let rateLimitCountdown = $state(0)
 
 	$effect(() => {
-		const msg = $notesStore?.error?.message
+		const msg = $notesError?.message
 		if (!msg) return
 		const match = msg.match(/Retry in (\d+)s/)
 		if (!match) return
-		rateLimitCountdown = parseInt(match[1])
+		rateLimitCountdown = parseInt(match[1], 10)
 		const timer = setInterval(() => {
 			rateLimitCountdown--
 			if (rateLimitCountdown <= 0) clearInterval(timer)
@@ -563,14 +569,15 @@
 <span class="sr-only" role="status" aria-atomic="true" data-testid="board-note-announcement">{noteAnnouncement}</span>
 
 <main class="flex min-h-0 flex-1 flex-col">
+<!-- Error state: checked before the undefined spinner while noteRows still
+     subscribes to $notesStore unconditionally above so the stream starts. -->
+{#if $notesError && !$notesError.message?.includes('Retry')}
+	<div class="alert alert-error m-4" role="alert" data-testid="board-notes-error">{$notesError.message}</div>
 <!-- Loading state: notes stream hasn't returned data yet -->
-{#if $notesStore === undefined}
+{:else if noteRows === undefined}
 	<div class="flex justify-center items-center h-[80vh]">
 		<span class="loading loading-spinner loading-lg"></span>
 	</div>
-<!-- Error state: something went wrong (but not rate limiting) -->
-{:else if $notesStore?.error && !$notesStore.error.message?.includes('Retry')}
-	<div class="alert alert-error m-4">{$notesStore.error.message}</div>
 <!-- Normal state: board is loaded -->
 {:else}
 	<div class="flex min-h-0 flex-1 flex-col" data-testid="board-workspace">

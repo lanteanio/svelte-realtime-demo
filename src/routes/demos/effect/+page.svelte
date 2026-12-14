@@ -101,9 +101,12 @@
 		if (clearing) return
 		if (!await confirmDestructive('Clear all three shared effect feeds?')) return
 		clearing = true
+		lastError = ''
 		try {
 			await clearFeeds()
 			receipt = null
+		} catch (err) {
+			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
 		} finally {
 			clearing = false
 		}

@@ -33,7 +33,7 @@ export function foldBoardNotes(events) {
  * @param {import('svelte-realtime/client').StreamStore<any>} stream
  */
 export function boardNotes(stream) {
-	return readable(/** @type {any} */ (undefined), set => {
+	const store = readable(/** @type {any} */ (undefined), set => {
 		let compacted
 		return stream.subscribe(events => {
 			if (!Array.isArray(events)) return set(events)
@@ -48,4 +48,9 @@ export function boardNotes(stream) {
 			set(rows.slice())
 		})
 	})
+	return {
+		subscribe: store.subscribe,
+		error: stream.error,
+		status: stream.status
+	}
 }

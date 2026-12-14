@@ -47,7 +47,7 @@
 				}
 			}
 		})
-		const offShed = shedEvents.subscribe((v) => { shedRows = (v ?? []).slice().reverse() })
+		const offShed = shedEvents.subscribe((v) => { shedRows = v ?? [] })
 		return () => { offTick(); offShed(); clearTimeout(burstTimer) }
 	})
 
@@ -71,10 +71,22 @@
 			busyCount = null
 		}
 	}
-	async function handleSimulate() { await simulateShed() }
+	async function handleSimulate() {
+		lastError = ''
+		try {
+			await simulateShed()
+		} catch (err) {
+			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
+		}
+	}
 	async function handleClear() {
 		if (!await confirmDestructive('Clear the shared shed log?')) return
-		await clearShedLog()
+		lastError = ''
+		try {
+			await clearShedLog()
+		} catch (err) {
+			lastError = err?.code ? `${err.code}: ${err.message ?? ''}` : (err?.message ?? String(err))
+		}
 	}
 
 	function fmtTs(ts) { return new Date(ts).toLocaleTimeString() }

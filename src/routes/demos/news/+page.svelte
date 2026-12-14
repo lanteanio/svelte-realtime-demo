@@ -67,9 +67,11 @@
 		// The rate deliberately does NOT come from here any more; the stream
 		// above owns it. The lengths are fixed server config, so a one-shot
 		// read is the right shape for them.
-		const s = await myNewsState()
-		maxHeadlineLen = s?.maxHeadlineLen ?? 80
-		maxSummaryLen = s?.maxSummaryLen ?? 200
+		try {
+			const s = await myNewsState()
+			maxHeadlineLen = s?.maxHeadlineLen ?? 80
+			maxSummaryLen = s?.maxSummaryLen ?? 200
+		} catch { /* defaults remain usable */ }
 	})
 
 	const sortedStories = $derived(
@@ -88,7 +90,11 @@
 
 	async function handleSpeedChange(e) {
 		speedVal = Number(e.target.value)
-		await setSpeed(speedVal)
+		try {
+			await setSpeed(speedVal)
+		} catch (err) {
+			publishError = err?.message ?? String(err)
+		}
 	}
 
 	async function handlePublish(e) {

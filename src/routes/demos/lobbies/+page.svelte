@@ -353,7 +353,7 @@
 						disabled={!isOwner}
 						data-testid="lob-close"
 					>
-						Close table (owner only)
+						Clear table feed (owner only)
 					</button>
 					{#if !isOwner}
 						<p class="text-xs text-muted">

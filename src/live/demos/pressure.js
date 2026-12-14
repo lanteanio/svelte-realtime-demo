@@ -83,7 +83,7 @@ export const shedEvents = live.stream(
 		}
 		return out
 	},
-	{ merge: 'crud', key: 'id' }
+	{ merge: 'crud', key: 'id', prepend: true }
 )
 
 /**

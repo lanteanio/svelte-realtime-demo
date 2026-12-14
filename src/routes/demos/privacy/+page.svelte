@@ -47,11 +47,13 @@
 	let tickedReset = $state(/** @type {number | null} */ (null))
 
 	onMount(() => {
-		const offRaw = rawMood.round.subscribe(v => { raw = v ?? undefined })
-		// Subscribing may synchronously replay a cached value from an earlier
-		// visit. Wait for a protected snapshot from this socket.
-		const offProtected = privateMood.round.subscribe(v => {
-			if (connected) protectedState = v ?? undefined
+		let protectedStreamReady = false
+		let latestProtected = undefined
+		const offProtectedStatus = privateMood.round.status.subscribe(next => {
+			protectedStreamReady = next === 'connected'
+			if (connected && protectedStreamReady && latestProtected !== undefined) {
+				protectedState = latestProtected
+			}
 		})
 		const offStatus = status.subscribe(next => {
 			// A hidden tab can suspend a still-live socket.
@@ -59,12 +61,21 @@
 			if (connected === open) return
 			connected = open
 			connection++
-			if (connected) void refreshRound()
-			else {
+			if (connected) {
+				if (protectedStreamReady && latestProtected !== undefined) protectedState = latestProtected
+				void refreshRound()
+			} else {
 				round = null
 				protectedState = undefined
 				tickedReset = null
 			}
+		})
+		const offRaw = rawMood.round.subscribe(v => { raw = v ?? undefined })
+		// Subscribing may synchronously replay a cached value from an earlier
+		// visit. Wait until the stream confirms connected on this socket.
+		const offProtected = privateMood.round.subscribe(v => {
+			latestProtected = v ?? undefined
+			if (connected && protectedStreamReady) protectedState = latestProtected
 		})
 		const poll = setInterval(refreshRound, 5000)
 		const tick = setInterval(() => {
@@ -74,6 +85,7 @@
 			connected = false
 			connection++
 			offStatus()
+			offProtectedStatus()
 			offRaw()
 			offProtected()
 			clearInterval(poll)

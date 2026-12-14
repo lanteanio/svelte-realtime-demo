@@ -98,10 +98,14 @@
 		})
 		pushHandlerInstalled = true
 
-		const s = await myUploadState()
-		maxFileBytes = s?.maxFileBytes ?? maxFileBytes
-		maxFiles = s?.maxFiles ?? maxFiles
-		idempotencyEnabled = Boolean(s?.idempotencyEnabled)
+		try {
+			const s = await myUploadState()
+			maxFileBytes = s?.maxFileBytes ?? maxFileBytes
+			maxFiles = s?.maxFiles ?? maxFiles
+			idempotencyEnabled = Boolean(s?.idempotencyEnabled)
+		} catch (err) {
+			lastError = err?.message ? `Could not load upload limits: ${err.message}` : ''
+		}
 	})
 
 	// pushReady gates the user-targeted push test: it must mean both
