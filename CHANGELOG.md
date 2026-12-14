@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Chat and lobby room handlers validate room and table identifiers on the server before storing or publishing, and chat cleanup removes invalid stored room names without publishing to them.
 - The replay badge now identifies rows read from the buffer without comparing browser and server clocks.
 - Pausing the replay demo includes rows the browser received just before the next paint. The last visible row now matches the resume cursor. The page explains the replay tag and stops its timer when you leave.
 - The replay demo keeps a tick whose Redis reply was lost and sends it before the next tick. Each tenant must have a stored copy before the next row is allocated. An incomplete durable range now reloads the recent window.

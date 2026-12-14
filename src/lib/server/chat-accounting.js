@@ -32,6 +32,9 @@ local offered = {general=true, random=true, private=true}
 
 local function data(id) return 'demos:chat:room:' .. id end
 local function charges(id) return 'demos:chat:charges:' .. id end
+local function validRoom(id)
+  return type(id) == 'string' and #id > 0 and #id <= 64 and string.match(id, '^[A-Za-z0-9_%-]+$') ~= nil
+end
 local function count(key, field) return tonumber(redis.call('HGET', key, field) or 0) end
 -- No room or durable message ledger contains a visitor identifier. Dropping
 -- this single association detaches all their reservations, including ones
@@ -132,7 +135,11 @@ local function release(id)
   redis.call('ZREM', dirty, id)
   redis.call('ZREM', payloadExpiry, id)
   redis.call('HDEL', anchors, id)
-  redis.call('DEL', data(id))
+  redis.call('UNLINK', data(id))
+end
+local function dropInvalid(id)
+  release(id)
+  redis.call('ZREM', legacy, id)
 end
 local function reject(reason)
   redis.call('HINCRBY', totals, 'reject:' .. reason, 1)
@@ -143,13 +150,10 @@ end
 -- Consume one indexed room per operation, including writes from a rolling
 -- deployment. New admissions wait for unmeasured legacy history to be charged.
 local function adopt(id, timestamp)
-  if #id > 64 or not string.match(id, '^[%w_%-]+$') then
-    -- Older public writers could leave unreachable invalid list names. A
-    -- native asynchronous delete here avoids returning them as topics.
-    redis.call('UNLINK', data(id))
-    redis.call('ZREM', original, id)
-    redis.call('ZREM', legacy, id)
-    redis.call('ZREM', dirty, id)
+  if not validRoom(id) then
+    -- Older public writers could leave unreachable invalid list names. Drop
+    -- them directly so they are never returned as topics.
+    dropInvalid(id)
     return true
   end
   local newCustom = not offered[id] and not redis.call('ZSCORE', leases, id)
@@ -217,6 +221,10 @@ local function roomCount()
   return result
 end
 local function discoverRoom(id, originalScore)
+  if not validRoom(id) then
+    dropInvalid(id)
+    return
+  end
   local known = redis.call('ZSCORE', leases, id)
   local n = redis.call('LLEN', data(id))
   -- A tracked room whose wire list expired natively has no data key left while
@@ -359,6 +367,7 @@ return count(scan, 'ready')
 `
 
 export const CHAT_WRITE = CHAT_ACCOUNTING + `
+if not validRoom(room) then return {0, {}} end
 if KEYS[1] and redis.call('HGET', KEYS[1], 'id') ~= owner then return {-1, {}} end
 maintenance()
 if redis.call('ZSCORE', original, room) or redis.call('EXISTS', data(room)) == 1 then
@@ -443,13 +452,16 @@ return {1, evicted}
 `
 
 export const CHAT_EMPTY = CHAT_ACCOUNTING + `
+if not validRoom(room) then
+  dropInvalid(room)
+  return {}
+end
 local result = {}
 if redis.call('ZSCORE', original, room) or redis.call('EXISTS', data(room)) == 1 then
   discoverRoom(room, redis.call('ZSCORE', original, room))
 end
-if redis.call('ZSCORE', legacy, room) and (not string.match(room, '^[%w_%-]+$') or #room > 64
-    or (not offered[room] and not redis.call('ZSCORE', leases, room) and redis.call('HLEN', creators) >= fleetRooms)) then
-  -- Surplus/invalid older rooms keep no new lease. Publish their rows in
+if redis.call('ZSCORE', legacy, room) and (not offered[room] and not redis.call('ZSCORE', leases, room) and redis.call('HLEN', creators) >= fleetRooms) then
+  -- Surplus older rooms keep no new lease. Publish their rows in
   -- bounded slices while retaining existing valid rooms and reservations.
   for i = 1, rowBatch do
     local raw = redis.call('LPOP', data(room))
@@ -488,14 +500,43 @@ return result
 
 export const CHAT_PURGE_ROOMS = CHAT_ACCOUNTING + `
 maintenance()
-local ids = redis.call('ZRANGE', dirty, 0, roomBatch - 1)
-for _, id in ipairs(ids) do redis.call('ZADD', dirty, redis.call('HINCRBY', totals, 'sequence', 1), id) end
-return ids
+local valid = {}
+local seen = {}
+local scanned = 0
+local limit = math.max(roomBatch * 16, 64)
+while #valid < roomBatch and scanned < limit do
+  local batch = redis.call('ZRANGE', dirty, 0, roomBatch - 1)
+  if #batch == 0 then break end
+  local dropped = false
+  for _, id in ipairs(batch) do
+    if seen[id] then return valid end
+    scanned = scanned + 1
+    if not validRoom(id) then
+      dropInvalid(id)
+      dropped = true
+    else
+      seen[id] = true
+      redis.call('ZADD', dirty, redis.call('HINCRBY', totals, 'sequence', 1), id)
+      valid[#valid + 1] = id
+      if #valid >= roomBatch then break end
+    end
+  end
+  if not dropped then break end
+end
+return valid
 `
 
 export const CHAT_TRACKED = CHAT_ACCOUNTING + `
 maintenance()
-local rooms = redis.call('ZREVRANGE', leases, 0, fleetRooms + 2)
+local raw = redis.call('ZREVRANGE', leases, 0, fleetRooms + 2)
+local rooms = {}
+for _, id in ipairs(raw) do
+  if not validRoom(id) then
+    dropInvalid(id)
+  else
+    rooms[#rooms + 1] = id
+  end
+end
 if room ~= 'sources' then return rooms end
 local result = {}
 for i, id in ipairs(rooms) do

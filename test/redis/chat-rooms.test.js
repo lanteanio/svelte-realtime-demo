@@ -634,3 +634,71 @@ test('natural room payload expiry refunds in place without tripping legacy recon
 		for (let i = 0; i < padKeys.length; i += 500) await a.unlink(...padKeys.slice(i, i + 500))
 	}
 })
+
+test('stored invalid room names are removed without ever being returned by purge or tracking', async () => {
+	const store = createChatRooms(a, { purgeRooms: 2, purgeMessages: 4 })
+	// Warm the inventory first so subsequent seeded invalid entries hit
+	// CHAT_PURGE_ROOMS and CHAT_TRACKED directly rather than being swept by prepare().
+	assert.equal((await store.push('general', message('bob', 'valid'), 'bob')).admitted, true)
+	assert.equal((await store.push('random', message('bob', 'valid-2'), 'bob')).admitted, true)
+	assert.equal((await store.stats()).ready, true)
+
+	const [seconds] = await a.time()
+	const nowMs = Number(seconds) * 1000
+	// Seed more invalid dirty entries than purgeRooms (2) ahead of the valid rooms.
+	const badDirty = ['bad"room', 'bad\\room', 'bad\nroom', 'bad\x00room', 'space room']
+	for (const bad of badDirty) {
+		await a.rpush(chatRoomKey(bad), message('alice', 'legacy'))
+		await a.zadd('demos:chat:rooms', nowMs, bad)
+		await a.zadd('demos:chat:dirty', 0, bad)
+		await a.zadd('demos:chat:leases', nowMs, bad)
+	}
+	// Defer CHAT_WARM so takePurgeRooms() exercises CHAT_PURGE_ROOMS's own drop loop.
+	await a.hset('demos:chat:reconcile', 'next-page', nowMs + 60_000)
+	for (const bad of badDirty) {
+		assert.notEqual(await a.zscore('demos:chat:dirty', bad), null, `dirty seeded for ${JSON.stringify(bad)}`)
+		assert.equal(await a.exists(chatRoomKey(bad)), 1, `list seeded for ${JSON.stringify(bad)}`)
+	}
+
+	const purged = await store.takePurgeRooms()
+	assert.deepEqual(purged, ['general', 'random'])
+	for (const bad of badDirty) {
+		assert.equal(await a.exists(chatRoomKey(bad)), 0, `CHAT_PURGE_ROOMS removed list for ${JSON.stringify(bad)}`)
+		assert.equal(await a.zscore('demos:chat:dirty', bad), null, `CHAT_PURGE_ROOMS removed dirty for ${JSON.stringify(bad)}`)
+		assert.equal(await a.zscore('demos:chat:leases', bad), null, `CHAT_PURGE_ROOMS removed lease for ${JSON.stringify(bad)}`)
+		assert.equal(await a.zscore('demos:chat:rooms', bad), null, `CHAT_PURGE_ROOMS removed original for ${JSON.stringify(bad)}`)
+	}
+
+	// Seed invalid leases directly with deferred warm and verify CHAT_TRACKED drops them
+	// for both tracked() and trackedSources().
+	const badTracked = ['lease"bad', 'lease\\bad']
+	for (const bad of badTracked) {
+		await a.rpush(chatRoomKey(bad), message('alice', 'legacy'))
+		await a.zadd('demos:chat:leases', nowMs + 1000, bad)
+	}
+	await a.hset('demos:chat:reconcile', 'verified', Number(seconds))
+	assert.notEqual(await a.zscore('demos:chat:leases', badTracked[0]), null)
+	assert.deepEqual((await store.tracked()).sort(), ['general', 'random'])
+	for (const bad of badTracked) {
+		assert.equal(await a.exists(chatRoomKey(bad)), 0, `CHAT_TRACKED removed list for ${JSON.stringify(bad)}`)
+		assert.equal(await a.zscore('demos:chat:leases', bad), null, `CHAT_TRACKED removed lease for ${JSON.stringify(bad)}`)
+	}
+
+	await a.rpush(chatRoomKey('source\nbad'), message('alice', 'legacy'))
+	await a.zadd('demos:chat:leases', nowMs + 1000, 'source\nbad')
+	assert.deepEqual((await store.trackedSources()).map(([id]) => id).sort(), ['general', 'random'])
+	assert.equal(await a.exists(chatRoomKey('source\nbad')), 0)
+	assert.equal(await a.zscore('demos:chat:leases', 'source\nbad'), null)
+
+	// Direct empty() on an invalid name removes any remaining key and yields no rows to publish.
+	await a.rpush(chatRoomKey('direct"bad'), message('alice', 'legacy'))
+	await a.zadd('demos:chat:reconcile-pending', nowMs, 'direct"bad')
+	assert.deepEqual(await store.empty('direct"bad'), [])
+	assert.equal(await a.exists(chatRoomKey('direct"bad')), 0)
+
+	// Reconciliation cleans unindexed invalid room lists without tripping legacy_pending.
+	await a.rpush(chatRoomKey('unindexed\\bad'), message('alice', 'legacy'))
+	for (let i = 0; i < 10 && !await store.reconcile(); i++) { /* continue bounded pages */ }
+	assert.equal((await store.stats()).ready, true)
+	assert.equal(await a.exists(chatRoomKey('unindexed\\bad')), 0)
+})

@@ -386,7 +386,8 @@
 			Feistel bijection, so adjacent table numbers map to unrelated codes
 			and <code>decode</code> recovers the id server-side (the
 			<code>resolveCode</code> RPC) with no lookup table. A code is a share
-			handle, not authorization - this room is deliberately guard-free.
+			handle, not authorization - access stays open, and the room guard only
+			checks the table number format.
 			Ownership succession is deterministic: first joiner claims, the
 			longest-joined member inherits on departure.
 			See <a class="link" href="https://github.com/lanteanio/svelte-realtime-demo/blob/main/src/live/demos/lobbies.js" target="_blank" rel="noopener noreferrer">lobbies.js</a>.

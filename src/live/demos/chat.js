@@ -120,7 +120,7 @@ async function pushMessage(roomId, msg, ctx) {
 // All admitted scopes load the same stored room list, so retirements and new
 // messages go out across every scope.
 function publishRemovedMessages(ctx, roomId, rows) {
-	if (!rows.length) return 0
+	if (!rows.length || !validRoomId(roomId)) return 0
 	const topic = TOPICS.demoChatRoom(roomId)
 	// A scoped RPC's ctx.publish would send the bare copy back to its own
 	// tenant. The framework's server publish uses the configured cluster bus.
@@ -142,10 +142,7 @@ function publishRemovedMessages(ctx, roomId, rows) {
 }
 
 export const chat = live.room({
-	topic: (ctx, roomId) => {
-		requireRoomId(roomId)
-		return TOPICS.demoChatRoom(roomId)
-	},
+	topic: (ctx, roomId) => TOPICS.demoChatRoom(roomId),
 	init: async (ctx, roomId) => loadMessages(roomId),
 	meta: (roomId) => ({
 		label: roomId === 'private' ? 'Private' : roomId === 'random' ? 'Random' : 'General',
@@ -179,6 +176,7 @@ export async function purge(ctx) {
 		let emptied = 0
 		for (const roomId of roomIds) {
 			const raws = await chatRooms().empty(roomId)
+			if (!validRoomId(roomId)) continue
 			if (raws.length > 0) emptied++
 			messageCount += publishRemovedMessages(ctx, roomId, raws)
 		}

@@ -110,19 +110,24 @@ export function createChatRooms(client, overrides = {}) {
 		},
 		async takePurgeRooms() {
 			await run(CHAT_WARM)
-			return /** @type {string[]} */ (await run(CHAT_PURGE_ROOMS))
+			return (/** @type {string[]} */ (await run(CHAT_PURGE_ROOMS))).filter(validRoomId)
 		},
 		async empty(roomId) {
-			if (!validRoomId(roomId)) return []
+			if (!validRoomId(roomId)) {
+				if (typeof roomId === 'string' && roomId.length > 0 && roomId.length <= 4096) {
+					await run(CHAT_EMPTY, roomId)
+				}
+				return []
+			}
 			return /** @type {string[]} */ (await run(CHAT_EMPTY, roomId))
 		},
 		async tracked() {
 			await prepare(true)
-			return /** @type {string[]} */ (await run(CHAT_TRACKED))
+			return (/** @type {string[]} */ (await run(CHAT_TRACKED))).filter(validRoomId)
 		},
 		async trackedSources() {
 			await prepare(true)
-			return /** @type {[string, string][]} */ (await run(CHAT_TRACKED, 'sources'))
+			return (/** @type {[string, string][]} */ (await run(CHAT_TRACKED, 'sources'))).filter(([id]) => validRoomId(id))
 		},
 		/** @param {string[]} roomIds @param {Map<string, string>} [sources] */
 		async renew(roomIds, sources) {

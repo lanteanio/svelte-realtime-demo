@@ -10,7 +10,7 @@ import { anonymousRpcIdentity, attachSourceDigest, sourceDigestOf } from '../../
 // Evaluate the real module with its imports replaced. The room index itself
 // runs against real Redis in test/redis/chat-rooms.test.js; here it records
 // what the handlers ask of it.
-async function chatModule({ admitted = true, unavailable = false, tenantId = null, failedRemovalScope = undefined, session = null, source = 'a'.repeat(64) } = {}) {
+async function chatModule({ admitted = true, unavailable = false, tenantId = null, failedRemovalScope = undefined, session = null, source = 'a'.repeat(64), purgeRooms = ['general', 'random', 'private', 'e2e-room'] } = {}) {
 	const calls = { admits: [], pushes: [], emptied: [], published: [], direct: [] }
 	class LiveError extends Error { constructor(code, message) { super(message); this.code = code } }
 	const live = Object.assign((handler) => handler, {
@@ -24,7 +24,7 @@ async function chatModule({ admitted = true, unavailable = false, tenantId = nul
 			return { admitted, evicted: [JSON.stringify({ id: 'evicted-1', text: 'old message body', userId: 'old-author' })] }
 		},
 		empty: async (roomId) => { calls.emptied.push(roomId); return [JSON.stringify({ id: `${roomId}-1` })] },
-		takePurgeRooms: async () => ['general', 'random', 'private', 'e2e-room']
+		takePurgeRooms: async () => purgeRooms
 	}
 	// Direct commands only exist so that code bypassing the room index still
 	// runs and fails on its outcome rather than here. The keyspace holds far
@@ -77,7 +77,7 @@ async function chatModule({ admitted = true, unavailable = false, tenantId = nul
 	return { module, calls, ctx, publishFor }
 }
 
-const INVALID_ROOM_IDS = ['x'.repeat(65), 'x'.repeat(512 * 1024), '', 'a b', 'a:b', 'a/b', null, 42]
+const INVALID_ROOM_IDS = ['x'.repeat(65), 'x'.repeat(512 * 1024), '', 'a b', 'a:b', 'a/b', 'bad"id', 'bad\\id', 'bad\nid', 'bad\rid', 'bad\x00id', 'bad\uD800id', null, 42]
 
 test('a message to a malformed room id is refused before any write', async () => {
 	for (const roomId of INVALID_ROOM_IDS) {
@@ -151,6 +151,14 @@ test('purge empties the rooms returned by takePurgeRooms, publishing removals to
 	assert.deepEqual(calls.published, calls.emptied.flatMap(roomId =>
 		[null, 'acme', 'globex'].map(scope => [scope, `demos:chat:${roomId}`, 'deleted', { id: `${roomId}-1` }])
 	))
+})
+
+test('purge never publishes to an invalid stored room name', async () => {
+	const badIds = ['bad"room', 'bad\\room', 'bad\nroom', 'bad\x00room']
+	const { module, calls, ctx } = await chatModule({ purgeRooms: [...badIds, 'general'] })
+	assert.deepEqual(await module.purge(ctx), { rooms: 1, messages: 1 })
+	assert.deepEqual(calls.emptied, [...badIds, 'general'])
+	assert.deepEqual(calls.published, [null, 'acme', 'globex'].map(scope => [scope, 'demos:chat:general', 'deleted', { id: 'general-1' }]))
 })
 
 test('a storage outage reports service availability on an ordinary public room', async () => {

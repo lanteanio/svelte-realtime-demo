@@ -10,10 +10,10 @@
  *
  * The code secret has a checked-in fallback ON PURPOSE: codes are share
  * handles, not authorization (the framework README's own framing - "a
- * code is a hard-to-guess handle, not proof of authorization"). A room
- * that needs access control keeps a guard; this one is a public demo, so
- * it stays guard-free and the secret only pins code stability across
- * replicas and restarts. Set ROOMS_CODE_SECRET to rotate independently.
+ * code is a hard-to-guess handle, not proof of authorization"). Access to
+ * tables stays public; the room guard validates only the table id format
+ * while the secret pins code stability across replicas and restarts. Set
+ * ROOMS_CODE_SECRET to rotate independently.
  *
  * Messages are intentionally ephemeral (init returns []): the table feed
  * demonstrates room fan-out and owner gating. See /demos/chat for a
@@ -31,10 +31,23 @@ const codes = shortCodes({
 
 const MESSAGE_MAX = 140
 
+const TABLE_ID_RE = /^(?:0|[1-9]\d{0,10})$/
+
+function validTableId(id) {
+	if (typeof id !== 'string' || !TABLE_ID_RE.test(id)) return false
+	const n = Number(id)
+	return Number.isSafeInteger(n) && n >= 0 && n < codes.space
+}
+
+function requireTableId(id) {
+	if (!validTableId(id)) {
+		throw new LiveError('VALIDATION', 'Table number must be a valid non-negative integer')
+	}
+}
+
 /**
- * Table ids are client-chosen numerics. encode() throws outside
- * [0, 62^6), so an out-of-range id degrades to a code-less card instead
- * of a throwing meta (which would strip the whole card).
+ * Table ids are validated as canonical integers in [0, codes.space) by the
+ * room guard; keep the range check here so direct helper calls stay safe.
  */
 function codeFor(id) {
 	const n = Number(id)
@@ -44,6 +57,11 @@ function codeFor(id) {
 export const lobby = live.room({
 	topic: (ctx, id) => TOPICS.demoLobbiesRoom(id),
 	topicArgs: 1,
+	// Validate the table id in guard rather than inside topic so replay pattern
+	// inference stays intact on the room's owner sub-stream.
+	guard: (_ctx, id) => {
+		requireTableId(id)
+	},
 	init: async () => [],
 	// meta is resolved once when the table opens (first subscriber) and is
 	// the room's display card in the rooms() lobby browser. Pure and
