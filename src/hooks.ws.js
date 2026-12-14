@@ -56,6 +56,7 @@ import { evaluateUpgradeOrigin, upgradeOriginPolicy } from '$lib/server/origin-p
 import { documentBudgetKey, documentPage } from '$lib/server/document-limits'
 import { DOCUMENT_FEEDBACK } from '$lib/document-feedback'
 import { isHighCeilingBoardRpc, isPerFrameRpc } from '$lib/server/rpc-limits'
+import { createSnapshotLimiter } from '$lib/server/snapshot-limiter'
 import { isBoardDataTopic, usesExplicitBoardPresenceLifecycle } from '$lib/server/board-presence'
 import { requireSubscribeHooks, topicDenial } from '$lib/server/subscribe-hooks'
 import { createTenantScopeTracker, setTenantScopeTracker } from '$lib/server/tenants'
@@ -778,7 +779,7 @@ export const message = createMessage({
 				}
 				return
 			case 'cursor-snapshot':
-				if (typeof parsed.topic === 'string') {
+				if (typeof parsed.topic === 'string' && snapshotLimiter.allow(ws, 'cursor-snapshot', parsed.topic)) {
 					try {
 						observeAsync('cursor snapshot hook', cursor.snapshot(ws, parsed.topic, platform), ws)
 					} catch (error) {
@@ -787,7 +788,7 @@ export const message = createMessage({
 				}
 				return
 			case 'presence-snapshot':
-				if (typeof parsed.topic === 'string') {
+				if (typeof parsed.topic === 'string' && snapshotLimiter.allow(ws, 'presence-snapshot', parsed.topic)) {
 					try {
 						observeAsync('presence snapshot hook', presence.sync(ws, parsed.topic, platform), ws)
 					} catch (error) {
@@ -813,6 +814,7 @@ export const message = createMessage({
 
 // Module-scoped decoder and scratch envelopes to avoid per-frame allocations on the cursor hot path.
 const _unhandledDecoder = new TextDecoder()
+const snapshotLimiter = createSnapshotLimiter()
 const _cursorMsgCtx = { data: null, platform: null }
 const _presenceMsgCtx = { data: null, platform: null }
 

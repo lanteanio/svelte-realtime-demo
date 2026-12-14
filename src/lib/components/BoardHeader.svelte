@@ -14,7 +14,12 @@
 
 	let { settings, onUpdate, children, onAddNote } = $props()
 	let editingTitle = $state(false)
+	let renameCancelled = false
 	let renameButton = $state()
+	function startEditingTitle() {
+		renameCancelled = false
+		editingTitle = true
+	}
 	function focusTitle(node) {
 		node.focus()
 		node.select()
@@ -41,8 +46,22 @@
 				aria-label="Board name"
 				use:focusTitle
 				value={boardTitle(settings)}
-				onblur={(e) => { editingTitle = false; onUpdate({ title: e.target.value }) }}
+				onblur={(e) => {
+					editingTitle = false
+					if (renameCancelled) {
+						renameCancelled = false
+						return
+					}
+					onUpdate({ title: e.target.value })
+				}}
 				onkeydown={(event) => {
+					if (event.key === 'Escape') {
+						event.preventDefault()
+						renameCancelled = true
+						editingTitle = false
+						renameButton?.focus()
+						return
+					}
 					if (event.key !== 'Enter') return
 					event.preventDefault()
 					event.currentTarget.blur()
@@ -53,11 +72,11 @@
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<h1
 				class="page-title cursor-pointer hover:underline"
-				ondblclick={() => editingTitle = true}
+				ondblclick={startEditingTitle}
 			>{boardTitle(settings)}</h1>
 		{/if}
 	</div>
-	<button bind:this={renameButton} class="btn btn-ghost btn-xs btn-square" aria-label="Rename board" onclick={() => editingTitle = true}>
+	<button bind:this={renameButton} class="btn btn-ghost btn-xs btn-square" aria-label="Rename board" onclick={startEditingTitle}>
 		<Pencil size={14} />
 	</button>
 

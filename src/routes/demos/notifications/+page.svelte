@@ -318,8 +318,8 @@
 						{/if}
 					</select>
 				</label>
-				<label class="flex flex-col gap-1 flex-1 min-w-[10rem]">
-					<span class="text-muted text-xs">Schedule ({scheduleSec}s of 30s max)</span>
+				<div class="flex flex-col gap-1 flex-1 min-w-[10rem]">
+					<label for="schedule-range" class="text-muted text-xs">Schedule ({scheduleSec}s of 30s max)</label>
 					<!-- Compact dress on fine pointers, 44px floor where taps land.
 					     ~10px per stop is untappable; steppers give exact-second control on coarse pointers. -->
 					<div class="flex items-center gap-2">
@@ -332,6 +332,7 @@
 							data-testid="schedule-dec"
 						>-</button>
 						<input
+							id="schedule-range"
 							type="range"
 							class="range range-sm flex-1 pointer-coarse:range-lg pointer-coarse:min-h-11"
 							min="0" max="30" step="1"
@@ -347,7 +348,7 @@
 							data-testid="schedule-inc"
 						>+</button>
 					</div>
-				</label>
+				</div>
 			</div>
 			<form onsubmit={(e) => { e.preventDefault(); handleSend() }} class="flex gap-2 items-end">
 				<label class="flex flex-col gap-1 flex-1">

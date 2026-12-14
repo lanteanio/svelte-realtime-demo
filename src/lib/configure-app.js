@@ -27,11 +27,19 @@
 import { configure } from 'svelte-realtime/client'
 import { PROTOCOL_VERSION } from '$lib/protocol-version'
 
-/** Merge the app defaults under page-local options and apply. */
+const BASE_OPTIONS = {
+	resumeGraceMs: 600_000,
+	protocolVersion: PROTOCOL_VERSION
+}
+
+let activeOptions = { ...BASE_OPTIONS }
+
+/** Merge the app defaults and prior page-local options under new options. */
 export function configureApp(options = {}) {
-	configure({
-		resumeGraceMs: 600_000,
-		protocolVersion: PROTOCOL_VERSION,
+	activeOptions = {
+		...BASE_OPTIONS,
+		...activeOptions,
 		...options
-	})
+	}
+	configure(activeOptions)
 }

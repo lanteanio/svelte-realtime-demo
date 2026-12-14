@@ -156,8 +156,10 @@ configure TLS and start the services on a Linux host.
 ## Ecosystem
 
 - [svelte-realtime](https://github.com/lanteanio/svelte-realtime) provides RPCs and reactive streams.
-- [svelte-adapter-uws](https://github.com/lanteanio/svelte-adapter-uws) serves SvelteKit and WebSockets.
+- [svelte-adapter-uws](https://github.com/lanteanio/svelte-adapter-uws) serves SvelteKit and WebSockets on uWebSockets.js.
 - [svelte-adapter-uws-extensions](https://github.com/lanteanio/svelte-adapter-uws-extensions) connects workers through Redis.
+- [svelte-adapter-bunserve](https://github.com/lanteanio/svelte-adapter-bunserve) serves SvelteKit and WebSockets on Bun.serve.
+- [svelte-adapter-ws](https://github.com/lanteanio/svelte-adapter-ws) serves SvelteKit and WebSockets on Node.js with ws.
 
 The [Lantean repositories](https://github.com/lanteanio) and `svti.me` runtime
 help redirects belong to this ecosystem. This independent project is not

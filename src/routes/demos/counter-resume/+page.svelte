@@ -96,7 +96,7 @@
 	// legible as an outage.
 	let offlineFor = $state(0)
 	$effect(() => {
-		if ($status === 'open') {
+		if ($status === 'open' || $status === 'suspended') {
 			offlineFor = 0
 			return
 		}
@@ -109,6 +109,7 @@
 
 	function statusBadge(s) {
 		if (s === 'open') return 'badge-success'
+		if (s === 'suspended') return 'badge-info'
 		if (s === 'connecting') return 'badge-warning'
 		return 'badge-error'
 	}

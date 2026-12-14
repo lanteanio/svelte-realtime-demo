@@ -119,6 +119,7 @@
 	})
 
 	onDestroy(() => {
+		batchCancelled = true
 		unregisterPush?.()
 		activeHandle?.cancel?.()
 	})

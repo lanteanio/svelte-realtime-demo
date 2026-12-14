@@ -370,17 +370,19 @@
 		</div>
 	</div>
 
-	{#if networkAtCapacity}
-		<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" role="status" data-testid="network-connection-refused">
-			<span class="text-sm">Your network has reached its live connection limit. This tab will retry automatically. Closing another demo tab can free a slot.</span>
-		</div>
-	{/if}
+	<div role="status" aria-live="polite" aria-atomic="true">
+		{#if networkAtCapacity}
+			<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" data-testid="network-connection-refused">
+				<span class="text-sm">Your network has reached its live connection limit. This tab will retry automatically. Closing another demo tab can free a slot.</span>
+			</div>
+		{/if}
 
-	{#if $status === 'suspended'}
-		<p class="fixed top-14 end-2 z-40 max-w-[calc(100vw-1rem)] rounded-box border border-base-300 bg-base-200 px-3 py-2 text-sm text-base-content shadow pointer-events-none" role="status" data-testid="background-update-status">
-			Live updates may be delayed while this tab is in the background.
-		</p>
-	{/if}
+		{#if $status === 'suspended'}
+			<p class="fixed top-14 end-2 z-40 max-w-[calc(100vw-1rem)] rounded-box border border-base-300 bg-base-200 px-3 py-2 text-sm text-base-content shadow pointer-events-none" data-testid="background-update-status">
+				Live updates may be delayed while this tab is in the background.
+			</p>
+		{/if}
+	</div>
 
 	{#if $health === 'outdated'}
 		<!-- Sticky for the session: this tab's bundle predates the server's
@@ -405,11 +407,13 @@
 		class={notice.text ? `alert ${notice.active ? 'alert-warning' : 'alert-success'} rounded-none border-x-0 border-t-0 py-2 text-sm` : 'sr-only'}
 	>{notice.text}</div>
 
-	{#if temporaryIdentity}
-		<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" role="status" data-testid="temporary-identity">
-			<span class="text-sm">You're using a temporary identity. Reloading or reconnecting changes your name and may make your visitor-specific data unavailable. You share board and chat limits with other visitors on your network.</span>
-		</div>
-	{/if}
+	<div role="status" aria-live="polite" aria-atomic="true">
+		{#if temporaryIdentity}
+			<div class="alert alert-info rounded-none border-x-0 border-t-0 py-2" data-testid="temporary-identity">
+				<span class="text-sm">You're using a temporary identity. Reloading or reconnecting changes your name and may make your visitor-specific data unavailable. You share board and chat limits with other visitors on your network.</span>
+			</div>
+		{/if}
+	</div>
 
 	{@render children()}
 </div>

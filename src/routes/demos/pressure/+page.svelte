@@ -255,12 +255,14 @@
 					Simulate shed
 				</button>
 			</div>
-			{#if lastBurst && burstFresh}
-				<p class="text-xs" role="status" data-testid="last-burst">
-					sent +{lastBurst.count} events at {fmtTs(lastBurst.ts)}.
-					Replica {shortReplica(lastBurst.instanceId)} {lastBurst.shed ? `shed background work (${lastBurst.reason}).` : 'kept background work.'}
-				</p>
-			{/if}
+			<div role="status" aria-live="polite" aria-atomic="true">
+				{#if lastBurst && burstFresh}
+					<p class="text-xs" data-testid="last-burst">
+						sent +{lastBurst.count} events at {fmtTs(lastBurst.ts)}.
+						Replica {shortReplica(lastBurst.instanceId)} {lastBurst.shed ? `shed background work (${lastBurst.reason}).` : 'kept background work.'}
+					</p>
+				{/if}
+			</div>
 			{#if lastError}
 				<p class="text-xs text-error" data-testid="load-error">{lastError}</p>
 			{/if}

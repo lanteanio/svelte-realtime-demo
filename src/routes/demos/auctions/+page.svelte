@@ -689,21 +689,23 @@
 					{/if}
 				</div>
 			</form>
-			{#if lastResult}
-				<div class="alert alert-success py-2" data-testid="list-result">
-					<span class="text-sm" data-testid="list-result-text">{lastResultLabel(lastResult)}</span>
-				</div>
-				{#if lastResult.rosterChanged}
-					<p class="text-sm" role="status" data-testid="list-roster-change">
-						The bidder list changed. This lot has {lastResult.recipientCount} invitation{lastResult.recipientCount === 1 ? '' : 's'}.
-					</p>
+			<div role="status" aria-live="polite" aria-atomic="true" class="space-y-2">
+				{#if lastResult}
+					<div class="alert alert-success py-2" data-testid="list-result">
+						<span class="text-sm" data-testid="list-result-text">{lastResultLabel(lastResult)}</span>
+					</div>
+					{#if lastResult.rosterChanged}
+						<p class="text-sm" data-testid="list-roster-change">
+							The bidder list changed. This lot has {lastResult.recipientCount} invitation{lastResult.recipientCount === 1 ? '' : 's'}.
+						</p>
+					{/if}
+					{#if lastResult.unanswered}
+						<p class="text-sm" data-testid="list-unanswered">
+							{lastResult.unanswered} invitation{lastResult.unanswered === 1 ? '' : 's'} went unanswered.
+						</p>
+					{/if}
 				{/if}
-				{#if lastResult.unanswered}
-					<p class="text-sm" role="status" data-testid="list-unanswered">
-						{lastResult.unanswered} invitation{lastResult.unanswered === 1 ? '' : 's'} went unanswered.
-					</p>
-				{/if}
-			{/if}
+			</div>
 		</div>
 	</section>
 
