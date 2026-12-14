@@ -153,6 +153,7 @@ const deps = {
 		await target.publish('@t/globex/' + topic, event, data, options)
 	},
 	leader: { isLeader: () => isLeader, instanceId: 'replica-' + mode },
+	pressureFirehose: { observed: () => true },
 	redis: { redis: { set: async (_k, v) => { saved = v }, get: async () => saved } },
 	process: {
 		env: process.env,

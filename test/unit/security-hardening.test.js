@@ -62,21 +62,23 @@ test('board existence cache caches positive and negative lookups, dedupes in-fli
 
 	// An invalidation while a lookup is in flight must not let the stale lookup repopulate the cache.
 	let releaseLookup = () => {}
+	let slowCalls = 0
 	const slowCache = createBoardExistenceCache(
-		() => new Promise((resolve) => { releaseLookup = () => resolve({ board_id: 'board-slow' }) }),
+		() => {
+			slowCalls++
+			if (slowCalls === 1) {
+				return new Promise((resolve) => { releaseLookup = () => resolve({ board_id: 'board-slow' }) })
+			}
+			return Promise.resolve(null)
+		},
 		{ ttlMs: 10_000, now: () => clock }
 	)
 	const inflight = slowCache.exists('board-slow')
 	slowCache.invalidate('board-slow')
 	releaseLookup()
 	assert.equal(await inflight, true)
-	let recheckCalled = false
-	const verifySlow = createBoardExistenceCache(
-		async () => { recheckCalled = true; return null },
-		{ ttlMs: 10_000, now: () => clock }
-	)
-	assert.equal(await verifySlow.exists('board-slow'), false)
-	assert.equal(recheckCalled, true)
+	assert.equal(await slowCache.exists('board-slow'), false)
+	assert.equal(slowCalls, 2)
 })
 
 test('chaos-state keeps a run alive while a second tab stays subscribed and notifies when empty', () => {

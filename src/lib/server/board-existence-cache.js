@@ -64,10 +64,12 @@ export function createBoardExistenceCache(lookup, { ttlMs = DEFAULT_TTL_MS, maxE
 		invalidate(boardId) {
 			bumpVersion(boardId)
 			cache.delete(boardId)
+			inFlight.delete(boardId)
 		},
 		/** @param {string} boardId @param {boolean} exists */
 		prime(boardId, exists) {
 			bumpVersion(boardId)
+			inFlight.delete(boardId)
 			setEntry(boardId, Boolean(exists))
 		},
 		clear() {

@@ -159,6 +159,17 @@ export const ROUTE_META = {
 export const SITEMAP_PATHS = Object.keys(ROUTE_META)
 
 /**
+ * @param {string} segment
+ */
+function safeDecodeSegment(segment) {
+	try {
+		return decodeURIComponent(segment)
+	} catch {
+		return segment
+	}
+}
+
+/**
  * Resolve unique title and description for any pathname, including dynamic
  * `/board/[slug]` and `/demos/chat/[roomId]` routes.
  *
@@ -172,7 +183,7 @@ export function resolveRouteMeta(pathname, pageData = {}) {
 	if (exact) return { ...exact, canonicalPath: normalized }
 
 	if (normalized.startsWith('/board/')) {
-		const slug = decodeURIComponent(normalized.slice('/board/'.length))
+		const slug = safeDecodeSegment(normalized.slice('/board/'.length))
 		const boardTitle = typeof pageData?.board?.title === 'string' && pageData.board.title.trim()
 			? pageData.board.title.trim()
 			: slug
@@ -184,7 +195,7 @@ export function resolveRouteMeta(pathname, pageData = {}) {
 	}
 
 	if (normalized.startsWith('/demos/chat/')) {
-		const roomId = decodeURIComponent(normalized.slice('/demos/chat/'.length))
+		const roomId = safeDecodeSegment(normalized.slice('/demos/chat/'.length))
 		return {
 			title: `Chat Room ${roomId} - ${SITE_NAME}`,
 			description: `Real-time chat room "${roomId}" with live messages, typing indicators, and member presence.`,

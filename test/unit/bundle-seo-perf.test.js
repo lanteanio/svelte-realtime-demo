@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { stripServerSourcemaps } from '../../scripts/strip-server-sourcemaps.mjs'
 import { createFirehoseInterest } from '../../src/lib/server/firehose-interest.js'
 import { OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, ROUTE_META, SITEMAP_PATHS, resolveRouteMeta } from '../../src/lib/route-meta.js'
+import { GET as getRobotsTxt } from '../../src/routes/robots.txt/+server.js'
 
 test('stripServerSourcemaps deletes nested .map files and strips sourceMappingURL comments', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'strip-maps-'))
@@ -92,6 +93,17 @@ test('every static demo route has a unique title and description and dynamic rou
 	const chatMeta = resolveRouteMeta('/demos/chat/lobby-1')
 	assert.match(chatMeta.title, /^Chat Room lobby-1/)
 	assert.equal(chatMeta.canonicalPath, '/demos/chat/lobby-1')
+
+	// Malformed percent sequences must not throw URIError during SSR.
+	assert.equal(resolveRouteMeta('/board/%ZZ').canonicalPath, '/board/%ZZ')
+	assert.equal(resolveRouteMeta('/demos/chat/%E0%A4%A').canonicalPath, '/demos/chat/%E0%A4%A')
+})
+
+test('robots.txt endpoint emits an absolute Sitemap URL', async () => {
+	const res = await getRobotsTxt(/** @type {any} */ ({ url: new URL('https://demo.svelte-realtime.dev/robots.txt') }))
+	assert.equal(res.status, 200)
+	const text = await res.text()
+	assert.match(text, /^Sitemap: https:\/\/[^\s]+\/sitemap\.xml$/m)
 })
 
 test('static/og.png is a real non-empty 1200x630 PNG and legacy PNG icons are removed', () => {

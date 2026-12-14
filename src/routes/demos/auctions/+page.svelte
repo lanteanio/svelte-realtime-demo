@@ -166,10 +166,10 @@
 			})
 		})
 		pushHandlerInstalled = true
-		return unsubscribe
-	})
-	onDestroy(() => {
-		unregisterPush?.()
+		return () => {
+			unsubscribe()
+			unregisterPush?.()
+		}
 	})
 
 	// Sending a reply gives no receipt. Only a matching bid in the

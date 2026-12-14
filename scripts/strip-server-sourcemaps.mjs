@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const SOURCE_MAP_COMMENT = /\r?\n\/\/# sourceMappingURL=[^\r\n]*\s*$/
@@ -28,7 +28,7 @@ export function stripServerSourcemaps(serverDir) {
 				walk(full)
 			} else if (entry.name.endsWith('.map')) {
 				try {
-					bytesSaved += readFileSync(full).byteLength
+					bytesSaved += statSync(full).size
 				} catch { /* ignore stat error */ }
 				rmSync(full, { force: true })
 				removedMaps++
