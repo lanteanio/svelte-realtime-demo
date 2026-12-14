@@ -23,3 +23,12 @@ test('Redis reconnect backoff is capped while allowing recovery', () => {
 	assert.equal(retryStrategy(5), 1000)
 	assert.equal(retryStrategy(100), REDIS_RETRY_MAX_DELAY_MS)
 })
+
+test('Redis reconnectOnError reconnects without replay only on READONLY errors', () => {
+	const { reconnectOnError } = redisConnectionOptions()
+	assert.equal(reconnectOnError(new Error("READONLY You can't write against a read only replica.")), 1)
+	assert.equal(reconnectOnError(new Error('READONLY')), 1)
+	assert.equal(reconnectOnError(new Error('CLUSTERDOWN Hash slot not served')), false)
+	assert.equal(reconnectOnError(new Error('ERR wrong number of arguments')), false)
+	assert.equal(reconnectOnError(/** @type {any} */ (null)), false)
+})

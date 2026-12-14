@@ -10,7 +10,7 @@ const DEFAULT_TTL_MS = 10_000
 const DEFAULT_MAX_ENTRIES = 1024
 
 /**
- * @param {(boardId: string) => Promise<unknown>} lookup
+ * @param {(boardId: string) => unknown} lookup
  * @param {{ ttlMs?: number, maxEntries?: number, now?: () => number }} [options]
  */
 export function createBoardExistenceCache(lookup, { ttlMs = DEFAULT_TTL_MS, maxEntries = DEFAULT_MAX_ENTRIES, now = Date.now } = {}) {

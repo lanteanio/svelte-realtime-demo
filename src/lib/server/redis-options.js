@@ -15,6 +15,16 @@ export function redisConnectionOptions() {
 		maxRetriesPerRequest: REDIS_MAX_RETRIES_PER_REQUEST,
 		retryStrategy(attempt) {
 			return Math.min(Math.max(1, attempt) * 200, REDIS_RETRY_MAX_DELAY_MS)
+		},
+		/**
+		 * Reconnect (without replaying non-idempotent writes) if a managed
+		 * primary demotes to a read-only replica without closing TCP sockets.
+		 * Deliberately ignores CLUSTERDOWN to avoid standalone reconnect churn.
+		 *
+		 * @param {Error} err
+		 */
+		reconnectOnError(err) {
+			return typeof err?.message === 'string' && /^READONLY\b/.test(err.message) ? 1 : false
 		}
 	}
 }
