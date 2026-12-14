@@ -37,9 +37,41 @@ test.describe('Mobile Touch', () => {
 		await expect(page.getByRole('heading', { name: /^Mobile /, level: 1 })).toBeVisible();
 	});
 
-	test('navbar shows "Demo" on mobile width', async ({ page }) => {
+	test('navbar hides "Demo" on narrow phones and shows it at 420px without overlap', async ({ page }) => {
 		await page.goto('/');
-		await expect(page.locator('.sm\\:hidden', { hasText: 'Demo' })).toBeVisible();
+		await waitForWS(page);
+		const brand = page.locator('.navbar-start a[href="/"]');
+		const logo = brand.locator('img');
+		const shortLabel = brand.locator('.sm\\:hidden', { hasText: 'Demo' });
+		const connectionButton = page.locator('.navbar-end button[aria-label^="Connection status:"]');
+		const connectionIcon = connectionButton.locator('svg');
+
+		await expect(brand).toHaveAttribute('aria-label', 'Svelte Realtime Demo');
+		// Use a real max-width name from the catalog so navbar-end hits its
+		// full max-w-24 cap deterministically rather than depending on luck.
+		await page.getByTestId('visitor-name').evaluate((el) => { el.textContent = 'Wobbly Platypus'; });
+
+		for (const width of [360, 390, 393, 419]) {
+			await page.setViewportSize({ width, height: 844 });
+			await expect(shortLabel).toBeHidden();
+			const logoBox = await logo.boundingBox();
+			const statusBox = await connectionButton.boundingBox();
+			const iconBox = await connectionIcon.boundingBox();
+			expect(logoBox && statusBox && iconBox, `missing navbar geometry at ${width}px`).toBeTruthy();
+			const logoRight = logoBox.x + logoBox.width;
+			expect(statusBox.x, `connection button overlaps logo at ${width}px`).toBeGreaterThanOrEqual(logoRight);
+			expect(iconBox.x - logoRight, `connection icon too close to logo at ${width}px`).toBeGreaterThanOrEqual(12);
+		}
+
+		await page.setViewportSize({ width: 420, height: 844 });
+		await expect(shortLabel).toBeVisible();
+		const labelBox = await shortLabel.boundingBox();
+		const statusBox = await connectionButton.boundingBox();
+		const iconBox = await connectionIcon.boundingBox();
+		expect(labelBox && statusBox && iconBox, 'missing navbar geometry at 420px').toBeTruthy();
+		const labelRight = labelBox.x + labelBox.width;
+		expect(statusBox.x, 'connection button overlaps Demo label at 420px').toBeGreaterThanOrEqual(labelRight);
+		expect(iconBox.x - labelRight, 'connection icon too close to Demo label at 420px').toBeGreaterThanOrEqual(12);
 	});
 
 	test('can create a note with double-tap', async ({ page }) => {

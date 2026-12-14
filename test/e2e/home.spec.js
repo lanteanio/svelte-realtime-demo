@@ -81,7 +81,7 @@ test.describe('home + gallery', () => {
 	test('the home link names the demo once with or without the wordmark', async ({ page }) => {
 		await openHome(page)
 		const home = page.locator('.navbar a[href="/"]')
-		for (const width of [320, 390, 1280]) {
+		for (const width of [320, 390, 420, 1280]) {
 			await page.setViewportSize({ width, height: 800 })
 			await expect(home).toBeVisible()
 			await expect(home).toHaveAccessibleName('Svelte Realtime Demo')

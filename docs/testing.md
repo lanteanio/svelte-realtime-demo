@@ -14,8 +14,11 @@ HOST=127.0.0.1 NODE_ENV=production \
 ```
 
 Visit [the health check](http://127.0.0.1:3000/healthz) and check that
-PostgreSQL, Redis and Jobs report `ok`. For a public deployment, configure
-persistent secrets and TLS as described in the [deployment guide](deployment.md).
+PostgreSQL, Redis and Jobs report `ok`. Use Chrome or Firefox for this run.
+WebKit, the engine of Safari, does not store the Secure identity cookie over
+plain http, so every page load there is a new visitor. For a public
+deployment, configure persistent secrets and TLS as described in the
+[deployment guide](deployment.md).
 
 ## E2E tests
 
