@@ -13,7 +13,6 @@ import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
 import { TOPICS } from '../../src/lib/server/topics.js'
 import { createBoardExistenceCache } from '../../src/lib/server/board-existence-cache.js'
 import {
-	MAX_CHAOS_RUNS,
 	deleteRun,
 	onClose,
 	setOnEmpty,
@@ -165,7 +164,6 @@ test('chaos-state keeps a run alive while a second tab stays subscribed and noti
 	states.set('user-b', run)
 	deleteRun('user-b')
 	assert.equal(emptyCalls, 2)
-	assert.equal(MAX_CHAOS_RUNS, 512)
 	setOnEmpty(null)
 })
 

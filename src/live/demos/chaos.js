@@ -137,6 +137,9 @@ export const startChaos = live(async (ctx, options) => {
 	// the first new event so old keyed rows/counters cannot masquerade as the
 	// new deterministic sequence in another tab or on another replica.
 	ctx.publish(TOPICS.demoChaosTick(ctx.user.id), 'refreshed', [])
+	// The replacement might stop before sending a single tick. Unlock the
+	// tabs controlling the displaced run even in that case.
+	deleteRun(ctx.user.id)
 	states.set(ctx.user.id, {
 		runId,
 		tenantId: ctx.tenantId ?? null,

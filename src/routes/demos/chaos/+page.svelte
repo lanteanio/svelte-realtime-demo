@@ -39,9 +39,11 @@
 	let openingDecisions = $state([])
 	// A snapshot can arrive on either side of the first live tick.
 	const lastTick = $derived(ticks.at(-1))
+	const pinnedOpening = $derived(openingDecisions.length && openingDecisions[0].runId === previousRun?.runId
+		? previousRun : null)
 	const progress = $derived(
 		activeRun && (activeRun.runId !== lastTick?.runId || activeRun.tickN > lastTick.tickN)
-			? activeRun : lastTick ?? previousRun
+			? activeRun : lastTick ?? pinnedOpening
 	)
 	// A stopped run stays pinned above the live strip when the shared stream moves on.
 	const showOpeningDecisions = $derived(
@@ -64,8 +66,6 @@
 		if (next.length) openingDecisions = [...openingDecisions, ...next]
 	})
 
-	// chaosTicks is a static stream (single-arity topic-fn since
-	// realtime ) - subscribe directly, no factory call shape.
 	$effect(() => {
 		const off = chaosTicks.subscribe((v) => { ticks = v ?? [] })
 		return () => off()
@@ -83,7 +83,9 @@
 		// while that reply is in flight.
 		setTopicManaged(CHAOS_RUN_TOPIC)
 		const off = on(CHAOS_RUN_TOPIC).subscribe(event => {
-			if (event?.event === 'stopped') stoppedRunId = event.data.runId
+			if (event?.event !== 'stopped') return
+			stoppedRunId = event.data.runId
+			finishRun(stoppedRunId)
 		})
 		void restoreRun()
 		return off
@@ -185,7 +187,7 @@
 						class="input input-bordered input-sm w-32 font-mono pointer-coarse:min-h-11"
 						inputmode="numeric"
 						bind:value={seedInput}
-						disabled={running}
+						disabled={busy || running}
 						data-testid="seed-input"
 					/>
 				</label>
@@ -196,7 +198,7 @@
 						class="range range-sm pointer-coarse:range-lg pointer-coarse:min-h-11"
 						min="0" max="1" step="0.01"
 						bind:value={dropRate}
-						disabled={running}
+						disabled={busy || running}
 						data-testid="drop-rate-input"
 					/>
 				</label>
@@ -212,13 +214,13 @@
 			</div>
 			<div class="flex flex-wrap gap-2 text-xs">
 				<span class="text-muted">Presets:</span>
-				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(1234, 0.3)} disabled={running} data-testid="preset-1234">seed 1234, 30%</button>
-				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(7777, 0.5)} disabled={running} data-testid="preset-7777">seed 7777, 50%</button>
-				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(42, 0.1)} disabled={running} data-testid="preset-42">seed 42, 10%</button>
+				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(1234, 0.3)} disabled={busy || running} data-testid="preset-1234">seed 1234, 30%</button>
+				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(7777, 0.5)} disabled={busy || running} data-testid="preset-7777">seed 7777, 50%</button>
+				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => preset(42, 0.1)} disabled={busy || running} data-testid="preset-42">seed 42, 10%</button>
 				<!-- Same chip dress as the presets beside it: borderless read as
 				     plain text, so the quickest path to a new pattern looked
 				     unpressable. -->
-				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={randomSeed} disabled={running} data-testid="random-seed">random seed</button>
+				<button class="btn btn-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={randomSeed} disabled={busy || running} data-testid="random-seed">random seed</button>
 			</div>
 			{#if actionError}
 				<p class="text-xs text-error" data-testid="chaos-action-error">{actionError}</p>

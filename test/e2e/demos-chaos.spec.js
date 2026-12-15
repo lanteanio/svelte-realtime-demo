@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { frameEvents } from './wire-frames.js'
 
 const CELL_SELECTOR = '[data-testid^="tick-"]'
 
@@ -319,6 +320,9 @@ test.describe('/demos/chaos', () => {
 		await page.getByTestId('demos-nav-link-chaos').click()
 		await expect.poll(() => pending.length).toBeGreaterThan(0)
 		await expect(page.getByTestId('start-button')).toBeDisabled()
+		for (const control of ['seed-input', 'drop-rate-input', 'preset-1234', 'random-seed']) {
+			await expect(page.getByTestId(control)).toBeDisabled()
+		}
 		hold = false
 		for (const send of pending) send()
 		await expect(page.getByTestId('stop-button')).toBeEnabled()
@@ -340,6 +344,37 @@ test.describe('/demos/chaos', () => {
 		await waitForTickN(page, 12)
 		expect((await cells.evaluateAll(titles)).slice(0, 12)).toEqual(opening.slice(0, 12))
 		await stopChaos(page)
+	})
+
+	test('stopping before receiving a decision leaves the pin but resets the counters', async ({ page }) => {
+		let hold = false
+		let held = 0
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			socket.connectToServer().onMessage(payload => {
+				if (hold && typeof payload === 'string') {
+					const frame = JSON.parse(payload)
+					const events = frameEvents(frame)
+					const keep = events.filter(e => !(e?.topic?.includes('demos:chaos:tick:') && e.event === 'created'))
+					if (keep.length < events.length) {
+						held += events.length - keep.length
+						if (keep.length) socket.send(JSON.stringify({ ...frame, events: keep }))
+						return
+					}
+				}
+				socket.send(payload)
+			})
+		})
+		await openChaos(page)
+		await page.getByTestId('start-button').click()
+		const opening = await firstPattern(page, 5)
+		await stopChaos(page)
+		hold = true
+		await page.getByTestId('start-button').click()
+		await expect.poll(() => held).toBeGreaterThan(0)
+		await stopChaos(page)
+		expect(await pinnedPattern(page, 5)).toBe(opening)
+		expect((await readCounters(page)).tickN).toBe(0)
+		await expect(page.getByTestId('decision-strip').locator(CELL_SELECTOR)).toHaveCount(0)
 	})
 
 	test('a tab joining mid-run unlocks and pins the run when the other tab stops it', async ({ page, context }) => {
