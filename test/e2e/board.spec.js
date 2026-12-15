@@ -79,6 +79,44 @@ async function emulateUnfocusedButtonPress(page) {
 }
 
 test.describe('/board/[slug]', () => {
+	test('a refused notes load counts down, shows unrelated retry messages and recovers on demand', async ({ page }) => {
+		await createFreshBoard(page, `Notes retry ${Date.now()}`)
+		const failures = [
+			{ code: 'RATE_LIMITED', error: 'Retry in 2s', retryAfter: 2000 },
+			{ code: 'INTERNAL_ERROR', error: 'Notes unavailable. Retry later.' }
+		]
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(payload => {
+				if (!failures.length || !String(payload).includes('"boards/notes/notes"')) return server.send(payload)
+				const frame = JSON.parse(String(payload))
+				const request = (frame.batch ?? [frame]).find(item => item.rpc === 'boards/notes/notes' && item.stream)
+				if (!request) return server.send(payload)
+				if (frame.batch) {
+					frame.batch = frame.batch.filter(item => item !== request)
+					if (frame.batch.length) server.send(JSON.stringify(frame))
+				}
+				socket.send(JSON.stringify({
+					topic: '__rpc', event: request.id, data: { id: request.id, ok: false, ...failures.shift() }
+				}))
+			})
+		})
+		await page.reload()
+		const countdown = page.getByTestId('board-notes-countdown')
+		const error = page.getByTestId('board-notes-error')
+		const retry = error.getByRole('button', { name: 'Retry', exact: true })
+		await expect(countdown).toContainText(/Retry in [12]s/)
+		await expect(page.getByRole('main').locator('.loading-spinner')).toHaveCount(0)
+		await expect(error).toContainText('Too many requests.')
+		await expect(countdown).toHaveCount(0)
+		await retry.click()
+		await expect(error).toContainText('Notes unavailable. Retry later.')
+		await expect(countdown).toHaveCount(0)
+		await retry.click()
+		await expect(page.getByTestId('board-workspace')).toBeVisible()
+		await expect(error).toHaveCount(0)
+	})
+
 	test('fresh board renders every header, canvas, presence, activity, and FAB control', async ({ page }) => {
 		const title = `Board surface ${Date.now()}`
 		const path = await createFreshBoard(page, title)

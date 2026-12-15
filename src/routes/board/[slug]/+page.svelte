@@ -30,6 +30,7 @@
 	import ActivityTicker from '$lib/components/ActivityTicker.svelte'
 	import BoardHeader from '$lib/components/BoardHeader.svelte'
 	import { boardNotes } from '$lib/client/board-notes'
+	import { startNoteCountdown } from '$lib/client/board-rate-limit'
 	import { isBoardUndoShortcut, startUndoCountdown } from '$lib/client/board-undo'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
 	import { confirmDestructive } from '$lib/confirm-destructive'
@@ -535,27 +536,9 @@
 		return () => clearTimeout(timer)
 	})
 
-	// --- Rate limit feedback ---
-	// If the user sends too many requests, the server returns a
-	// RATE_LIMITED error with a countdown. We show a toast with the
-	// remaining seconds.
-	let rateLimitCountdown = $state(0)
-
-	$effect(() => {
-		const msg = $notesError?.message
-		if (!msg) {
-			rateLimitCountdown = 0
-			return
-		}
-		const match = msg.match(/Retry in (\d+)s/)
-		if (!match) return
-		rateLimitCountdown = parseInt(match[1], 10)
-		const timer = setInterval(() => {
-			rateLimitCountdown--
-			if (rateLimitCountdown <= 0) clearInterval(timer)
-		}, 1000)
-		return () => clearInterval(timer)
-	})
+	// A refused stream needs a fresh subscription even after the delay expires.
+	let rateLimitCountdown = $state(/** @type {number | null} */ (null))
+	$effect(() => startNoteCountdown($notesError, seconds => { rateLimitCountdown = seconds }))
 
 </script>
 
@@ -574,15 +557,18 @@
 <main class="flex min-h-0 flex-1 flex-col">
 <!-- Error state: checked before the undefined spinner while the $effect
      above subscribes to $notesStore unconditionally so the stream starts. -->
-{#if $notesError && !$notesError.message?.includes('Retry')}
-	<div class="alert alert-error m-4" role="alert" data-testid="board-notes-error">{$notesError.message}</div>
+{#if $notesError && !rateLimitCountdown}
+	<div class="alert alert-error m-4" role="alert" data-testid="board-notes-error">
+		<span>{rateLimitCountdown === 0 ? 'Too many requests. Try loading the notes again.' : $notesError.message || 'Could not load notes.'}</span>
+		<button class="btn btn-sm pointer-coarse:min-h-11" onclick={() => notesResume += 1}>Retry</button>
+	</div>
 <!-- Loading state: notes stream hasn't returned data yet -->
-{:else if noteRows === undefined}
+{:else if noteRows === undefined && !$notesError}
 	<div class="flex justify-center items-center h-[80vh]">
 		<span class="loading loading-spinner loading-lg"></span>
 	</div>
 <!-- Normal state: board is loaded -->
-{:else}
+{:else if noteRows !== undefined}
 	<div class="flex min-h-0 flex-1 flex-col" data-testid="board-workspace">
 	<BoardHeader
 		settings={$settingsStore}
@@ -738,7 +724,7 @@
 
 <!-- Rate limit toast -->
 {#if rateLimitCountdown > 0}
-	<div class="toast toast-top toast-center z-50">
+	<div class="toast toast-top toast-center z-50" data-testid="board-notes-countdown">
 		<div class="alert alert-warning shadow-lg">
 			<span>Slow down! Retry in {rateLimitCountdown}s</span>
 		</div>
