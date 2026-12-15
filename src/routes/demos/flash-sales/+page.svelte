@@ -332,12 +332,14 @@
 		{/if}
 	</header>
 
-	{#if interrupted.length}
-		<p class="alert alert-warning text-sm" role="status" data-testid="sale-interruption">
-			Some sale updates are unavailable.
-			{#if interrupted.every(isTemporaryRefusal)}Retrying automatically.{/if}
-		</p>
-	{/if}
+	<div role="status" aria-atomic="true" class:sr-only={!interrupted.length}>
+		{#if interrupted.length}
+			<p class="alert alert-warning text-sm" data-testid="sale-interruption">
+				Some sale updates are unavailable.
+				{#if interrupted.every(isTemporaryRefusal)}Retrying automatically.{/if}
+			</p>
+		{/if}
+	</div>
 
 	<!-- Coupon -->
 	<section class="card bg-base-200" data-testid="coupon-section">
@@ -387,7 +389,8 @@
 						<span class="text-lg font-bold" data-testid="product-saleprice">${p.salePrice}</span>
 						<span class="text-sm text-muted line-through">${p.originalPrice}</span>
 					</div>
-					<progress class="progress progress-primary w-full" value={stockProgress(p)} max="1"></progress>
+					<progress class="progress progress-primary w-full" aria-label="Stock remaining for {p.name}"
+						aria-valuetext="{p.stock} of {p.stockInitial} left" value={stockProgress(p)} max="1"></progress>
 					<div class="flex items-center gap-2 text-xs text-muted">
 						<span data-testid={'product-sold-' + p.id}>sold: {p.sold}</span>
 					</div>

@@ -323,6 +323,7 @@
 					<progress
 						class="progress progress-primary w-full"
 						value={progress.sent}
+						aria-label="Uploading {progress.filename}"
 						max={progress.total}
 					></progress>
 					{#if uploading}

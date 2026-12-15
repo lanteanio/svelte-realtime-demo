@@ -120,16 +120,19 @@
 		<div class="card bg-base-200">
 			<div class="card-body py-3">
 				<h2 class="section-title card-title">Current pressure</h2>
-				{#if !snap || snap.sampleStatus === 'unavailable'}
-					<p class="text-sm" role="status" data-testid="sample-status">
-						{snap ? 'Pressure readings are unavailable. Waiting for the next sample.' : 'Waiting for the first pressure reading...'}
-					</p>
-				{:else}
-					{#if snap.sampleStatus === 'stale'}
-						<p class="text-sm text-warning" role="status" data-testid="sample-status">
+				<div role="status" aria-atomic="true" data-testid="sample-region"
+					class:sr-only={snap && snap.sampleStatus !== 'stale' && snap.sampleStatus !== 'unavailable'}>
+					{#if !snap || snap.sampleStatus === 'unavailable'}
+						<p class="text-sm" data-testid="sample-status">
+							{snap ? 'Pressure readings are unavailable. Waiting for the next sample.' : 'Waiting for the first pressure reading...'}
+						</p>
+					{:else if snap.sampleStatus === 'stale'}
+						<p class="text-sm text-warning" data-testid="sample-status">
 							Showing the last successful reading from {fmtTs(snap.ts)}.
 						</p>
 					{/if}
+				</div>
+				{#if snap && snap.sampleStatus !== 'unavailable'}
 					<div class="flex items-center gap-3 flex-wrap">
 						<span class="badge {snap.sampleStatus === 'stale' ? 'badge-ghost' : reasonClass(snap.reason)}" data-testid="reason">
 							{snap?.reason ?? '...'}
@@ -141,6 +144,7 @@
 							value={snap?.value ?? 0}
 							max="1"
 							data-testid="pressure-value"
+							aria-label="Current pressure"
 							title="composite pressure scalar (0..1)"
 						></progress>
 						<span class="text-xs font-mono tabular-nums" data-testid="pressure-scalar">{(snap?.value ?? 0).toFixed(2)} / 1.00</span>

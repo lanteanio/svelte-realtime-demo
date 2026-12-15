@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pressure and auction feedback now uses persistent status regions. Bid fields, the latency slider and progress indicators identify what they control or measure.
 - Board loading errors offer a retry after the server delay. Returning to a running Chaos demo on the same worker restores the first 60 decisions. Stopping that run unlocks the other tabs watching it.
 - The lobby owner action now says it clears the feed. Everyone stays at the table.
 - Pausing the replay demo keeps events arriving at the server until the last visitor leaves, even when the pause lasts longer than the replay history.

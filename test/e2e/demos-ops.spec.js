@@ -64,6 +64,7 @@ test.describe('/demos/ops', () => {
 			// only appears while pressure is active. "NONE" used to sit
 			// beside "protection: normal" and read as "no protection".
 			await expect(page.getByTestId('ops-pressure-reason')).toHaveText(/^(no pressure|MEMORY|PUBLISH_RATE|SUBSCRIBERS|under pressure)$/)
+			await expect(page.getByTestId('ops-pressure-value')).toHaveAccessibleName('Current pressure')
 			const pressure = Number(await page.getByTestId('ops-pressure-value').getAttribute('value'))
 			expect(pressure).toBeGreaterThanOrEqual(0)
 			expect(pressure).toBeLessThanOrEqual(1)

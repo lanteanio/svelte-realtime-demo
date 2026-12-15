@@ -64,6 +64,7 @@ test.describe('/demos/upload', () => {
 		expect(result.totalChunks).toBeGreaterThan(1)
 		expect(result.dedupedChunks).toBeLessThan(result.totalChunks)
 		await expect(page.getByTestId('upload-progress')).toBeVisible()
+		await expect(page.getByTestId('upload-progress').getByRole('progressbar')).toHaveAccessibleName(`Uploading ${filename}`)
 		const totalText = await page.getByTestId('progress-total').textContent()
 		await expect(page.getByTestId('progress-sent')).toHaveText(totalText ?? '')
 		await expect(page.getByTestId('progress-chunks')).toHaveText(String(result.totalChunks))

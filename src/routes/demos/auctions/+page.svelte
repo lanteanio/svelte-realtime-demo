@@ -401,11 +401,10 @@
 				<span class="inline-block w-2 h-2 rounded-full align-middle" style:background={me.color}></span>
 				<strong>{me.name}</strong>
 				<span class="font-mono" data-testid="my-id" data-user-id={me.id}>({me.id.slice(0, 8)})</span>
-				{#if !rosterReady}
-					<span class="ml-2" role="status">{rosterHint}</span>
-				{:else if otherUsers.length === 0}
+				<span class="ml-2" role="status" class:sr-only={rosterReady}>{rosterReady ? '' : rosterHint}</span>
+				{#if rosterReady && otherUsers.length === 0}
 					<span class="ml-2 badge badge-warning badge-sm" data-testid="alone-badge">alone here</span>
-				{:else}
+				{:else if rosterReady}
 					<span class="ml-2 badge badge-success badge-outline badge-sm">{otherUsers.length} potential bidder{otherUsers.length === 1 ? '' : 's'}</span>
 				{/if}
 				{#if pushReady}
@@ -432,6 +431,7 @@
 						{@const liveTop = liveTopForCard(card)}
 						{@const left = Math.max(0, Math.ceil((card.expiresAt - tickMs) / 1000))}
 						{@const isOver = left === 0}
+						{@const finished = !!card.outcome || card.state === 'expired'}
 						<li class="alert {inboxStateClass(card.state)} flex-col items-stretch gap-2" data-testid="inbox-card">
 							<div class="flex items-center gap-2 flex-wrap">
 								<span class="inline-block w-2 h-2 rounded-full" style:background={card.sellerColor}></span>
@@ -467,6 +467,7 @@
 										max={caps.maxPrice}
 										step="1"
 										bind:value={card.draftAmount}
+										aria-label="Bid amount for {card.item} in dollars"
 										data-testid="inbox-card-amount"
 									/>
 									<button
@@ -489,19 +490,6 @@
 										<span class="text-xs text-warning" data-testid="inbox-card-floor-note">{card.floorNotice}</span>
 									{/if}
 								</form>
-							{:else if card.state === 'sending'}
-								<p class="text-xs" role="status">Waiting for the server to confirm your ${card.myAmount} bid.</p>
-							{:else if card.state === 'expired' || card.state === 'missed'}
-								<div class="flex items-center gap-2">
-									<p class="text-sm flex-1" role="status" data-testid="inbox-card-outcome">
-										{#if card.state === 'expired'}
-											Connection changed. This bid request has expired.
-										{:else}
-											Your ${card.myAmount} bid did not reach the server.
-										{/if}
-									</p>
-									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
-								</div>
 							{:else if card.state === 'submitted'}
 								<p class="text-xs" data-testid="inbox-card-submitted">
 									You bid <strong>${card.myAmount}</strong>. Watching the race for
@@ -512,39 +500,35 @@
 									Passed. Watching the race for
 									{#if !isOver}<span class="font-mono">{left}s</span>{:else}closing{/if}.
 								</p>
-							{:else if card.state === 'won'}
-								<div class="flex items-center gap-2">
-									<p class="text-sm flex-1" data-testid="inbox-card-outcome">
-										You won <strong>{card.outcome?.item}</strong> for <strong>${card.outcome?.soldPrice}</strong>.
-									</p>
-									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
-								</div>
-							{:else if card.state === 'outbid'}
-								<div class="flex items-center gap-2">
-									<p class="text-sm flex-1" data-testid="inbox-card-outcome">
-										Sold to <strong>{card.outcome?.winnerName}</strong> at <strong>${card.outcome?.soldPrice}</strong>.
-									</p>
-									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
-								</div>
-							{:else if card.state === 'no-sale'}
-								<div class="flex items-center gap-2">
-									<p class="text-sm flex-1" data-testid="inbox-card-outcome">
-										{#if card.outcome?.bids?.length === 0}
-											No sale. No bids were received.
-										{:else}
-											No-sale (reserve not met).
-										{/if}
-									</p>
-									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
-								</div>
-							{:else if card.state === 'no-bidders'}
-								<div class="flex items-center gap-2">
-									<p class="text-sm flex-1" data-testid="inbox-card-outcome">
-										Lot closed with no recipients.
-									</p>
-									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
-								</div>
 							{/if}
+							<div class="flex items-center gap-2" class:sr-only={!finished && card.state !== 'sending'}>
+								<div role="status" aria-atomic="true" class="text-sm flex-1">
+									{#if card.state === 'sending'}
+										<p class="text-xs">Waiting for the server to confirm your ${card.myAmount} bid.</p>
+									{:else if finished}
+										<p data-testid="inbox-card-outcome">
+											{#if card.state === 'expired'}
+												Connection changed. This bid request has expired.
+											{:else if card.state === 'missed'}
+												Your ${card.myAmount} bid did not reach the server.
+											{:else if card.state === 'won'}
+												You won <strong>{card.outcome?.item}</strong> for <strong>${card.outcome?.soldPrice}</strong>.
+											{:else if card.state === 'outbid'}
+												Sold to <strong>{card.outcome?.winnerName}</strong> at <strong>${card.outcome?.soldPrice}</strong>.
+											{:else if card.state === 'no-bidders'}
+												Lot closed with no recipients.
+											{:else if card.outcome?.bids?.length === 0}
+												No sale. No bids were received.
+											{:else}
+												No-sale (reserve not met).
+											{/if}
+										</p>
+									{/if}
+								</div>
+								{#if finished}
+									<button class="btn btn-xs btn-ghost pointer-coarse:min-h-11 pointer-coarse:min-w-11" onclick={() => dismissCard(card)} data-testid="inbox-card-dismiss">Dismiss</button>
+								{/if}
+							</div>
 						</li>
 					{/each}
 				</ul>
@@ -556,14 +540,15 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="active-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Active lots{#if $activeStatus === 'connected'} ({activeList.length}){/if}</h2>
-			{#if $activeStatus !== 'connected'}
-				<p class="text-muted text-sm" role="status">{$activeStatus === 'error' ? 'Active lots unavailable.' : 'Loading active lots...'}</p>
-			{:else if activeList.length === 0}
+			<p class="text-muted text-sm" role="status" class:sr-only={$activeStatus === 'connected'}>
+				{#if $activeStatus !== 'connected'}{$activeStatus === 'error' ? 'Active lots unavailable.' : 'Loading active lots...'}{/if}
+			</p>
+			{#if $activeStatus === 'connected' && activeList.length === 0}
 				<p class="text-muted text-sm" data-testid="active-empty">
 					No lots in flight. List one below to fan out a <code>live.push</code>
 					to online visitors.
 				</p>
-			{:else}
+			{:else if $activeStatus === 'connected'}
 				<ul class="grid gap-3 @2xl:grid-cols-2" data-testid="active-list">
 					{#each activeList as lot (lot.id)}
 						{@const top = topBid(lot)}
@@ -578,7 +563,8 @@
 									<span class="badge badge-sm badge-outline font-mono">{left}s</span>
 								</div>
 								<!-- Drains toward zero, matching the countdown badge's direction. -->
-								<progress class="progress progress-primary w-full" value={1 - elapsed} max="1"></progress>
+								<progress class="progress progress-primary w-full" value={1 - elapsed} max="1"
+									aria-label="Time remaining for {lot.item}" aria-valuetext="{left} seconds"></progress>
 								<div class="flex items-center gap-2 text-xs text-muted flex-wrap">
 									<span>by {lot.sellerName}</span>
 									<span>start <strong>${lot.startingPrice}</strong></span>
@@ -713,11 +699,12 @@
 	<section class="card bg-base-100 border border-base-300" data-testid="recent-section">
 		<div class="card-body py-3 space-y-2">
 			<h2 class="section-title card-title">Recent results{#if $recentStatus === 'connected'} ({recentList.length}){/if}</h2>
-			{#if $recentStatus !== 'connected'}
-				<p class="text-muted text-sm" role="status">{$recentStatus === 'error' ? 'Recent results unavailable.' : 'Loading recent results...'}</p>
-			{:else if recentList.length === 0}
+			<p class="text-muted text-sm" role="status" class:sr-only={$recentStatus === 'connected'}>
+				{#if $recentStatus !== 'connected'}{$recentStatus === 'error' ? 'Recent results unavailable.' : 'Loading recent results...'}{/if}
+			</p>
+			{#if $recentStatus === 'connected' && recentList.length === 0}
 				<p class="text-muted text-sm" data-testid="recent-empty">Nothing yet.</p>
-			{:else}
+			{:else if $recentStatus === 'connected'}
 				<ul class="space-y-1 text-xs" data-testid="recent-list">
 					{#each recentList as r (r.id)}
 						<li class="flex items-center gap-2 flex-wrap" data-testid="recent-item">

@@ -65,6 +65,8 @@
 
 	const onlineStatus = onlineCount.status
 	let globalCount = $state(/** @type {number | undefined} */ (undefined))
+	const hasCount = $derived(typeof globalCount === 'number' && $onlineStatus === 'connected' && $status === 'open')
+	const loadingCount = $derived(!hasCount && ($status === 'connecting' || $status === 'open'))
 	onMount(() => onlineCount.subscribe(value => { globalCount = value }))
 
 	onMount(() => {
@@ -263,18 +265,21 @@
 
 		<div class="navbar-end flex items-center gap-1.5 sm:gap-3 shrink-0 w-auto grow-0 ms-auto">
 			<!-- Global online count (wide desktop only) -->
-			{#if typeof globalCount === 'number' && $onlineStatus === 'connected' && $status === 'open'}
+			{#if hasCount}
 				<div class="hidden lg:flex items-center gap-1 text-xs text-muted">
 					<Globe size={13} />
 					<span>{globalCount} online</span>
 				</div>
-			{:else if $status === 'open' && $onlineStatus === 'error'}
-				<span class="hidden lg:flex text-xs text-muted" role="status">Presence unavailable</span>
-			{:else if $status === 'connecting' || $status === 'open'}
-				<span class="hidden lg:flex items-center gap-1 whitespace-nowrap text-xs text-muted" role="status" data-testid="online-loading">
-					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading presence...
-				</span>
 			{/if}
+			<span class="hidden lg:flex text-xs text-muted" role="status" class:sr-only={!loadingCount}>
+				{#if $status === 'open' && $onlineStatus === 'error'}
+					Presence unavailable
+				{:else if loadingCount}
+					<span class="flex items-center gap-1 whitespace-nowrap" data-testid="online-loading">
+						<span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading presence...
+					</span>
+				{/if}
+			</span>
 
 			<!-- Connection status -->
 			<button

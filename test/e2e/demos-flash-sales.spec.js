@@ -170,6 +170,7 @@ test.describe('/demos/flash-sales', () => {
 			await expect(card.getByText(`$${product.original}`, { exact: true })).toBeVisible()
 			await expect(card.getByTestId(`product-buy-${product.id}`)).toHaveText(`Buy $${product.sale}`)
 			await expect(card.locator('progress')).toHaveAttribute('value', '1')
+			await expect(card.locator('progress')).toHaveAccessibleName(`Stock remaining for ${product.name}`)
 		}
 
 		const stressOptions = await page.getByTestId('stress-target').locator('option').evaluateAll((nodes) => (

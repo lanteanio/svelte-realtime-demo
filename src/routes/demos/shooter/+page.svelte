@@ -245,6 +245,7 @@
 					viewBox="0 0 {RANGE_W} {RANGE_H}"
 					class="w-full max-w-[640px] bg-base-300 rounded-box select-none cursor-crosshair"
 					role="img"
+					aria-label="Shooting range"
 					onclick={onRangeClick}
 					data-testid="sh-range"
 				>
@@ -334,6 +335,8 @@
 						class="range range-sm"
 						min="0" max="2000" step="50"
 						bind:value={lagMs}
+						aria-label="Extra latency"
+						aria-valuetext="{lagMs} milliseconds"
 						data-testid="sh-lag"
 					/>
 					<div class="relative h-4 text-[10px] font-mono text-muted" aria-hidden="true">

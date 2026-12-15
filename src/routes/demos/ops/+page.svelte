@@ -299,6 +299,7 @@
 						value={pressure.value ?? 0}
 						max="1"
 						data-testid="ops-pressure-value"
+						aria-label="Current pressure"
 						title="composite pressure scalar (0..1)"
 					></progress>
 					<span class="text-xs text-muted">

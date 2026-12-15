@@ -125,6 +125,8 @@ test.describe('/demos/auctions', () => {
 			await expect(bCard).toBeVisible({ timeout: 8_000 })
 			await expect(bCard.getByTestId('inbox-card-seller')).toHaveText(sellerName)
 			await expect(bCard.getByTestId('inbox-card-amount')).toHaveAttribute('min', '10')
+			await expect(bCard.getByTestId('inbox-card-amount')).toHaveAccessibleName(`Bid amount for ${item} in dollars`)
+			await expect(a.getByRole('progressbar', { name: `Time remaining for ${item}` })).toBeVisible()
 			await bCard.getByTestId('inbox-card-amount').fill('9')
 			await expect(bCard.getByTestId('inbox-card-bid')).toBeDisabled()
 			await bCard.getByTestId('inbox-card-amount').fill('42')

@@ -68,6 +68,7 @@ test.describe('/demos/shooter', () => {
 		await openShooter(page)
 		await expect(page.getByRole('heading', { name: 'Shooter: lag-compensated hits' })).toBeVisible()
 		await expect(page.getByTestId('sh-range')).toHaveAttribute('role', 'img')
+		await expect(page.getByTestId('sh-range')).toHaveAccessibleName('Shooting range')
 		await expect(page.getByTestId('sh-target')).toHaveCount(8)
 		await expect(page.getByTestId('sh-me')).toBeVisible()
 		await expect(page.getByText('WASD / arrows to move; click the arena or press Space to shoot.')).toBeVisible()
@@ -78,6 +79,8 @@ test.describe('/demos/shooter', () => {
 		await expect(page.getByTestId('sh-hp')).toHaveText(/^hp: \d$/)
 		await expect(page.getByTestId('sh-you-label')).toBeVisible()
 		const slider = page.getByTestId('sh-lag')
+		await expect(slider).toHaveAccessibleName('Extra latency')
+		await expect(slider).toHaveAttribute('aria-valuetext', '0 milliseconds')
 		await expect(slider).toHaveAttribute('min', '0')
 		// The maximum requests a much older world than the server can cover.
 		// Wire-age assertions separately prove that the held timestamp survives
