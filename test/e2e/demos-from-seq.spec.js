@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { createRedisClient } from 'svelte-adapter-uws-extensions/redis'
-import { openTouchPage } from './helpers.js'
+import { openTouchPage, refuseRpc } from './helpers.js'
 import { switchTenant, waitForWsConfirmed } from './tenants-helpers.js'
 import { frameEvents } from './wire-frames.js'
 
@@ -329,19 +329,26 @@ test.describe('/demos/from-seq', () => {
 		await expectIntegrity(page)
 	})
 
-	test('Pause releases the event topic and leaving the page releases the settings topic', async ({ page }) => {
+	test('a refused settings stream recovers on the same socket and stays until the paused page closes', async ({ page }) => {
+		const seen = await refuseRpc(page, 'demos/from-seq/fromSeqSettings', { retryAfter: 2000 })
 		const released = []
-		let settingsSubscriptions = 0
 		page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
 			const frame = parseFrame(payload)
 			for (const call of Array.isArray(frame?.batch) ? frame.batch : [frame]) {
-				if (call?.stream && call.rpc === 'demos/from-seq/fromSeqSettings') settingsSubscriptions++
 				if (call?.type === 'unsubscribe') released.push(call.topic)
 				if (call?.type === 'unsubscribe-batch') released.push(...call.topics)
 			}
 		}))
-		await open(page)
-		await expect.poll(() => settingsSubscriptions).toBe(1)
+		await page.goto('/demos/from-seq')
+		const toggle = page.getByTestId('toggle-subscribe')
+		const notice = page.getByTestId('fromseq-settings-status')
+		await expect(notice).toContainText('Retrying automatically')
+		await expect(page.getByTestId('status')).toContainText('status: subscribed')
+		await expect(toggle).toBeDisabled()
+		await expect(toggle).toBeEnabled({ timeout: 8000 })
+		await expect(notice).toHaveCount(0)
+		expect(seen.attempts).toBe(2)
+		expect(seen.at[1] - seen.at[0]).toBeGreaterThanOrEqual(1950)
 		const start = Date.now()
 		await page.clock.setFixedTime(start)
 		await setPaused(page, true)
@@ -356,6 +363,8 @@ test.describe('/demos/from-seq', () => {
 		expect(released).not.toContain('demos:fromseq:settings')
 		await page.getByRole('link', { name: 'Svelte Realtime Demo', exact: true }).click()
 		await expect.poll(() => released).toContain('demos:fromseq:settings')
+		expect(seen.attempts).toBe(2)
+		expect(seen.connections).toBe(1)
 	})
 
 	test('the fromSeq stream fills a two-second gap through delta.fromSeq', async ({ page }) => {

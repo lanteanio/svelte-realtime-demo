@@ -16,6 +16,7 @@
 -->
 <script>
 	import { useVisitorIdentity } from '$lib/visitor-identity'
+	import { isTemporaryRefusal, retryRefusedStream } from '$lib/refusal-retry'
 	import { onMount, untrack } from 'svelte'
 	import { status } from 'svelte-adapter-uws/client'
 	import {
@@ -27,12 +28,12 @@
 	const visitor = useVisitorIdentity()
 	const me = $derived(visitor.current)
 
-	let state = $state({ storeRetain: 200, recentWindow: 20 })
-
-	// Keep the producer awake across pauses and stream switches until we leave.
-	onMount(() => fromSeqSettings.subscribe(settings => {
-		if (settings) state = settings
-	}))
+	// Pausing relies on the settings subscription to keep the producer awake.
+	// Read its value first to start the subscription, even while connecting.
+	const settings = retryRefusedStream(fromSeqSettings)
+	const settingsStatus = settings.status
+	const settingsError = settings.error
+	const state = $derived($settings && $settingsStatus === 'connected' ? $settings : null)
 
 	let entries = $state(/** @type {Array<{ id: string, seq: number, ts: number, message: string, tier: string }>} */ ([]))
 	let streamLoaded = $state(false)
@@ -174,7 +175,7 @@
 	// The last retained event still fits. Elapsed time can only estimate
 	// the gap because a paused page receives no ticks.
 	const fromSeqHint = $derived.by(() => {
-		if (subscribed) return null
+		if (subscribed || !state) return null
 		const source = fastPath ? 'durable store' : 'replay buffer'
 		const limit = `The ${source} covers up to ${state.storeRetain} missed events.`
 		const firstMiss = state.storeRetain + 1
@@ -235,7 +236,8 @@
 				<button
 					class="btn btn-sm pointer-coarse:min-h-11 pointer-coarse:min-w-11 {subscribed ? 'btn-outline btn-primary' : 'btn-primary'}"
 					onclick={togglePause}
-					disabled={fastPath && subscribed && !fastPathReady}
+					disabled={subscribed && (!state || (fastPath && !fastPathReady))}
+					aria-describedby={!state ? 'fromseq-settings-status' : undefined}
 					data-testid="toggle-subscribe"
 				>
 					{subscribed ? 'Pause subscription' : `Resume subscription`}
@@ -272,7 +274,16 @@
 				durable bridge &rarr; <span class="badge badge-warning badge-xs">fromSeq</span>;
 				loader &rarr; <span class="badge badge-info badge-xs">rehydrate</span>
 			</p>
-			{#if fastPath}
+			{#if !state}
+				<p class="text-xs text-muted" role="status" id="fromseq-settings-status" data-testid="fromseq-settings-status">
+					{#if $settingsError}
+						Replay settings are unavailable. {#if isTemporaryRefusal($settingsError)}Retrying automatically.{/if}
+					{:else}
+						Waiting for replay settings...
+					{/if}
+					{#if !subscribed}New events may stop while paused.{/if}
+				</p>
+			{:else if fastPath}
 				<p class="text-xs text-muted" data-testid="fromseq-fast-hint">
 					{#if !fastPathReady && subscribed}
 						Waiting for the first live event so the fromSeq stream has a resume cursor...
