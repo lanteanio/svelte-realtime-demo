@@ -128,17 +128,29 @@ test.describe('/demos/pressure', () => {
 		expect(['adapter', 'generated-load-dev']).toContain(await page.getByTestId('publish-rate').getAttribute('data-rate-source'))
 	})
 
-	test('Simulate shed appends exact decision fields newest-first and Clear removes every row', async ({ page }) => {
+	test('shed decisions stay newest-first live and after reload, and Clear removes every row', async ({ page }) => {
 		await open(page)
 		await clear(page)
+		const rows = page.getByTestId('shed-row')
+		const times = rows.locator(':scope > span:first-child')
 		await page.getByTestId('simulate-shed').click()
-		await expect(page.getByTestId('shed-row')).toHaveCount(1)
-		await expect(page.getByTestId('shed-row').first()).toContainText('simulateShed')
-		await expect(page.getByTestId('shed-row').first()).toContainText('background')
-		await expect(page.getByTestId('shed-row').first()).toContainText('PUBLISH_RATE')
-		await expect(page.getByTestId('shed-row').first()).toContainText('simulated')
+		await expect(rows).toHaveCount(1)
+		await expect(rows.first()).toContainText('simulateShed')
+		await expect(rows.first()).toContainText('background')
+		await expect(rows.first()).toContainText('PUBLISH_RATE')
+		await expect(rows.first()).toContainText('simulated')
+		const first = await times.first().innerText()
+
+		// The displayed time is the only distinct field and has second precision.
+		await page.waitForTimeout(1100)
 		await page.getByTestId('simulate-shed').click()
-		await expect(page.getByTestId('shed-row')).toHaveCount(2)
+		await expect(rows).toHaveCount(2)
+		const second = await times.first().innerText()
+		expect(second).not.toBe(first)
+		await expect(times).toHaveText([second, first])
+		await page.reload()
+		await waitForWS(page)
+		await expect(times).toHaveText([second, first])
 		await clear(page)
 	})
 
