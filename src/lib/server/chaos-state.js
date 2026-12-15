@@ -6,6 +6,8 @@
  * on SPA navigation (unsubscribe) and socket disconnect (onClose).
  */
 
+import { CHAOS_RUN_TOPIC } from '../chaos-feedback.js'
+
 export const MAX_CHAOS_RUNS = 512
 
 /** @type {Map<string, { runId: string, tenantId: string | null, seed: number, dropRate: number, tickN: number, deliveredN: number, rng: () => number }>} */
@@ -25,10 +27,19 @@ export function setOnEmpty(fn) {
 	onEmptyCallback = fn
 }
 
-/** @param {string} userId */
-export function deleteRun(userId) {
-	if (states.delete(userId) && states.size === 0) {
-		onEmptyCallback?.()
+/** @param {string} userId @param {string} [runId] */
+export function deleteRun(userId, runId) {
+	const state = states.get(userId)
+	if (!state || (runId !== undefined && state.runId !== runId)) return
+	states.delete(userId)
+	if (states.size === 0) onEmptyCallback?.()
+	const sockets = userSockets.get(userId)
+	if (!sockets?.size) return
+	const notice = JSON.stringify({ topic: CHAOS_RUN_TOPIC, event: 'stopped', data: { runId: state.runId } })
+	for (const socket of sockets) {
+		try {
+			if ('send' in socket && typeof socket.send === 'function') socket.send(notice)
+		} catch { /* A closing tab must not prevent delivery to its peers. */ }
 	}
 }
 

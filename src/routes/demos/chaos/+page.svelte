@@ -13,6 +13,8 @@
 -->
 <script>
 	import { onMount } from 'svelte'
+	import { on, setTopicManaged } from 'svelte-adapter-uws/client'
+	import { CHAOS_RUN_TOPIC } from '$lib/chaos-feedback'
 	import { chaosTicks, startChaos, stopChaos, myChaosState } from '$live/demos/chaos'
 
 	let seedInput = $state('1234')
@@ -31,6 +33,7 @@
 	// against - cell for cell, because both strips always lay out 60 slots.
 	const STRIP_SLOTS = 60
 	let activeRun = $state(null)
+	let stoppedRunId = $state(null)
 	const running = $derived(activeRun !== null)
 	let previousRun = $state(null)
 	let openingDecisions = $state([])
@@ -48,6 +51,7 @@
 
 	$effect(() => {
 		if (!activeRun) return
+		if (activeRun.runId === stoppedRunId) return finishRun(stoppedRunId)
 		if (lastTick && lastTick.runId !== activeRun.runId) {
 			// A different tab started a new run. Follow it as an observer.
 			activeRun = null
@@ -74,7 +78,18 @@
 		openingDecisions = run.openingDecisions ?? []
 	}
 
-	onMount(async () => {
+	onMount(() => {
+		// Listen before requesting the snapshot. A peer can stop the run
+		// while that reply is in flight.
+		setTopicManaged(CHAOS_RUN_TOPIC)
+		const off = on(CHAOS_RUN_TOPIC).subscribe(event => {
+			if (event?.event === 'stopped') stoppedRunId = event.data.runId
+		})
+		void restoreRun()
+		return off
+	})
+
+	async function restoreRun() {
 		try {
 			const s = await myChaosState()
 			if (s?.running) {
@@ -85,7 +100,7 @@
 		} catch (err) {
 			actionError = `Could not read chaos state: ${err?.message ?? err}`
 		} finally { busy = false }
-	})
+	}
 
 	async function handleStart() {
 		if (busy) return
@@ -105,23 +120,28 @@
 			actionError = `Could not start: ${err?.message ?? err}`
 		} finally { busy = false }
 	}
+
+	function finishRun(runId) {
+		if (activeRun?.runId !== runId) return
+		// An empty run has nothing to compare against. Keep the last pin.
+		if (openingDecisions.length) {
+			previousRun = { ...activeRun, tickN, deliveredN, cells: openingDecisions }
+		}
+		activeRun = null
+	}
+
 	async function handleStop() {
-		if (busy) return
+		if (busy || !activeRun) return
+		const runId = activeRun.runId
 		busy = true
 		actionError = null
 		try {
-			const r = await stopChaos()
+			const r = await stopChaos(runId)
 			if (r?.ok === false) {
 				actionError = `Could not stop: ${r.error ?? 'the server refused'}`
 				return
 			}
-			// Pin what this run painted, so the next one has a reference. An
-			// empty run has nothing to compare against, so it does not replace
-			// a pin the visitor may still be using.
-			if (activeRun && openingDecisions.length) {
-				previousRun = { ...activeRun, tickN, deliveredN, cells: openingDecisions }
-			}
-			activeRun = null
+			finishRun(runId)
 		} catch (err) {
 			actionError = `Could not stop: ${err?.message ?? err}`
 		} finally { busy = false }

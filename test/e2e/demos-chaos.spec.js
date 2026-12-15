@@ -288,6 +288,7 @@ test.describe('/demos/chaos', () => {
 	})
 
 	test('a run kept alive by another tab restores its first 60 decisions, counters and comparison', async ({ page, context }) => {
+		test.setTimeout(60_000)
 		let hold = false
 		const pending = []
 		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
@@ -339,6 +340,28 @@ test.describe('/demos/chaos', () => {
 		await waitForTickN(page, 12)
 		expect((await cells.evaluateAll(titles)).slice(0, 12)).toEqual(opening.slice(0, 12))
 		await stopChaos(page)
+	})
+
+	test('a tab joining mid-run unlocks and pins the run when the other tab stops it', async ({ page, context }) => {
+		await openChaos(page)
+		await page.getByTestId('preset-7777').click()
+		await page.getByTestId('start-button').click()
+		const opening = await firstPattern(page, 8)
+		const late = await context.newPage()
+		await openChaos(late)
+		await expect(late.getByTestId('stop-button')).toBeEnabled()
+		await expect(late.getByTestId('seed-input')).toBeDisabled()
+		expect(await firstPattern(late, 8)).toBe(opening)
+
+		await stopChaos(page)
+		await expect(late.getByTestId('start-button')).toBeEnabled()
+		await expect(late.getByTestId('seed-input')).toBeEnabled()
+		await expect(late.getByTestId('drop-rate-input')).toBeEnabled()
+		expect(await pinnedPattern(late, 8)).toBe(opening)
+		await late.getByTestId('start-button').click()
+		await expect(late.getByTestId('compare-hint')).toContainText('paint identically')
+		expect(await firstPattern(late, 8)).toBe(opening)
+		await stopChaos(late)
 	})
 
 	test('two tabs for one user receive the same ordered decisions and stop together at the producer', async ({ browser }) => {

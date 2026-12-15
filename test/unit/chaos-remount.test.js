@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
-import { onClose, trackSubscriber, untrackSubscriber } from '../../src/lib/server/chaos-state.js'
+import * as chaosState from '../../src/lib/server/chaos-state.js'
+import { evalModule } from '../helpers/gallery-module.js'
 
-const hooks = registerHooks({ resolve(specifier, context, next) {
-	if (specifier === 'svelte-realtime/server') return { url: new URL('../fixtures/handler-boundaries.js', import.meta.url).href, shortCircuit: true }
-	if (specifier.startsWith('$lib/server/')) return { url: new URL('../../src/' + specifier.slice(1) + '.js', import.meta.url).href, shortCircuit: true }
-	return next(specifier, context)
-} })
-let chaos
-try {
-	chaos = await import('../../src/live/demos/chaos.js')
-} finally { hooks.deregister() }
+const chaos = await evalModule('../../src/live/demos/chaos.js', {
+	...chaosState,
+	live: Object.assign(handler => handler, { stream: (_topic, load, options) => ({ load, ...options }) }),
+	TOPICS: { demoChaosTick: id => `demos:chaos:tick:${id}` }
+})
 
 test('a returning chaos subscriber can recover the opening without advancing the shared run', async t => {
 	t.mock.timers.enable({ apis: ['setInterval'] })
@@ -21,19 +17,20 @@ test('a returning chaos subscriber can recover the opening without advancing the
 		platform: { publish: (_topic, _event, tick) => sent.push(tick) },
 		publish() {}
 	}
-	const first = {}, second = {}
-	trackSubscriber(first, ctx.user.id)
-	trackSubscriber(second, ctx.user.id)
+	const first = { ...ctx, ws: {} }, second = { ...ctx, ws: {} }
+	await chaos.chaosTicks.load(first)
+	await chaos.chaosTicks.load(second)
 	const { runId } = await chaos.startChaos(ctx, { seed: 7777, dropRate: 0.5 })
 	const opening = () => sent.slice(0, 60).map(tick => ({ ...tick, ts: null }))
 	t.mock.timers.tick(800)
 	assert.equal(sent.length, 8)
 	const early = await chaos.myChaosState(ctx)
+	assert.ok('openingDecisions' in early)
 	assert.deepEqual(early.openingDecisions, opening())
 
-	untrackSubscriber(first, ctx.user.id)
+	chaos.chaosTicks.onUnsubscribe(first)
 	t.mock.timers.tick(6000)
-	trackSubscriber(first, ctx.user.id)
+	await chaos.chaosTicks.load(first)
 	assert.equal(sent.length, 68)
 	const restored = await chaos.myChaosState(ctx)
 	assert.deepEqual(restored, {
@@ -45,8 +42,8 @@ test('a returning chaos subscriber can recover the opening without advancing the
 	assert.deepEqual(await chaos.myChaosState(ctx), restored)
 	t.mock.timers.tick(100)
 	assert.equal(sent.at(-1).tickN, 69)
-	onClose(first)
-	onClose(second)
+	chaosState.onClose(first.ws)
+	chaosState.onClose(second.ws)
 	assert.deepEqual(await chaos.myChaosState(ctx), { id: ctx.user.id, running: false })
 	t.mock.timers.tick(500)
 	assert.equal(sent.length, 69)
@@ -58,4 +55,42 @@ test('a returning chaos subscriber can recover the opening without advancing the
 	t.mock.timers.tick(6900)
 	assert.deepEqual(sent.map(tick => tick.roll), rolls)
 	await chaos.stopChaos(ctx)
+	assert.equal((await chaos.myChaosState(ctx)).running, false)
+})
+
+test('a late stop leaves the replacement running and only its own stop reaches subscribed tabs', async t => {
+	t.mock.timers.enable({ apis: ['setInterval'] })
+	const tab = () => {
+		const received = []
+		return {
+			user: { id: 'alice' },
+			platform: { publish() {} },
+			publish() {},
+			received,
+			ws: { send: frame => received.push(JSON.parse(frame)) }
+		}
+	}
+	const first = tab(), late = tab(), left = tab()
+	for (const ctx of [first, late, left]) t.after(() => chaosState.onClose(ctx.ws))
+	await chaos.chaosTicks.load(first)
+	const old = await chaos.startChaos(first, { seed: 7777, dropRate: 0.5 })
+	t.mock.timers.tick(500)
+	await chaos.chaosTicks.load(late)
+	await chaos.chaosTicks.load(left)
+	chaos.chaosTicks.onUnsubscribe(left)
+	const current = await chaos.startChaos(late, { seed: 42, dropRate: 0.1 })
+	await chaos.stopChaos(first, old.runId)
+	t.mock.timers.tick(100)
+	const snapshot = await chaos.myChaosState(first)
+	assert.ok('runId' in snapshot)
+	assert.equal(snapshot.runId, current.runId)
+	assert.equal(snapshot.tickN, 1)
+	assert.deepEqual(first.received, [])
+	assert.deepEqual(late.received, [])
+	await chaos.stopChaos(late, current.runId)
+	await chaos.stopChaos(first, current.runId)
+	assert.equal((await chaos.myChaosState(first)).running, false)
+	assert.deepEqual(first.received, [{ topic: 'demos:chaos:run', event: 'stopped', data: { runId: current.runId } }])
+	assert.deepEqual(late.received, first.received)
+	assert.deepEqual(left.received, [])
 })

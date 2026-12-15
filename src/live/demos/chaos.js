@@ -150,8 +150,8 @@ export const startChaos = live(async (ctx, options) => {
 	return { ok: true, runId, seed: seedNum | 0, dropRate: drop }
 })
 
-export const stopChaos = live(async (ctx) => {
-	deleteRun(ctx.user.id)
+export const stopChaos = live(async (ctx, runId = undefined) => {
+	deleteRun(ctx.user.id, runId)
 	return { ok: true }
 })
 
