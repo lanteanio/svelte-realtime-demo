@@ -9,7 +9,7 @@
 
 	Right: the joined table - an ephemeral message feed, the presence
 	row, and the owner role. The first joiner holds ownership with
-	deterministic succession; "Close table" is `ownerOnly`, so the server
+	deterministic succession. "Clear table feed" is `ownerOnly`, so the server
 	rejects any non-owner with FORBIDDEN regardless of what the UI shows.
 -->
 <script>
@@ -155,7 +155,7 @@
 		}
 	}
 
-	async function handleClose() {
+	async function clearTableFeed() {
 		if (!joinedId) return
 		try {
 			await lobby.closeTable(joinedId)
@@ -163,7 +163,7 @@
 		} catch (err) {
 			// Non-owners are rejected server-side (FORBIDDEN) even if the
 			// button were enabled - ownerOnly is the enforcement, not the UI.
-			panelError = err?.code === 'FORBIDDEN' ? 'Only the table owner can close it.' : (err?.message ?? 'Close failed')
+			panelError = err?.code === 'FORBIDDEN' ? 'Only the table owner can clear the feed.' : (err?.message ?? 'Could not clear the feed.')
 		}
 	}
 
@@ -349,7 +349,7 @@
 					{/if}
 					<button
 						class="btn btn-sm btn-error btn-outline pointer-coarse:min-h-11"
-						onclick={handleClose}
+						onclick={clearTableFeed}
 						disabled={!isOwner}
 						data-testid="lob-close"
 					>
@@ -357,8 +357,8 @@
 					</button>
 					{#if !isOwner}
 						<p class="text-xs text-muted">
-							ownerOnly is enforced server-side - a forged close from a
-							non-owner gets a real FORBIDDEN, not a UI courtesy.
+							The server enforces <code>ownerOnly</code>. If a non-owner tries to
+							clear the feed, the server returns <code>FORBIDDEN</code>.
 						</p>
 					{/if}
 					{/if}

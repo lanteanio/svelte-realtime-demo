@@ -85,7 +85,7 @@ test.describe('/demos/lobbies', () => {
 		}
 	})
 
-	test('a temporary visitor owns and can close their table', async ({ page }) => {
+	test('a temporary visitor can clear the feed and keep their table', async ({ page }) => {
 		const id = freshTableId()
 		let hold = true
 		const parked = []
@@ -116,8 +116,12 @@ test.describe('/demos/lobbies', () => {
 		await sendMessage(page, 'To be cleared')
 		const row = message(page, 'To be cleared')
 		await expect(row).toBeVisible()
+		await expect(page.getByTestId('lob-close')).toHaveText('Clear table feed (owner only)')
 		await page.getByTestId('lob-close').click()
 		await expect(row).toHaveCount(0)
+		await expectMembership(page, id, 1)
+		await page.locator('.demos-home-link').click()
+		await expect(page.getByTestId('demos-tile-lobbies')).toContainText('Clear table feed')
 	})
 
 	test('solo leave/rejoin cycles stay exactly 1/8 and code rejoin creates no ghosts', async ({ page }) => {
@@ -206,7 +210,7 @@ test.describe('/demos/lobbies', () => {
 		}
 	})
 
-	test('owner-only close is gated, succession is deterministic, and the owner clears every feed', async ({ browser }) => {
+	test('only the current owner can clear every feed after succession', async ({ browser }) => {
 		const ctxA = await browser.newContext()
 		const ctxB = await browser.newContext()
 		const a = await ctxA.newPage()
@@ -239,6 +243,7 @@ test.describe('/demos/lobbies', () => {
 				await expect(message(page, retained)).toHaveCount(0, { timeout: 10_000 })
 				await expect(message(page, toClear)).toHaveCount(0, { timeout: 10_000 })
 				await expect(page.getByTestId('lob-feed')).toContainText('No messages yet')
+				await expectMembership(page, id, 2)
 			}
 			await expectNoLobbyErrors(a, b)
 		} finally {

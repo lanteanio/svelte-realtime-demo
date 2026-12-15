@@ -47,7 +47,7 @@ export const DEMO_GROUPS = [
 		demos: [
 			{ slug: "arena", title: "Arena: area-of-interest culling", desc: 'A 2400x1600 world with 150 server-driven NPCs, but each client only receives its 420-unit neighbourhood: <code>live.smooth({ interest })</code> with LOD bands throttling the fringe. HUD shows the live receiving/total ratio; spectate mode pans the cull via <code>view.reportCenter</code>.', since: '^0.6' },
 			{ slug: "shooter", title: "Shooter: lag-compensated hits", desc: 'Click-to-shoot rays can resolve against historical positions through <code>live.smooth({ hitTest })</code>. The latency control holds the shot for up to 2 seconds. The owner bounds rewind with its timing measurements and <code>maxRewindMs: 400</code>.', since: '^0.6' },
-			{ slug: "lobbies", title: "Lobbies: browse, own, share", desc: '<code>live.room</code> with <code>meta</code> + <code>enumerable</code> lights up a live lobby browser (<code>lobby.rooms()</code>); <code>owner: true</code> tracks the host role with deterministic succession and <code>ownerOnly</code> gates Close table server-side; <code>shortCodes()</code> mints each card\'s unguessable share code, decoded by a server RPC.', since: '^0.6' }
+			{ slug: "lobbies", title: "Lobbies: browse, own, share", desc: '<code>live.room</code> with <code>meta</code> + <code>enumerable</code> lights up a live lobby browser (<code>lobby.rooms()</code>). <code>owner: true</code> tracks the host role with deterministic succession. The server uses <code>ownerOnly</code> to restrict Clear table feed to the host. <code>shortCodes()</code> mints each card\'s unguessable share code, decoded by a server RPC.', since: '^0.6' }
 		]
 	},
 	{
