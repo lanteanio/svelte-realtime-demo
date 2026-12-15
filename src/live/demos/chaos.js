@@ -51,6 +51,22 @@ function makeRng(seedInput) {
 	}
 }
 
+function nextDecision(state, ts = null) {
+	state.tickN++
+	const roll = state.rng()
+	const dropped = roll < state.dropRate
+	if (!dropped) state.deliveredN++
+	return {
+		id: state.tickN,
+		runId: state.runId,
+		tickN: state.tickN,
+		deliveredN: state.deliveredN,
+		dropped,
+		roll: Math.round(roll * 1000) / 1000,
+		ts
+	}
+}
+
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null
 /** @type {any} */
@@ -74,21 +90,9 @@ function armTicker(platform) {
 			return
 		}
 		for (const [userId, state] of states) {
-			state.tickN++
-			const roll = state.rng()
-			const dropped = roll < state.dropRate
-			if (!dropped) state.deliveredN++
 			const topic = TOPICS.demoChaosTick(userId)
 			const wireTopic = state.tenantId ? `@t/${state.tenantId}/${topic}` : topic
-			activePlatform.publish(wireTopic, 'created', {
-				id: state.tickN,
-				runId: state.runId,
-				tickN: state.tickN,
-				deliveredN: state.deliveredN,
-				dropped,
-				roll: Math.round(roll * 1000) / 1000,
-				ts: Date.now()
-			})
+			activePlatform.publish(wireTopic, 'created', nextDecision(state, Date.now()))
 		}
 	}, TICK_MS)
 	ticker.unref?.()
@@ -155,6 +159,9 @@ export const myChaosState = live(async (ctx) => {
 	const s = states.get(ctx.user.id)
 	const base = { id: ctx.user?.id ?? null }
 	if (!s) return { ...base, running: false }
+	// A second tab can keep the run alive past the stream's rolling window.
+	// Replay its opening with a separate generator so reading it never moves the ticker.
+	const replay = { runId: s.runId, dropRate: s.dropRate, rng: makeRng(s.seed), tickN: 0, deliveredN: 0 }
 	return {
 		...base,
 		running: true,
@@ -162,6 +169,7 @@ export const myChaosState = live(async (ctx) => {
 		seed: s.seed,
 		dropRate: s.dropRate,
 		tickN: s.tickN,
-		deliveredN: s.deliveredN
+		deliveredN: s.deliveredN,
+		openingDecisions: Array.from({ length: Math.min(s.tickN, HISTORY_MAX) }, () => nextDecision(replay))
 	}
 })

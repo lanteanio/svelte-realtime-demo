@@ -287,6 +287,60 @@ test.describe('/demos/chaos', () => {
 		expect((await readCounters(page)).tickN).toBe(0)
 	})
 
+	test('a run kept alive by another tab restores its first 60 decisions, counters and comparison', async ({ page, context }) => {
+		let hold = false
+		const pending = []
+		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+			const server = socket.connectToServer()
+			socket.onMessage(frame => {
+				if (hold && String(frame).includes('"demos/chaos/myChaosState"')) pending.push(() => server.send(frame))
+				else server.send(frame)
+			})
+		})
+		await openChaos(page)
+		const peer = await context.newPage()
+		await openChaos(peer)
+		await expect(peer.getByTestId('start-button')).toBeEnabled()
+		await page.getByTestId('preset-7777').click()
+		await page.getByTestId('start-button').click()
+		await waitForTickN(peer, 8)
+		await expect.poll(async () => (await readCounters(page)).tickN, { timeout: 15_000 }).toBeGreaterThanOrEqual(60)
+		const cells = page.getByTestId('decision-strip').locator(CELL_SELECTOR)
+		await expect(cells).toHaveCount(60)
+		const titles = nodes => nodes.map(node => node.title)
+		const opening = await cells.evaluateAll(titles)
+		const before = await readCounters(page)
+		await page.getByTestId('demos-nav-link-pressure').click()
+		await expect(page.getByTestId('decision-strip')).toHaveCount(0)
+		await waitForTickN(peer, before.tickN + 6)
+
+		hold = true
+		await page.getByTestId('demos-nav-link-chaos').click()
+		await expect.poll(() => pending.length).toBeGreaterThan(0)
+		await expect(page.getByTestId('start-button')).toBeDisabled()
+		hold = false
+		for (const send of pending) send()
+		await expect(page.getByTestId('stop-button')).toBeEnabled()
+		await expect(page.getByTestId('seed-input')).toHaveValue('7777')
+		await expect(page.getByTestId('drop-rate-input')).toHaveValue('0.5')
+		await expect(page.getByTestId('decisions-label')).toContainText('60 of first 60')
+		expect(await cells.evaluateAll(titles)).toEqual(opening)
+		const restored = await readCounters(page)
+		expect(restored.tickN).toBeGreaterThan(before.tickN)
+		expect(restored.deliveredN).toBeGreaterThanOrEqual(before.deliveredN)
+		await stopChaos(page)
+		await pageTicksToSettle(page, peer)
+		const pinned = page.getByTestId('previous-strip').locator('[title]')
+		await expect(page.getByTestId('previous-caption')).toContainText('seed 7777, 50% drop rate')
+		expect(await pinned.evaluateAll(titles)).toEqual(opening)
+		await page.getByTestId('start-button').click()
+		await expect(page.getByTestId('compare-hint')).toContainText('paint identically')
+		await waitForFreshRun(page, restored.tickN)
+		await waitForTickN(page, 12)
+		expect((await cells.evaluateAll(titles)).slice(0, 12)).toEqual(opening.slice(0, 12))
+		await stopChaos(page)
+	})
+
 	test('two tabs for one user receive the same ordered decisions and stop together at the producer', async ({ browser }) => {
 		const context = await browser.newContext()
 		const first = await context.newPage()

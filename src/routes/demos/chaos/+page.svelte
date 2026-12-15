@@ -17,8 +17,9 @@
 
 	let seedInput = $state('1234')
 	let dropRate = $state(0.3)
-	let running = $state(false)
-	let busy = $state(false)
+	// Wait for the initial read before accepting a start. Its reply could
+	// otherwise overwrite a newer run or expose Start while a run is live.
+	let busy = $state(true)
 	let actionError = $state(null)
 
 	let ticks = $state([])
@@ -30,16 +31,30 @@
 	// against - cell for cell, because both strips always lay out 60 slots.
 	const STRIP_SLOTS = 60
 	let activeRun = $state(null)
+	const running = $derived(activeRun !== null)
 	let previousRun = $state(null)
 	let openingDecisions = $state([])
+	// A snapshot can arrive on either side of the first live tick.
+	const lastTick = $derived(ticks.at(-1))
+	const progress = $derived(
+		activeRun && (activeRun.runId !== lastTick?.runId || activeRun.tickN > lastTick.tickN)
+			? activeRun : lastTick ?? previousRun
+	)
 	// A stopped run stays pinned above the live strip when the shared stream moves on.
 	const showOpeningDecisions = $derived(
-		activeRun !== null || (openingDecisions.length > 0 && openingDecisions[0].runId === ticks.at(-1)?.runId)
+		activeRun !== null || (openingDecisions.length > 0 && openingDecisions[0].runId === progress?.runId)
 	)
 	const displayedDecisions = $derived(showOpeningDecisions ? openingDecisions : ticks)
 
 	$effect(() => {
-		if (!activeRun || openingDecisions.length >= STRIP_SLOTS) return
+		if (!activeRun) return
+		if (lastTick && lastTick.runId !== activeRun.runId) {
+			// A different tab started a new run. Follow it as an observer.
+			activeRun = null
+			openingDecisions = []
+			return
+		}
+		if (openingDecisions.length >= STRIP_SLOTS) return
 		const capturedThrough = openingDecisions.at(-1)?.tickN ?? 0
 		const next = ticks.filter(tick => tick.runId === activeRun.runId && tick.tickN > capturedThrough && tick.tickN <= STRIP_SLOTS)
 		if (next.length) openingDecisions = [...openingDecisions, ...next]
@@ -52,17 +67,24 @@
 		return () => off()
 	})
 
+	function activate(run) {
+		const { runId, seed, dropRate, tickN = 0, deliveredN = 0 } = run
+		if (lastTick?.runId !== runId) ticks = []
+		activeRun = { runId, seed, dropRate, tickN, deliveredN }
+		openingDecisions = run.openingDecisions ?? []
+	}
+
 	onMount(async () => {
 		try {
 			const s = await myChaosState()
-			running = !!s?.running
 			if (s?.running) {
+				activate(s)
 				seedInput = String(s.seed)
 				dropRate = s.dropRate
 			}
 		} catch (err) {
 			actionError = `Could not read chaos state: ${err?.message ?? err}`
-		}
+		} finally { busy = false }
 	})
 
 	async function handleStart() {
@@ -72,9 +94,7 @@
 		try {
 			const r = await startChaos({ seed: seedInput, dropRate })
 			if (r.ok) {
-				running = true
-				openingDecisions = []
-				activeRun = { runId: r.runId, seed: r.seed, dropRate: r.dropRate }
+				activate(r)
 			} else {
 				// A refused start used to leave a dead button and no account of
 				// itself; the server's reason is the only thing that can tell a
@@ -99,9 +119,8 @@
 			// empty run has nothing to compare against, so it does not replace
 			// a pin the visitor may still be using.
 			if (activeRun && openingDecisions.length) {
-				previousRun = { ...activeRun, cells: openingDecisions }
+				previousRun = { ...activeRun, tickN, deliveredN, cells: openingDecisions }
 			}
-			running = false
 			activeRun = null
 		} catch (err) {
 			actionError = `Could not stop: ${err?.message ?? err}`
@@ -117,8 +136,8 @@
 		seedInput = String(Math.floor(Math.random() * 1_000_000))
 	}
 
-	const tickN = $derived(ticks.at(-1)?.tickN ?? 0)
-	const deliveredN = $derived(ticks.at(-1)?.deliveredN ?? 0)
+	const tickN = $derived(progress?.tickN ?? 0)
+	const deliveredN = $derived(progress?.deliveredN ?? 0)
 	const empiricalDrop = $derived(tickN > 0 ? 1 - deliveredN / tickN : 0)
 </script>
 
