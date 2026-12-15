@@ -12,7 +12,7 @@ async function observeConnections(page) {
 	await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 		const server = socket.connectToServer()
 		const cursorTopics = new Map()
-		const record = { sequence: 0, requests: [], replies: [], pluginFrames: [], pluginTopics: new Set(), legacy: [], held: [], holdReply: false, rejectNext: false, rejections: 0, release: () => {}, close: () => {
+		const record = { sequence: 0, requests: [], replies: [], pluginFrames: [], pluginTopics: new Set(), legacy: [], held: [], holdReply: false, rejectNext: '', rejections: 0, release: () => {}, close: () => {
 			socket.close({ code: 1012, reason: 'test reconnect' })
 			server.close()
 		} }
@@ -72,7 +72,8 @@ async function observeConnections(page) {
 			read(payload, 'out')
 			const request = decode(payload).find((value) => value.rpc === 'boards/cursors/participateBoard')
 			if (record.rejectNext && request) {
-				record.rejectNext = false
+				const code = record.rejectNext
+				record.rejectNext = ''
 				record.rejections += 1
 				// Reject before forwarding so the real server never grants this
 				// attempt. Keep unrelated requests in a shared batch intact.
@@ -81,7 +82,7 @@ async function observeConnections(page) {
 					frame.batch = frame.batch.filter((item) => item.id !== request.id)
 					if (frame.batch.length) server.send(JSON.stringify(frame))
 				}
-				socket.send(JSON.stringify({ topic: '__rpc', event: request.id, data: { id: request.id, ok: false, code: 'OVERLOADED', error: 'Staged participation admission limit' } }))
+				socket.send(JSON.stringify({ topic: '__rpc', event: request.id, data: { id: request.id, ok: false, code, error: 'Temporary participation failure' } }))
 				return
 			}
 			server.send(payload)
@@ -167,7 +168,7 @@ test('board participation gates scoped plugins through route changes and reconne
 		expect(snapshots).toHaveLength(1)
 		expect(snapshots[0].sequence).toBeGreaterThan(reconnected.replies[0].sequence)
 	}
-	reconnected.rejectNext = true
+	reconnected.rejectNext = 'OVERLOADED'
 	await navigateWithinApp(page, secondPath)
 	await expect.poll(() => reconnected.rejections).toBe(1)
 	expect(await assertReady(page, reconnected, 2, 3)).toBe(secondTopic)
@@ -193,4 +194,19 @@ test('board participation gates scoped plugins through route changes and reconne
 	// released frame and flush Svelte effects before checking for late stores.
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 	expect(reconnected.pluginFrames.filter((frame) => frame.topic === firstTopic && frame.sequence > pending.sequence)).toEqual([])
+})
+
+test('board presence recovers from a temporary attachment failure on an open socket', async ({ page }) => {
+	const connections = await observeConnections(page)
+	const target = await createFreshBoard(page, 'Returning visitor')
+	await createFreshBoard(page, 'Another board')
+	const connection = connections.at(-1)
+	await assertReady(page, connection, 1)
+	connection.rejectNext = 'REALTIME_UNAVAILABLE'
+	await navigateWithinApp(page, target)
+	await expect.poll(() => connection.rejections).toBe(1)
+	await assertReady(page, connection, 2, 3)
+	expect(connections.at(-1)).toBe(connection)
+	const [refused, retry] = connection.requests.slice(-2)
+	expect(retry.args[1]).toBe(refused.args[1] + 1)
 })

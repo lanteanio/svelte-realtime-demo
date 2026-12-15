@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import test from 'node:test'
 import { parseAst } from 'vite'
+import { isTemporaryRefusal, refusalDelay } from '../../src/lib/refusal-retry.js'
 
 function component(name) {
 	const source = readFileSync(new URL(`../../src/lib/components/${name}.svelte`, import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]
@@ -168,16 +169,17 @@ test('a retained participant topic stays unavailable until a fresh attach is con
 	assert.equal(vm.runInNewContext(expression, context), null)
 })
 
-function participationRetry(code) {
+function participationRetry(code, retryAfter = undefined) {
 	const source = readFileSync(new URL('../../src/routes/board/[slug]/+page.svelte', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]
 	const nodes = (/** @type {any} */ (parseAst(source))).body
-	const effect = nodes.find((node) => node.type === 'ExpressionStatement' && node.expression.callee?.name === '$effect' && source.slice(node.start, node.end).includes('OVERLOADED'))
-	assert.ok(effect, 'the page retries admission overloads')
+	const effect = nodes.find((node) => node.type === 'ExpressionStatement' && node.expression.callee?.name === '$effect' && source.slice(node.start, node.end).includes('$participationError'))
+	assert.ok(effect, 'the page handles failed participation')
 	const callback = effect.expression.arguments[0]
 	const timers = new Map()
 	const context = {
-		$participationError: code ? { code } : null, boardId: 'first', participationAttempt: 0,
-		Math: { random: () => 0.5 },
+		$participationError: code ? { code, retryAfter } : null, boardId: 'first', participationAttempt: 0,
+		$participationStatus: 'error', failedAttempts: 0, isTemporaryRefusal,
+		refusalDelay: (error, attempt) => refusalDelay(error, attempt, () => 0.5),
 		setTimeout: (callback, delay) => { timers.set(1, { callback, delay }); return 1 },
 		clearTimeout: (timer) => timers.delete(timer)
 	}
@@ -185,13 +187,16 @@ function participationRetry(code) {
 	return { context, timers, cleanup }
 }
 
-test('participation retries only admission overloads with jitter', () => {
+test('participation backs off after temporary refusals and honors server cooldowns', () => {
 	for (const code of [null, 'FORBIDDEN', 'INTERNAL']) assert.equal(participationRetry(code).timers.size, 0)
-	const retry = participationRetry('OVERLOADED')
-	assert.equal(retry.timers.size, 1)
-	assert.equal(retry.timers.get(1).delay, 1150)
-	retry.timers.get(1).callback()
-	assert.equal(retry.context.participationAttempt, 1)
+	for (const code of ['OVERLOADED', 'SERVICE_UNAVAILABLE', 'TIMEOUT', 'REALTIME_UNAVAILABLE']) {
+		const retry = participationRetry(code)
+		assert.equal(retry.timers.size, 1)
+		assert.equal(retry.timers.get(1).delay, 1500)
+		retry.timers.get(1).callback()
+		assert.equal(retry.context.participationAttempt, 1)
+	}
+	assert.equal(participationRetry('RATE_LIMITED', 5000).timers.get(1).delay, 5500)
 })
 
 test('participation retry is canceled on cleanup and cannot target a later board', () => {

@@ -31,6 +31,7 @@
 	import ActivityTicker from '$lib/components/ActivityTicker.svelte'
 	import BoardHeader from '$lib/components/BoardHeader.svelte'
 	import { boardNotes } from '$lib/client/board-notes'
+	import { isTemporaryRefusal, refusalDelay } from '$lib/refusal-retry'
 	import { startNoteCountdown } from '$lib/client/board-rate-limit'
 	import { isBoardUndoShortcut, startUndoCountdown } from '$lib/client/board-undo'
 	import { useVisitorIdentity } from '$lib/visitor-identity'
@@ -79,14 +80,22 @@
 		}
 	})
 
+	let failedAttempts = 0
 	$effect(() => {
-		if ($participationError?.code !== 'OVERLOADED') return
+		const error = $participationError
+		if (!error) {
+			if ($participationStatus === 'connected') failedAttempts = 0
+			return
+		}
+		if (!isTemporaryRefusal(error) && error.code !== 'REALTIME_UNAVAILABLE') return
 		const currentBoard = boardId
-		// Participation is background work: spread retries after admission sheds
-		// it, and use a fresh stream argument to retry the failed attachment.
+		// A refused attachment stays failed on a healthy socket. Give the
+		// server time to recover, then request a fresh participation stream.
 		const timer = setTimeout(() => {
-			if (boardId === currentBoard) participationAttempt += 1
-		}, 800 + Math.random() * 700)
+			if (boardId !== currentBoard) return
+			failedAttempts++
+			participationAttempt += 1
+		}, refusalDelay(error, failedAttempts))
 		return () => clearTimeout(timer)
 	})
 
