@@ -162,6 +162,11 @@ test('board participation gates scoped plugins through route changes and reconne
 	await expect.poll(() => connections.length).toBeGreaterThan(previousConnections)
 	const reconnected = connections.at(-1)
 	expect(await assertReady(page, reconnected, 1)).toBe(firstTopic)
+	for (const type of ['presence-snapshot', 'cursor-snapshot']) {
+		const snapshots = reconnected.pluginFrames.filter(f => f.type === type && f.topic === firstTopic)
+		expect(snapshots).toHaveLength(1)
+		expect(snapshots[0].sequence).toBeGreaterThan(reconnected.replies[0].sequence)
+	}
 	reconnected.rejectNext = true
 	await navigateWithinApp(page, secondPath)
 	await expect.poll(() => reconnected.rejections).toBe(1)

@@ -17,6 +17,7 @@
 -->
 <script>
 	import { tick, untrack } from 'svelte'
+	import { status as wsStatus } from 'svelte-adapter-uws/client'
 	import { SvelteMap } from 'svelte/reactivity'
 	import { notes, noteMoves, createNote, moveNote, finishNoteMove, editNote, deleteNote, pendingNoteDeletions, undoNoteDeletion, focusNote, tidyNotes, rearrangeNotes, shuffleNotes, groupByAuthor } from '$live/boards/notes'
 	import { Layers, LayoutGrid, Shuffle, Users, Sparkles, X } from '@lucide/svelte'
@@ -59,9 +60,16 @@
 	const participant = $derived($participation)
 	// Read data before checking status so the managed subscription starts.
 	// Retained data is not a grant after reconnect: wait for its new reply.
-	const boardTopic = $derived(participant?.topic && $participationStatus === 'connected' ? participant.topic : null)
+	// Remount presence and cursors only after switching to fresh notes.
+	// Mounting twice can discard the first roster during the snapshot cooldown.
+	let notesMayBeStale = $state(false)
+	// The stream can retain "connected" until the next socket opens. Release
+	// its plugins on disconnect, while keeping them on a suspended live socket.
+	const boardTopic = $derived(
+		participant?.topic && $participationStatus === 'connected' && !notesMayBeStale &&
+		($wsStatus === 'open' || $wsStatus === 'suspended') ? participant.topic : null
+	)
 
-	let notesMayBeStale = false
 	$effect(() => {
 		const status = $participationStatus
 		if (status === 'reconnecting' || status === 'error') notesMayBeStale = true

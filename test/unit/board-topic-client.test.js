@@ -149,13 +149,23 @@ test('a retained participant topic stays unavailable until a fresh attach is con
 	const declaration = nodes.flatMap((node) => node.type === 'VariableDeclaration' ? node.declarations : []).find((node) => node.id.name === 'boardTopic')
 	assert.ok(declaration, 'the board page owns an acknowledged topic gate')
 	const expression = source.slice(declaration.init.start, declaration.init.end)
-	const context = { $derived: (value) => value, participant: { topic: '@t/acme/board:retained' }, $participationStatus: 'loading' }
+	const context = {
+		$derived: (value) => value, participant: { topic: 'board:retained' },
+		$participationStatus: 'loading', $wsStatus: 'open', notesMayBeStale: false
+	}
 	for (const status of ['loading', 'reconnecting', 'error']) {
 		context.$participationStatus = status
 		assert.equal(vm.runInNewContext(expression, context), null, status)
 	}
 	context.$participationStatus = 'connected'
+	context.notesMayBeStale = true
+	assert.equal(vm.runInNewContext(expression, context), null)
+	context.notesMayBeStale = false
 	assert.equal(vm.runInNewContext(expression, context), context.participant.topic)
+	context.$wsStatus = 'suspended'
+	assert.equal(vm.runInNewContext(expression, context), context.participant.topic)
+	context.$wsStatus = 'connecting'
+	assert.equal(vm.runInNewContext(expression, context), null)
 })
 
 function participationRetry(code) {
