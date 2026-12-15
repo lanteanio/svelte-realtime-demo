@@ -122,6 +122,10 @@ async function checkRedis() {
 	}
 }
 
+function drainingResponse() {
+	return { status: 'draining', checks: { drain: { status: 'draining' } } }
+}
+
 /**
  * `checks.jobs` reports whether the job tables match the installed task
  * runner, but never makes the process not-ready: a rollback runs an older
@@ -129,13 +133,9 @@ async function checkRedis() {
  * roll the deployment back into the same state. Only /demos/jobs is degraded.
  */
 export async function checkReadiness() {
-	if (draining) {
-		return {
-			status: 'draining',
-			checks: { drain: { status: 'draining' } }
-		}
-	}
+	if (draining) return drainingResponse()
 	const [postgres, redisCheck] = await Promise.all([checkPostgres(), checkRedis()])
+	if (draining) return drainingResponse()
 	const acceptable = new Set(['ok', 'disabled'])
 	const ok = acceptable.has(postgres.status) && acceptable.has(redisCheck.status)
 	return {

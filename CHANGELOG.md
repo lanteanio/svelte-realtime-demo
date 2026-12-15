@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The container readiness check now probes every active worker, even if a previous server left a socket behind.
+- The container readiness check now probes every active worker, even if a previous server left a socket behind. A worker that starts draining during a database check returns 503.
 - A slow board query can no longer replace newer notes or bring back a deleted board in the presence cache.
 - The narrow phone navbar now shows the logo alone below 420 px so the connection button no longer overlaps the "Demo" label.
 - Chat and lobby room handlers validate room and table identifiers on the server before storing or publishing, and chat cleanup removes invalid stored room names without publishing to them.

@@ -11,10 +11,10 @@ import { evalModule } from '../helpers/gallery-module.js'
 const REQUIRED = ['001_application_schema', '002_demo_jobs']
 
 /** Evaluate the real src/lib/server/readiness.js with its dependencies replaced. */
-async function load({ applied = REQUIRED.length, jobs }) {
+async function load({ applied = REQUIRED.length, jobs, query = async () => ({ rows: [{ applied }] }) }) {
 	const deps = {
 		env: { DATABASE_URL: 'postgres://example.invalid/app', REDIS_URL: 'redis://example.invalid' },
-		databasePool: { query: async () => ({ rows: [{ applied }] }) },
+		databasePool: { query },
 		breaker: { isHealthy: true },
 		redis: { redis: { ping: async () => 'PONG' } },
 		boundedIntEnv: (_value, { fallback }) => fallback,
@@ -23,6 +23,15 @@ async function load({ applied = REQUIRED.length, jobs }) {
 	}
 	return evalModule('../../src/lib/server/readiness.js', deps)
 }
+
+test('a drain that starts during a readiness probe wins over a successful query', async () => {
+	const db = Promise.withResolvers()
+	const ready = await load({ jobs: { status: 'ok' }, query: () => db.promise })
+	const response = ready.checkReadiness()
+	ready.markDraining()
+	db.resolve({ rows: [{ applied: REQUIRED.length }] })
+	assert.deepEqual(await response, { status: 'draining', checks: { drain: { status: 'draining' } } })
+})
 
 test('a job table difference shows in the health detail and the process stays ready', async () => {
 	const jobs = { status: 'schema-mismatch', table: 'demos_jobs_tasks' }
