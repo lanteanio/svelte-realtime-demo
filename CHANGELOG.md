@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each demo has its own page title, description and link preview. The sitemap lists the public demo pages.
 - The `main` and `isolated` browser test suites now support Firefox, WebKit and Microsoft Edge via `E2E_BROWSER`, with CI smoke checks in Firefox and WebKit on every push and full nightly runs in all three browsers.
 - Checkout pauses affected buttons during a storage outage. A polite status message explains why, keeps one retry time and announces recovery without moving focus.
 - The [demo gallery](docs/gallery.md) links to examples of shared editing, orders, jobs, presence, replay and privacy.
