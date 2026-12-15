@@ -302,7 +302,7 @@ test.describe('/demos/from-seq', () => {
 		await expect(page.getByTestId('toggle-subscribe')).toHaveText('Resume subscription')
 		await expect(page.getByTestId('status')).toContainText('status: paused')
 		const beforeSeqs = await sequences(page)
-		await expect(page.getByTestId('fromseq-hint')).toContainText('200s total')
+		await expect(page.getByTestId('fromseq-hint')).toContainText('201s total')
 		// Observe the countdown while waiting for the real replay gap.
 		// The click starts the timer before the other assertions complete.
 		await Promise.all([
@@ -327,6 +327,35 @@ test.describe('/demos/from-seq', () => {
 		expect(await readCount(page, 'tier-rehydrate')).toBe(beforeRehydrate)
 		await expect.poll(() => page.getByTestId('event-row').count()).toBeGreaterThan(beforeSeqs.length)
 		await expectIntegrity(page)
+	})
+
+	test('Pause releases the event topic and leaving the page releases the settings topic', async ({ page }) => {
+		const released = []
+		let settingsSubscriptions = 0
+		page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
+			const frame = parseFrame(payload)
+			for (const call of Array.isArray(frame?.batch) ? frame.batch : [frame]) {
+				if (call?.stream && call.rpc === 'demos/from-seq/fromSeqSettings') settingsSubscriptions++
+				if (call?.type === 'unsubscribe') released.push(call.topic)
+				if (call?.type === 'unsubscribe-batch') released.push(...call.topics)
+			}
+		}))
+		await open(page)
+		await expect.poll(() => settingsSubscriptions).toBe(1)
+		const start = Date.now()
+		await page.clock.setFixedTime(start)
+		await setPaused(page, true)
+		await expect.poll(() => released).toContain('demos:fromseq:events')
+
+		// Advance only the browser clock to check the estimate at the boundary.
+		const hint = page.getByTestId('fromseq-hint')
+		await page.clock.setFixedTime(start + 200_000)
+		await expect(hint).toContainText('about 1s more')
+		await page.clock.setFixedTime(start + 201_000)
+		await expect(hint).toContainText('For a longer gap, Resume reloads the latest 20 events')
+		expect(released).not.toContain('demos:fromseq:settings')
+		await page.getByRole('link', { name: 'Svelte Realtime Demo', exact: true }).click()
+		await expect.poll(() => released).toContain('demos:fromseq:settings')
 	})
 
 	test('the fromSeq stream fills a two-second gap through delta.fromSeq', async ({ page }) => {

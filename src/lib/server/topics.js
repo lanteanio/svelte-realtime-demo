@@ -73,6 +73,7 @@ export const TOPICS = defineTopics({
 	demoEffectOrders: 'demos:effect:orders',
 	demoEffectAudit: 'demos:effect:audit',
 	demoEffectNotifications: 'demos:effect:notifications',
+	demoFromSeqSettings: 'demos:fromseq:settings',
 	demoFromSeqEvents: 'demos:fromseq:events',
 	demoFromSeqFastEvents: 'demos:fromseq:events:fast',
 	demoPurgeTick: 'demos:purge:tick',

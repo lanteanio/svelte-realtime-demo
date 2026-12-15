@@ -19,7 +19,7 @@
 	import { onMount, untrack } from 'svelte'
 	import { status } from 'svelte-adapter-uws/client'
 	import {
-		myFromSeqState,
+		fromSeqSettings,
 		eventStream,
 		eventStreamFast
 	} from '$live/demos/from-seq'
@@ -29,9 +29,10 @@
 
 	let state = $state({ storeRetain: 200, recentWindow: 20 })
 
-	onMount(async () => {
-		try { state = await myFromSeqState() } catch {}
-	})
+	// Keep the producer awake across pauses and stream switches until we leave.
+	onMount(() => fromSeqSettings.subscribe(settings => {
+		if (settings) state = settings
+	}))
 
 	let entries = $state(/** @type {Array<{ id: string, seq: number, ts: number, message: string, tier: string }>} */ ([]))
 	let streamLoaded = $state(false)
@@ -158,7 +159,7 @@
 
 	function pausedFor() {
 		if (pausedAt === null) return 0
-		return Math.max(0, Math.round((nowMs - pausedAt) / 1000))
+		return Math.max(0, Math.floor((nowMs - pausedAt) / 1000))
 	}
 
 	// Banner stays up for 5s after resume so a user who looked away
@@ -170,16 +171,18 @@
 		(nowMs - resumedAt) < 5000
 	)
 
-	// Live countdown while paused: how many more seconds until the gap
-	// outruns the replay buffer and the resume reloads through the loader.
+	// The last retained event still fits. Elapsed time can only estimate
+	// the gap because a paused page receives no ticks.
 	const fromSeqHint = $derived.by(() => {
 		if (subscribed) return null
-		const elapsed = pausedFor()
-		const remaining = state.storeRetain - elapsed
+		const source = fastPath ? 'durable store' : 'replay buffer'
+		const limit = `The ${source} covers up to ${state.storeRetain} missed events.`
+		const firstMiss = state.storeRetain + 1
+		const remaining = firstMiss - pausedFor()
 		if (remaining > 0) {
-			return `Pause ${remaining}s more (${remaining + elapsed}s total) to outrun the replay buffer; resuming then reloads through the loader.`
+			return `${limit} Pause about ${remaining}s more (${firstMiss}s total at 1Hz) to go past that limit.`
 		}
-		return `Buffer outrun (${elapsed}s paused). Resume reloads the recent window through the loader.`
+		return `${limit} For a longer gap, Resume reloads the latest ${state.recentWindow} events through the loader.`
 	})
 
 	function timeOf(ts) {
@@ -274,7 +277,7 @@
 					{#if !fastPathReady && subscribed}
 						Waiting for the first live event so the fromSeq stream has a resume cursor...
 					{:else if !subscribed}
-						fromSeq stream paused. Wait at least 2 seconds, then resume; the missed events come from the durable store through <code>delta.fromSeq</code>.
+						fromSeq stream paused. A 2-second gap fills through <code>delta.fromSeq</code>. {fromSeqHint}
 					{:else}
 						fromSeq stream ready. Pause for 2 seconds, then resume to see the gap fill tagged <code>fromSeq</code>.
 					{/if}

@@ -94,10 +94,19 @@ async function readRange(startSeq, endSeq, key = DURABLE_KEY) {
 	return out
 }
 
-export const myFromSeqState = live(async () => ({
-	storeRetain: STORE_RETAIN,
-	recentWindow: RECENT_WINDOW
-}))
+function readSettings() {
+	return { storeRetain: STORE_RETAIN, recentWindow: RECENT_WINDOW }
+}
+
+export const myFromSeqState = live(async () => readSettings())
+
+// Pause releases the event topic. Track the open page on a separate topic
+// so the cron can outgrow both histories without sending ticks to that page.
+export const fromSeqSettings = live.stream(
+	TOPICS.demoFromSeqSettings,
+	readSettings,
+	{ merge: 'set', ...fromSeqFirehose.hooks }
+)
 
 /**
  * The headline. Cron tick at 1Hz publishes one event per tick. The
