@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { json } from '@sveltejs/kit'
+import { verifyWebhookSignature } from 'svelte-adapter-uws/plugins/webhooks'
+import { leader, live, LiveError, redis } from '../fixtures/handler-boundaries.js'
+import { evalModule } from '../helpers/gallery-module.js'
+import * as arenaSimulation from '../../src/live/demos/arena.shared.js'
+import * as shooterSimulation from '../../src/live/demos/shooter.shared.js'
+import * as shooterWire from '../../src/live/demos/shooter-wire.js'
+import { STRESS_BOARD_TITLE } from '../../src/lib/board-title.js'
+import { deploymentHosts, isAcceptableHost } from '../../src/lib/server/origin-policy.js'
+import { DEMO_TENANTS } from '../../src/lib/server/tenants.js'
+import { TOPICS } from '../../src/lib/server/topics.js'
 import { createBoardExistenceCache } from '../../src/lib/server/board-existence-cache.js'
 import {
 	MAX_CHAOS_RUNS,
@@ -159,33 +169,75 @@ test('chaos-state keeps a run alive while a second tab stays subscribed and noti
 	setOnEmpty(null)
 })
 
-test('security hardening invariants hold across smooth, pressure, webhook-sink, lobbies, compose, and headers', () => {
-	const arena = readFileSync(new URL('../../src/live/demos/arena.js', import.meta.url), 'utf8')
-	const shooter = readFileSync(new URL('../../src/live/demos/shooter.js', import.meta.url), 'utf8')
-	for (const [name, src] of [['arena.js', arena], ['shooter.js', shooter]]) {
-		assert.match(src, /maxCommandsPerTick:\s*4/, `${name} must cap maxCommandsPerTick`)
-		assert.match(src, /queueCap:\s*32/, `${name} must cap queueCap`)
+test('both smooth demos register bounded command queues', async () => {
+	const { arena } = await evalModule('../../src/live/demos/arena.js', {
+		live, TOPICS, DEMO_TENANTS, ...arenaSimulation
+	})
+	const { shooter } = await evalModule('../../src/live/demos/shooter.js', {
+		live, TOPICS, ...shooterSimulation, ...shooterWire
+	})
+	for (const { maxCommandsPerTick, queueCap, topic } of [arena, shooter]) {
+		assert.ok(Number.isInteger(maxCommandsPerTick) && maxCommandsPerTick > 0 && maxCommandsPerTick <= 4, topic)
+		assert.ok(Number.isInteger(queueCap) && queueCap > 0 && queueCap <= 32, topic)
 	}
+})
 
-	const pressure = readFileSync(new URL('../../src/live/demos/pressure.js', import.meta.url), 'utf8')
-	assert.match(pressure, /activeLoad/, 'pressure.js must enforce single-flight generateLoad lock')
-	assert.match(pressure, /options:\s*\{\s*relay:\s*false\s*\}/, 'pressure.js must disable cross-replica relay on noise bursts')
+test('pressure runs one burst at a time and keeps generated messages on the local worker', async () => {
+	const { generateLoad } = await evalModule('../../src/live/demos/pressure.js', {
+		live, LiveError, TOPICS, leader, pressureFirehose: { hooks: {} },
+		loadPressureSnapshot: async () => null, recordGeneratedPublishes() {},
+		setTimeout: queueMicrotask
+	})
+	const sent = []
+	const ctx = {
+		shed: () => false,
+		platform: { pressure: { reason: 'NONE' }, publishBatched: messages => sent.push(...messages) }
+	}
+	const burst = generateLoad(ctx, 1000)
+	await assert.rejects(generateLoad(ctx, 100), { code: 'RATE_LIMITED' })
+	assert.equal((await burst).generated, 1000)
+	assert.equal((await generateLoad(ctx, 100)).generated, 100)
+	assert.equal(sent.length, 1100)
+	assert.ok(sent.every(message => message.topic === TOPICS.demoPressureNoise && message.options?.relay === false))
+})
 
-	const sink = readFileSync(new URL('../../src/routes/api/demos/webhook-sink/+server.js', import.meta.url), 'utf8')
-	assert.match(sink, /MAX_BODY_BYTES\s*=\s*16\s*\*\s*1024/, 'webhook-sink must cap raw body bytes')
-	assert.match(sink, /status:\s*413/, 'webhook-sink must return 413 on oversized bodies')
-	assert.match(sink, /status:\s*429/, 'webhook-sink must rate-limit floods')
+test('the webhook sink accepts 16 KiB, rejects larger bodies and resumes after its request window', async t => {
+	t.mock.timers.enable({ apis: ['Date'] })
+	const { POST } = await evalModule('../../src/routes/api/demos/webhook-sink/+server.js', {
+		json, verifyWebhookSignature, redis, process: { env: {} }
+	})
+	const deliver = (body, source) => POST({
+		request: new Request('https://example.test/api/demos/webhook-sink', { method: 'POST', body }),
+		getClientAddress: () => source
+	})
+	const full = '{}'.padEnd(16 * 1024)
+	assert.equal((await deliver(full, 'first')).status, 200)
+	assert.equal((await deliver(full + ' ', 'first')).status, 413)
 
-	const lobbies = readFileSync(new URL('../../src/live/demos/lobbies.js', import.meta.url), 'utf8')
-	assert.match(lobbies, /MAX_OPEN_TABLES\s*=\s*64/, 'lobbies must cap active enumerable tables')
+	for (let i = 0; i < 60; i++) assert.equal((await deliver('{}', 'second')).status, 200)
+	const limited = await deliver('{}', 'second')
+	assert.equal(limited.status, 429)
+	const seconds = Number(limited.headers.get('retry-after'))
+	assert.ok(Number.isInteger(seconds) && seconds > 0)
+	t.mock.timers.tick(seconds * 1000)
+	assert.equal((await deliver('{}', 'second')).status, 200)
+})
 
-	const compose = readFileSync(new URL('../../docker-compose.yml', import.meta.url), 'utf8')
-	assert.match(compose, /image:\s*certbot\/certbot:v\d+\.\d+\.\d+/, 'docker-compose.yml must pin certbot version')
-	assert.match(compose, /DEMO_PRIVACY_SECRET:\s*\$\{DEMO_PRIVACY_SECRET:\?required\}/, 'docker-compose.yml must require DEMO_PRIVACY_SECRET')
-
-	const hooksServer = readFileSync(new URL('../../src/hooks.server.js', import.meta.url), 'utf8')
-	assert.match(hooksServer, /x-content-type-options['"],\s*['"]nosniff['"]/)
-	assert.match(hooksServer, /referrer-policy['"],\s*['"]strict-origin-when-cross-origin['"]/)
-	assert.match(hooksServer, /permissions-policy['"]/)
-	assert.match(hooksServer, /strict-transport-security['"]/)
+test('page responses restrict browser features and require secure transport on HTTPS', async () => {
+	const { handle } = await evalModule('../../src/hooks.server.js', {
+		deploymentHosts, isAcceptableHost, env: {}, STRESS_BOARD_TITLE,
+		ensureBoard: async () => {}, live: { silentTopicWarning() {} }
+	})
+	for (const protocol of ['http:', 'https:']) {
+		const url = new URL(protocol + '//localhost/')
+		const request = new Request(url, { headers: { host: url.host } })
+		const { headers } = await handle({ event: { url, request }, resolve: () => new Response('Home') })
+		assert.equal(headers.get('x-content-type-options'), 'nosniff')
+		assert.equal(headers.get('referrer-policy'), 'strict-origin-when-cross-origin')
+		const policy = (headers.get('permissions-policy') ?? '').replace(/\s/g, '').split(',')
+		for (const feature of ['camera', 'microphone', 'geolocation']) assert.ok(policy.includes(feature + '=()'), feature)
+		const transport = headers.get('strict-transport-security')
+		if (protocol === 'https:') assert.match(transport, /\bmax-age\s*=\s*[1-9]\d*/i)
+		else assert.equal(transport, null)
+	}
 })

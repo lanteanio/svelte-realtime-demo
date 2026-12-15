@@ -8,19 +8,36 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def services(rollback=False):
+def services(rollback=False, *, stderr=None, **variables):
     # Render deployment placeholders without reading the checkout's .env.
     command = ['docker', 'compose', '--env-file', '.env.example', '-f', 'docker-compose.yml']
     if rollback:
         command.extend(['-f', 'docker-compose.rollback.yml'])
     config = subprocess.check_output(
         [*command, 'config', '--format', 'json'], cwd=ROOT,
-        env={**os.environ, 'ALLOWED_ORIGINS': 'https://other.example.test'},
+        env={**os.environ, 'ALLOWED_ORIGINS': 'https://other.example.test', **variables},
+        stderr=stderr,
     )
     return json.loads(config)['services']
 
 
 class ComposeTest(unittest.TestCase):
+    def test_certbot_uses_a_specific_image_version(self):
+        image, _, digest = services()['certbot']['image'].partition('@')
+        name, _, tag = image.partition(':')
+        self.assertEqual(name, 'certbot/certbot')
+        if digest:
+            self.assertRegex(digest, r'^sha256:[0-9a-f]{64}$')
+        else:
+            self.assertRegex(tag, r'^v\d+\.\d+\.\d+$')
+
+    def test_app_requires_and_receives_the_configured_privacy_secret(self):
+        app = services(DEMO_PRIVACY_SECRET='example-value')['app']
+        self.assertEqual(app['environment']['DEMO_PRIVACY_SECRET'], 'example-value')
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            services(DEMO_PRIVACY_SECRET='', stderr=subprocess.PIPE)
+        self.assertIn(b'DEMO_PRIVACY_SECRET', failure.exception.stderr)
+
     def test_base_compose_listener_and_admission_before_overrides_or_entrypoint(self):
         app = services()['app']
         self.assertEqual(app['environment']['HOST'], '0.0.0.0')
