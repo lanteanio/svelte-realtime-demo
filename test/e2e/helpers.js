@@ -937,8 +937,12 @@ export async function expectTouchTarget(locator, { minWidth = 44, minHeight = 44
  * refusal instead of passing them to the server. Every other frame passes
  * through. Arm it before the navigation; the returned record counts the
  * requests seen for `rpc` (with their times) and the app sockets opened.
+ * Use replies to give consecutive attempts different refusal messages.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} rpc
+ * @param {{ times?: number, code?: string, retryAfter?: number, replies?: {code: string, error: string, retryAfter?: number}[] }} [options]
  */
-export async function refuseRpc(page, rpc, /** @type {{ times?: number, code?: string, retryAfter?: number }} */ { times = 1, code = 'SERVICE_UNAVAILABLE', retryAfter } = {}) {
+export async function refuseRpc(page, rpc, { times = 1, code = 'SERVICE_UNAVAILABLE', retryAfter, replies } = {}) {
 	const seen = { attempts: 0, at: /** @type {number[]} */ ([]), connections: 0, disconnect: async () => {} };
 	await page.routeWebSocket(/\/ws(\?|$)/, (socket) => {
 		seen.connections++;
@@ -951,10 +955,11 @@ export async function refuseRpc(page, rpc, /** @type {{ times?: number, code?: s
 			const request = requests.find((item) => item.rpc === rpc);
 			if (!request) return server.send(payload);
 			seen.at.push(Date.now());
-			if (++seen.attempts > times) return server.send(payload);
+			if (++seen.attempts > (replies?.length ?? times)) return server.send(payload);
 			const other = requests.filter((item) => item !== request);
 			if (other.length) server.send(JSON.stringify({ ...message, batch: other }));
-			const data = { id: request.id, ok: false, code, error: 'Refused for this test', ...(retryAfter === undefined ? {} : { retryAfter }) };
+			const reply = replies?.[seen.attempts - 1] ?? { code, error: 'Refused for this test', retryAfter };
+			const data = { id: request.id, ok: false, ...reply };
 			socket.send(JSON.stringify({ topic: '__rpc', event: request.id, data }));
 		});
 	});

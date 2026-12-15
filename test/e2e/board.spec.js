@@ -20,7 +20,7 @@ import {
 	positions,
 	setNoteColor
 } from './board-helpers.js'
-import { dismissConfirmation, expectTouchTarget, openTouchPage, waitForWS } from './helpers.js'
+import { dismissConfirmation, expectTouchTarget, openTouchPage, refuseRpc, waitForWS } from './helpers.js'
 import { captureAttachedTopics, setSessionTenant } from './tenants-helpers.js'
 
 test.describe.configure({ mode: 'serial' })
@@ -80,33 +80,23 @@ async function emulateUnfocusedButtonPress(page) {
 
 test.describe('/board/[slug]', () => {
 	test('a refused notes load counts down, shows unrelated retry messages and recovers on demand', async ({ page }) => {
+		test.setTimeout(60_000)
 		await createFreshBoard(page, `Notes retry ${Date.now()}`)
-		const failures = [
-			{ code: 'RATE_LIMITED', error: 'Retry in 2s', retryAfter: 2000 },
-			{ code: 'INTERNAL_ERROR', error: 'Notes unavailable. Retry later.' }
-		]
-		await page.routeWebSocket(/\/ws(\?|$)/, socket => {
-			const server = socket.connectToServer()
-			socket.onMessage(payload => {
-				if (!failures.length || !String(payload).includes('"boards/notes/notes"')) return server.send(payload)
-				const frame = JSON.parse(String(payload))
-				const request = (frame.batch ?? [frame]).find(item => item.rpc === 'boards/notes/notes' && item.stream)
-				if (!request) return server.send(payload)
-				if (frame.batch) {
-					frame.batch = frame.batch.filter(item => item !== request)
-					if (frame.batch.length) server.send(JSON.stringify(frame))
-				}
-				socket.send(JSON.stringify({
-					topic: '__rpc', event: request.id, data: { id: request.id, ok: false, ...failures.shift() }
-				}))
-			})
+		const start = Date.now()
+		await page.clock.setFixedTime(start)
+		const requests = await refuseRpc(page, 'boards/notes/notes', {
+			replies: [
+				{ code: 'RATE_LIMITED', error: 'Request limit reached', retryAfter: 2000 },
+				{ code: 'INTERNAL_ERROR', error: 'Notes unavailable. Retry later.' }
+			]
 		})
 		await page.reload()
 		const countdown = page.getByTestId('board-notes-countdown')
 		const error = page.getByTestId('board-notes-error')
 		const retry = error.getByRole('button', { name: 'Retry', exact: true })
-		await expect(countdown).toContainText(/Retry in [12]s/)
+		await expect(countdown).toContainText('Retry in 2s')
 		await expect(page.getByRole('main').locator('.loading-spinner')).toHaveCount(0)
+		await page.clock.setFixedTime(start + 2000)
 		await expect(error).toContainText('Too many requests.')
 		await expect(countdown).toHaveCount(0)
 		await retry.click()
@@ -115,6 +105,7 @@ test.describe('/board/[slug]', () => {
 		await retry.click()
 		await expect(page.getByTestId('board-workspace')).toBeVisible()
 		await expect(error).toHaveCount(0)
+		expect(requests.attempts).toBe(3)
 	})
 
 	test('fresh board renders every header, canvas, presence, activity, and FAB control', async ({ page }) => {
@@ -286,12 +277,14 @@ test.describe('/board/[slug]', () => {
 			await first.press('F2')
 			const editor = page.getByRole('textbox', { name: 'Edit note text' })
 			await expect(editor).toBeFocused()
-			// WebKit can scroll a newly focused editor back into view on the next
-			// animation frame; re-apply the scroll until the distant note settles.
-			await expect.poll(async () => {
-				await canvas.evaluate(node => node.scrollTo(node.scrollWidth, node.scrollHeight))
-				return last.isVisible()
-			}).toBe(true)
+			// WebKit reveals the caret after focus. Let that paint finish before
+			// scrolling away so the test observes a single deliberate scroll.
+			await canvas.evaluate(node => new Promise(resolve => {
+				requestAnimationFrame(() => requestAnimationFrame(() => {
+					node.scrollTo(node.scrollWidth, node.scrollHeight)
+					resolve(true)
+				}))
+			}))
 			await expect(last).toBeInViewport()
 			await expect(editor).toBeFocused()
 			await editor.blur()
@@ -299,10 +292,7 @@ test.describe('/board/[slug]', () => {
 			await expect(first).toHaveCount(0)
 
 			await last.focus()
-			await expect.poll(async () => {
-				await canvas.evaluate(node => node.scrollTo(0, 0))
-				return first.isVisible()
-			}).toBe(true)
+			await canvas.evaluate(node => node.scrollTo(0, 0))
 			await expect(first).toBeInViewport()
 			await expect(last).toBeFocused()
 			await last.blur()

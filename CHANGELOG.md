@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Board loading errors offer a retry after the server delay. Returning to a running Chaos demo on the same worker restores the first 60 decisions. Stopping that run unlocks the other tabs watching it.
+- The lobby owner action now says it clears the feed. Everyone stays at the table.
+- Pausing the replay demo keeps events arriving at the server until the last visitor leaves, even when the pause lasts longer than the replay history.
+- WebKit browser tests wait for the editor to finish focusing before scrolling away. Delayed input checks use timestamps recorded in the page.
 - The container readiness check now probes every active worker, even if a previous server left a socket behind. A worker that starts draining during a database check returns 503.
 - A slow board query can no longer replace newer notes or bring back a deleted board in the presence cache.
 - The narrow phone navbar now shows the logo alone below 420 px so the connection button no longer overlaps the "Demo" label.
