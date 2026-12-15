@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A slow board query can no longer replace newer notes or bring back a deleted board in the presence cache.
 - The narrow phone navbar now shows the logo alone below 420 px so the connection button no longer overlaps the "Demo" label.
 - Chat and lobby room handlers validate room and table identifiers on the server before storing or publishing, and chat cleanup removes invalid stored room names without publishing to them.
 - The replay badge now identifies rows read from the buffer without comparing browser and server clocks.

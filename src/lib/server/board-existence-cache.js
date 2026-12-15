@@ -1,3 +1,5 @@
+import { createBoardCache } from './board-cache.js'
+
 /**
  * Bounded short-TTL cache for board existence checks (`observeBoard` /
  * `participateBoard`). Caches both positive and negative results for 10s so
@@ -8,74 +10,30 @@
 
 const DEFAULT_TTL_MS = 10_000
 const DEFAULT_MAX_ENTRIES = 1024
+const present = Promise.resolve(true)
+const absent = Promise.resolve(false)
 
 /**
  * @param {(boardId: string) => unknown} lookup
  * @param {{ ttlMs?: number, maxEntries?: number, now?: () => number }} [options]
  */
 export function createBoardExistenceCache(lookup, { ttlMs = DEFAULT_TTL_MS, maxEntries = DEFAULT_MAX_ENTRIES, now = Date.now } = {}) {
-	/** @type {Map<string, { exists: boolean, expiresAt: number }>} */
-	const cache = new Map()
-	/** @type {Map<string, Promise<boolean>>} */
-	const inFlight = new Map()
-	/** @type {Map<string, number>} */
-	const versions = new Map()
-
-	function bumpVersion(boardId) {
-		const next = (versions.get(boardId) ?? 0) + 1
-		if (versions.size >= maxEntries * 2) versions.clear()
-		versions.set(boardId, next)
-		return next
-	}
-
-	function setEntry(boardId, exists) {
-		if (cache.has(boardId)) cache.delete(boardId)
-		else if (cache.size >= maxEntries) {
-			const oldest = cache.keys().next().value
-			if (oldest !== undefined) cache.delete(oldest)
-		}
-		cache.set(boardId, { exists, expiresAt: now() + ttlMs })
-	}
-
+	const find = async id => Boolean(await lookup(id))
+	const cache = createBoardCache({ ttlMs, maxEntries, now }, find)
 	return {
 		/** @param {string} boardId @returns {Promise<boolean>} */
-		async exists(boardId) {
-			const cached = cache.get(boardId)
-			if (cached && cached.expiresAt > now()) return cached.exists
-			if (cached) cache.delete(boardId)
-
-			const pending = inFlight.get(boardId)
-			if (pending) return pending
-
-			const version = versions.get(boardId) ?? 0
-			const promise = Promise.resolve(lookup(boardId))
-				.then((row) => {
-					const found = Boolean(row)
-					if ((versions.get(boardId) ?? 0) === version) setEntry(boardId, found)
-					return found
-				})
-				.finally(() => {
-					if (inFlight.get(boardId) === promise) inFlight.delete(boardId)
-				})
-			inFlight.set(boardId, promise)
-			return promise
+		exists(boardId) {
+			try {
+				const result = cache.load(boardId)
+				return typeof result === 'boolean' ? (result ? present : absent) : result
+			} catch (error) {
+				return Promise.reject(error)
+			}
 		},
-		/** @param {string} boardId */
-		invalidate(boardId) {
-			bumpVersion(boardId)
-			cache.delete(boardId)
-			inFlight.delete(boardId)
-		},
-		/** @param {string} boardId @param {boolean} exists */
 		prime(boardId, exists) {
-			bumpVersion(boardId)
-			inFlight.delete(boardId)
-			setEntry(boardId, Boolean(exists))
+			cache.prime(boardId, Boolean(exists))
 		},
-		clear() {
-			cache.clear()
-			inFlight.clear()
-			versions.clear()
-		}
+		invalidate: cache.invalidate,
+		clear: cache.clear
 	}
 }

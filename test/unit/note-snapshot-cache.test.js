@@ -8,7 +8,8 @@ test('single-flight coalesces concurrent joins and short TTL serves warm reads u
 	let calls = 0
 	let release = () => {}
 
-	const fetchNotes = () => new Promise((resolve) => {
+	const fetchNotes = (...args) => new Promise((resolve) => {
+		assert.deepEqual(args, [])
 		calls++
 		release = () => resolve([{ note_id: 'n1', version: calls }])
 	})
@@ -54,6 +55,57 @@ test('invalidation during an in-flight load prevents stale snapshot caching and 
 	const cached = await cache.load('b1', fetchNotes)
 	assert.equal(calls, 2)
 	assert.equal(cached[0].version, 2)
+})
+
+test('a late read cannot replace a newer snapshot after eviction or clear', async () => {
+	for (const clear of [false, true]) {
+		const cache = createNoteSnapshotCache({ maxBoards: 1, now: () => 1 })
+		const slow = Promise.withResolvers()
+		const first = cache.load('a', () => slow.promise)
+		if (clear) cache.clear()
+		else {
+			cache.invalidate('a')
+			for (const id of ['b', 'c']) {
+				await cache.load(id, async () => [])
+				cache.invalidate(id)
+			}
+		}
+		await cache.load('a', async () => ['new'])
+		slow.resolve(['old'])
+		assert.deepEqual(await first, ['old'])
+		assert.deepEqual(await cache.load('a', async () => assert.fail('unexpected reload')), ['new'])
+	}
+})
+
+test('invalidation during loader startup detaches the read immediately', async () => {
+	const cache = createNoteSnapshotCache()
+	const first = cache.load('a', async () => {
+		cache.invalidate('a')
+		return ['old']
+	})
+	assert.deepEqual(await first, ['old'])
+	assert.deepEqual(await cache.load('a', async () => ['new']), ['new'])
+})
+
+test('a detached read cannot displace a pending replacement on success or error', async () => {
+	for (const reject of [false, true]) {
+		const cache = createNoteSnapshotCache()
+		const old = Promise.withResolvers()
+		const next = Promise.withResolvers()
+		const first = cache.load('a', () => old.promise)
+		cache.clear()
+		const current = cache.load('a', () => next.promise)
+		if (reject) {
+			old.reject(new Error('interrupted'))
+			await assert.rejects(first, /interrupted/)
+		} else {
+			old.resolve([])
+			await first
+		}
+		assert.equal(cache.load('a', async () => assert.fail('duplicate read')), current)
+		next.resolve(['new'])
+		assert.deepEqual(await current, ['new'])
+	}
 })
 
 test('invalidateTopic invalidates public and tenant notes topics while ignoring move topics', async () => {

@@ -54,11 +54,14 @@ test('board existence cache caches positive and negative lookups, dedupes in-fli
 	assert.equal(await cache.exists('board-3'), false)
 	assert.equal(await cache.exists('board-4'), false)
 	assert.equal(lookups, 5)
+	existing.delete('board-1')
+	assert.equal(await cache.exists('board-1'), false)
+	assert.equal(lookups, 6)
 
 	// Advancing past TTL expires cached entries.
 	clock += 11_000
 	assert.equal(await cache.exists('board-4'), false)
-	assert.equal(lookups, 6)
+	assert.equal(lookups, 7)
 
 	// An invalidation while a lookup is in flight must not let the stale lookup repopulate the cache.
 	let releaseLookup = () => {}
@@ -79,6 +82,50 @@ test('board existence cache caches positive and negative lookups, dedupes in-fli
 	assert.equal(await inflight, true)
 	assert.equal(await slowCache.exists('board-slow'), false)
 	assert.equal(slowCalls, 2)
+})
+
+test('a late board lookup cannot overwrite a newer answer after clear, eviction or prime', async () => {
+	for (const action of ['clear', 'evict', 'prime']) {
+		const slow = Promise.withResolvers()
+		let calls = 0
+		const cache = createBoardExistenceCache(() => ++calls === 1 ? slow.promise : null,
+			{ maxEntries: 1, now: () => 1 })
+		const first = cache.exists('a')
+		if (action === 'prime') cache.prime('a', false)
+		else if (action === 'clear') cache.clear()
+		else {
+			cache.invalidate('a')
+			cache.invalidate('b')
+			cache.invalidate('c')
+		}
+		assert.equal(await cache.exists('a'), false)
+		slow.resolve({ board_id: 'a' })
+		assert.equal(await first, true)
+		assert.equal(await cache.exists('a'), false)
+		assert.equal(calls, action === 'prime' ? 1 : 2)
+	}
+})
+
+test('a synchronous prime from inside a lookup takes precedence over that read', async () => {
+	const cache = createBoardExistenceCache((id) => {
+		assert.equal(id, 'a')
+		cache.prime(id, false)
+		return { board_id: id }
+	})
+	assert.equal(await cache.exists('a'), true)
+	assert.equal(await cache.exists('a'), false)
+})
+
+test('a concurrent reader during lookup startup joins the same query', async () => {
+	let peer
+	let reads = 0
+	const cache = createBoardExistenceCache((id) => {
+		if (++reads === 1) peer = cache.exists(id)
+		return { board_id: id }
+	})
+	assert.equal(await cache.exists('a'), true)
+	assert.equal(await peer, true)
+	assert.equal(reads, 1)
 })
 
 test('chaos-state keeps a run alive while a second tab stays subscribed and notifies when empty', () => {
