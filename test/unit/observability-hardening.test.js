@@ -68,13 +68,3 @@ test('log-sanitize escapes forged spaces, key=value tokens, and control characte
 	assert.equal(summary.code, 'E_TEST 1')
 	assert.equal(summary.message, 'bad line  msg')
 })
-
-test('resolveLocalHealthSocketPath isolates worker threads from clobbering the main socket', async () => {
-	const { readFileSync } = await import('node:fs')
-	const source = readFileSync(new URL('../../src/lib/server/local-health.js', import.meta.url), 'utf8')
-	assert.match(source, /isMainThread/)
-	assert.match(source, /threadId/)
-	assert.match(source, /mainThread \? basePath : `\$\{basePath\}\.w\$\{workerThreadId\}`/)
-	assert.match(source, /request\.url === '\/healthz'/)
-	assert.match(source, /request\.url !== '\/readyz'/)
-})

@@ -13,7 +13,7 @@ HOST=127.0.0.1 NODE_ENV=production \
   DEMO_NEWS_WEBHOOK_SECRET=$(node -p "require('node:crypto').randomBytes(32).toString('hex')") npm start
 ```
 
-Visit [the health check](http://127.0.0.1:3000/healthz) and check that
+Visit [the readiness check](http://127.0.0.1:3000/readyz) and check that
 PostgreSQL, Redis and Jobs report `ok`. Use Chrome or Firefox for this run.
 WebKit, the engine of Safari, does not store the Secure identity cookie over
 plain http, so every page load there is a new visitor. For a public

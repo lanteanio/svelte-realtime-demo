@@ -1,6 +1,6 @@
 import http from 'node:http'
 import https from 'node:https'
-import { existsSync, readdirSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 const port = Number.parseInt(process.env.PORT ?? '443', 10)
@@ -58,22 +58,22 @@ async function main() {
 		return
 	}
 
-	/** @type {string[]} */
-	let targets = []
-	if (existsSync(socketPath)) {
-		targets = [socketPath]
-	} else {
-		const dir = dirname(socketPath)
-		const prefix = basename(socketPath) + '.w'
-		try {
-			targets = readdirSync(dir)
-				.filter((name) => name.startsWith(prefix))
-				.sort()
-				.map((name) => join(dir, name))
-		} catch {
-			targets = []
-		}
+	// A stale base socket can outlive a restart into worker mode. During a
+	// transition both the main listener and workers may still be serving.
+	const dir = dirname(socketPath)
+	const base = basename(socketPath)
+	const prefix = base + '.w'
+	let files
+	try {
+		files = readdirSync(dir)
+	} catch (error) {
+		console.error(`[healthcheck] ${error.message}`)
+		process.exitCode = 1
+		return
 	}
+	const targets = files
+		.filter(name => name === base || (name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))))
+		.map(name => join(dir, name))
 
 	if (targets.length === 0) {
 		console.error(`[healthcheck] no health socket found at ${socketPath}`)

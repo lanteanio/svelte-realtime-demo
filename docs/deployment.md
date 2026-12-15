@@ -93,7 +93,7 @@ Postgres and Redis data are persisted in Docker volumes.
 
 For production updates, use `./scripts/deploy.sh`. It requires a clean checkout, builds
 an image tagged with the exact Git revision, runs migrations, waits for every
-replica's dependency-aware `/healthz` check, verifies the public page and
+replica's dependency-aware `/readyz` check, verifies the public page and
 WebSocket upgrade, and restores the previous image automatically if readiness
 or smoke verification fails.
 

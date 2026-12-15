@@ -56,7 +56,8 @@ src/
     ├── api/field-performance/      - Optional measurements and exports
     ├── board/[slug]/               - Sticky notes board
     ├── demos/                      - Demo pages and shared sidebar
-    ├── healthz/                    - Dependency health
+    ├── healthz/                    - Process liveness
+    ├── readyz/                     - Dependency readiness and drain status
     └── metrics/                    - Prometheus metrics
 static/                             - Browser assets
 test/
