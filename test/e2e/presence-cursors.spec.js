@@ -72,28 +72,23 @@ test.describe('Presence & Cursors', () => {
 	test('single user sees presence count and avatar', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForBoardReady(page);
-		await page.waitForTimeout(2000);
+		await expectOnline(page, 1);
 
 		// Board header should show "X online"
 		const presenceText = page.locator('.navbar-end').getByText(/^\d+ online$/);
 		await expect(presenceText.first()).toBeVisible();
 
 		// Avatar group should have at least one avatar
-		const avatars = page.locator('.avatar-group .avatar');
-		expect(await avatars.count()).toBeGreaterThanOrEqual(1);
+		await expect(page.locator('.avatar-group .avatar').first()).toBeVisible();
 	});
 
 	test('avatar shows user initials', async ({ page }) => {
 		await page.goto(boardUrl);
 		await waitForBoardReady(page);
-		await page.waitForTimeout(2000);
+		await expectOnline(page, 1);
 
 		const initials = page.locator('.avatar-group .avatar span');
-		if (await initials.count() > 0) {
-			const text = await initials.first().textContent();
-			// Should be 2 letters (initials of e.g. "Cosmic Penguin" -> "CP")
-			expect(text.trim().length).toBe(2);
-		}
+		await expect(initials.first()).toHaveText(/^\p{L}{2}$/u);
 	});
 
 	test('second user joining increases presence count', async ({ browser }) => {
@@ -146,16 +141,19 @@ test.describe('Presence & Cursors', () => {
 		await wsPromise;
 		await waitForWS(page);
 		await waitForBoardReady(page);
+		// Notes can arrive before participation. The canvas only sends a
+		// viewport and accepts pointer moves once it has its board topic.
+		await expect.poll(() => tracker.viewportFrames.length, { timeout: 15_000 }).toBeGreaterThan(0);
 
 		const canvas = getCanvas(page);
 		const box = await canvas.boundingBox();
+		const before = tracker.cursorCoords.length;
 		await page.mouse.move(box.x + 100, box.y + 100);
 		await page.mouse.move(box.x + 200, box.y + 200);
 
-		await expect.poll(
-			() => tracker.cursorCoords.length > 0,
-			{ timeout: 5_000 }
-		).toBe(true);
+		await expect.poll(() => tracker.cursorCoords.length, { timeout: 5_000 }).toBeGreaterThan(before);
+		const { x, y } = tracker.cursorCoords[before];
+		expect(Number.isInteger(x) && Number.isInteger(y)).toBe(true);
 	});
 
 	test('fractional DPR avoids per-frame backing-store reallocs and sends integer cursor coords + viewport', { timeout: 60000 }, async ({ browser }) => {
