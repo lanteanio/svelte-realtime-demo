@@ -274,16 +274,19 @@
 				durable bridge &rarr; <span class="badge badge-warning badge-xs">fromSeq</span>;
 				loader &rarr; <span class="badge badge-info badge-xs">rehydrate</span>
 			</p>
-			{#if !state}
-				<p class="text-xs text-muted" role="status" id="fromseq-settings-status" data-testid="fromseq-settings-status">
-					{#if $settingsError}
-						Replay settings are unavailable. {#if isTemporaryRefusal($settingsError)}Retrying automatically.{/if}
-					{:else}
-						Waiting for replay settings...
-					{/if}
-					{#if !subscribed}New events may stop while paused.{/if}
-				</p>
-			{:else if fastPath}
+			<div role="status" class:sr-only={!!state} id="fromseq-settings-status">
+				{#if !state}
+					<p class="text-xs text-muted" data-testid="fromseq-settings-status">
+						{#if $settingsError}
+							Replay settings are unavailable. {#if isTemporaryRefusal($settingsError)}Retrying automatically.{/if}
+						{:else}
+							Waiting for replay settings...
+						{/if}
+						{#if !subscribed}New events may stop while paused.{/if}
+					</p>
+				{/if}
+			</div>
+			{#if state && fastPath}
 				<p class="text-xs text-muted" data-testid="fromseq-fast-hint">
 					{#if !fastPathReady && subscribed}
 						Waiting for the first live event so the fromSeq stream has a resume cursor...
@@ -293,9 +296,9 @@
 						fromSeq stream ready. Pause for 2 seconds, then resume to see the gap fill tagged <code>fromSeq</code>.
 					{/if}
 				</p>
-			{:else if fromSeqHint}
+			{:else if state && fromSeqHint}
 				<p class="text-xs text-muted" data-testid="fromseq-hint">{fromSeqHint}</p>
-			{:else}
+			{:else if state}
 				<p class="text-xs text-muted">
 					Replay buffer covers up to {state.storeRetain} events
 					(roughly {state.storeRetain} seconds at 1Hz); a longer pause
