@@ -846,16 +846,16 @@ These notes preserve the individual changes since the first 0.6 preview. Some in
 
 - Board note drags now use `live.volatile` fire-and-forget calls and publish compact `{ note_id, x,
   y }` deltas on a dedicated volatile `noteMoves` stream with `{ seq: false }` across active scopes,
-  avoiding Redis replay buffer churn and empty-tenant fanout. Shared gallery publishers track active
-  demo tenant scopes across replicas (failing open when disconnected and preserving a reconnect
-  grace window for replayed topics). Board arrangements emit one ordered `refreshed` snapshot per
-  active scope instead of per-note updates; happy-path note edits, focus updates, drag completions,
-  and deletions use board-scoped SQL predicates without redundant pre-SELECTs; the drag cache is
-  indexed by board; and concurrent board joins coalesce through a single-flight short-TTL snapshot
-  cache invalidated on local and peer mutations. The Redis cursor tracker enables `minMove: 1`,
-  viewport culling, per-subscriber backpressure drop (`256 KiB`), and `maxMovers: 1024`, and
-  WebSocket `onUnhandled` switches directly on frame type without per-frame closures or cross-plugin
-  dispatch.
+  avoiding Redis replay buffer churn and empty-tenant fanout. Live drag frames skip demo tenant
+  scopes no replica is using (failing open when disconnected); sequenced events still reach every
+  scope. Board arrangements emit one `arranged` position patch per scope instead of per-note
+  updates; happy-path note edits, focus updates, drag completions, and deletions use board-scoped
+  SQL predicates without redundant pre-SELECTs; the drag cache is indexed by board; and concurrent
+  board joins coalesce through a single-flight short-TTL snapshot cache invalidated on committed
+  local and peer changes, with positions not yet saved copied in from the drag cache. The Redis
+  cursor tracker enables `minMove: 1`, viewport culling, per-subscriber backpressure drop
+  (`256 KiB`), and `maxMovers: 1024`, and WebSocket `onUnhandled` switches directly on frame type
+  without per-frame closures or cross-plugin dispatch.
 
 - The board cursor overlay now rounds fractional-DPR canvas sizes, tracks viewport bounds through
   `ResizeObserver`, keeps pending animation frames across high-rate cursor flushes, viewport-culls
