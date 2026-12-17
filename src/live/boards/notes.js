@@ -233,12 +233,30 @@ function _cancelColdMoves(boardId, noteId) {
 	for (const token of tokens) token.cancelled = true
 }
 
-function _hasBufferedEntries(boardEntries) {
-	if (!boardEntries || boardEntries.size === 0) return false
-	for (const entry of boardEntries.values()) {
-		if (entry.dirty || entry.flushPromise) return true
+/**
+ * Copy the rows whose positions are still waiting in this replica's drag
+ * buffer. Only dirty entries apply: a clean one can be older than a move a
+ * peer has committed since. The buffer never adds a row, so a note deleted
+ * during its drag stays deleted and a newer note arrives on the stream.
+ */
+function _withBufferedPositions(boardId, rows) {
+	const entries = _noteCache.get(boardId)
+	if (!entries) return rows
+	let pending = 0
+	for (const entry of entries.values()) if (entry.dirty) pending++
+	let result = rows
+	for (let i = 0; pending > 0 && i < rows.length; i++) {
+		const row = rows[i]
+		const entry = entries.get(row.note_id)
+		if (!entry?.dirty) continue
+		pending--
+		const { x, y } = entry.note
+		if (row.x === x && row.y === y) continue
+		// Every joiner shares the snapshot array and its rows.
+		if (result === rows) result = rows.slice()
+		result[i] = { ...row, x, y }
 	}
-	return false
+	return result
 }
 
 function _ensureFlushTimer() {
@@ -251,40 +269,28 @@ function _ensureFlushTimer() {
 	if (_flushTimer.unref) _flushTimer.unref()
 }
 
-async function _flushNoteCache(boardEntries = null) {
+async function _flushNoteCache() {
 	const now = Date.now()
 	const dirtyEntries = []
-	const inFlight = []
 
-	if (boardEntries) {
-		for (const [id, entry] of boardEntries) {
-			if (entry.flushPromise) {
-				inFlight.push(Promise.resolve(entry.flushPromise).catch(() => {}))
-			} else if (entry.dirty) {
-				dirtyEntries.push([entry.boardId, id, entry])
+	for (const [boardId, entries] of _noteCache) {
+		for (const [id, entry] of entries) {
+			if (entry.dirty && !entry.flushPromise) dirtyEntries.push([boardId, id, entry])
+			else if (!entry.dirty && !entry.flushPromise && now - entry.lastTouch > _CACHE_TTL_MS) {
+				entries.delete(id)
 			}
 		}
-	} else {
-		for (const [boardId, entries] of _noteCache) {
-			for (const [id, entry] of entries) {
-				if (entry.dirty && !entry.flushPromise) dirtyEntries.push([boardId, id, entry])
-				else if (!entry.dirty && !entry.flushPromise && now - entry.lastTouch > _CACHE_TTL_MS) {
-					entries.delete(id)
-				}
-			}
-			if (entries.size === 0) _noteCache.delete(boardId)
-		}
-		if (_noteCache.size === 0 && _flushTimer) {
-			clearInterval(_flushTimer)
-			_flushTimer = null
-		}
+		if (entries.size === 0) _noteCache.delete(boardId)
+	}
+	if (_noteCache.size === 0 && _flushTimer) {
+		clearInterval(_flushTimer)
+		_flushTimer = null
 	}
 
-	if (dirtyEntries.length === 0 && inFlight.length === 0) return
+	if (dirtyEntries.length === 0) return
 
-	await Promise.all([
-		...inFlight,
-		...dirtyEntries.map(async ([boardId, id, entry]) => {
+	await Promise.all(
+		dirtyEntries.map(async ([boardId, id, entry]) => {
 			const version = entry.version
 			const recoveryContext = entry.ctx
 			const { x, y } = entry.note
@@ -338,7 +344,7 @@ async function _flushNoteCache(boardEntries = null) {
 				if (entry.flushPromise === flushPromise) entry.flushPromise = null
 			}
 		})
-	])
+	)
 }
 
 /**
@@ -361,7 +367,8 @@ function _mergeNoteCache(boardId, note) {
  * - Cold (first call per noteId on this replica): single SELECT + cache.
  * - Hot: O(1) board-indexed cache lookup + minimal `{ note_id, x, y }` delta
  *   published unsequenced to active scopes on `noteMoves`.
- * - DB UPDATE happens on the 100ms periodic flusher, not per call.
+ * - DB UPDATE happens on the 100ms periodic flusher, not per call. The
+ *   flush also ends the board's join snapshot; a frame leaves it in place.
  */
 export const moveNote = live.volatile(async (ctx, boardId, noteId, x, y) => {
 	if (ctx.shed('background')) return
@@ -410,7 +417,6 @@ export const moveNote = live.volatile(async (ctx, boardId, noteId, x, y) => {
 	entry.dirty = true
 	entry.version++
 	entry.lastTouch = now
-	boardNoteSnapshots.invalidate(boardId)
 	publishTransientToEveryScope(ctx, TOPICS.noteMoves(boardId), 'set', { note_id: noteId, x: cx, y: cy })
 })
 
@@ -708,22 +714,17 @@ export const noteMoves = live.stream(
  * resume sends both in one reply. The board folds each delivery back into
  * the visible rows. Leave room for a full board and a burst of live events.
  *
- * Buffered drag entries are indexed per board so joins never scan unrelated
- * boards. Concurrent joins coalesce through single-flight and a short-TTL
- * snapshot invalidated on every local or peer note mutation.
+ * Concurrent joins coalesce through single-flight and a short-TTL snapshot
+ * invalidated on every committed local or peer note change. Drag frames
+ * leave it in place: the snapshot supplies the rows and this replica's drag
+ * buffer, indexed per board, supplies the positions it has not saved yet.
  */
 export const notes = live.stream(
 	(_ctx, boardId, _resume = 0) => TOPICS.notes(boardId),
 	async (_ctx, boardId, _resume = 0) => {
 		validateBoardId(boardId)
-		const boardEntries = _noteCache.get(boardId)
-		if (boardEntries && _hasBufferedEntries(boardEntries)) {
-			await _flushNoteCache(boardEntries)
-			if (_hasBufferedEntries(_noteCache.get(boardId))) {
-				boardNoteSnapshots.invalidate(boardId)
-			}
-		}
-		return boardNoteSnapshots.load(boardId, () => listNotes(boardId))
+		const rows = await boardNoteSnapshots.load(boardId, () => listNotes(boardId))
+		return _withBufferedPositions(boardId, rows)
 	},
 	{ args: boardStreamArgs, merge: 'latest', max: 2048, replay: true }
 )

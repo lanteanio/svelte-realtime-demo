@@ -189,7 +189,7 @@ test('a queued timer flush cannot deadlock or overwrite the position committed b
 	assert.equal(result[0].y, 555)
 })
 
-test('concurrent notes joins during an active drag coalesce onto a single listNotes query after flush', async () => {
+test('concurrent notes joins during an active drag share one listNotes query and show the unsaved position', async () => {
 	let listCalls = 0
 	const h = await handlers({
 		listNotes: async () => {
@@ -200,8 +200,10 @@ test('concurrent notes joins during an active drag coalesce onto a single listNo
 	})
 	await h.module.moveNote(h.ctx, 'board', 'note', 321, 654)
 	const joins = await Promise.all(Array.from({ length: 20 }, () => h.module.notes(h.ctx, 'board')))
-	assert.equal(listCalls, 1, 'concurrent joins waking from drag flush coalesce onto one DB read')
+	assert.equal(listCalls, 1, 'concurrent joins during a drag share one DB read')
 	assert.ok(joins.every(rows => rows[0].x === 321 && rows[0].y === 654))
+	assert.deepEqual(h.calls.writes, [], 'a join leaves saving the drag to the timer')
+	assert.deepEqual({ x: h.current().x, y: h.current().y }, { x: 10, y: 20 }, 'a join copies the row it moves')
 })
 
 test('cold moveNote cancelled by concurrent finishNoteMove or deleteNote cannot resurrect stale coordinates', async () => {

@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The protected example board reserves space for other networks by limiting each address to 96 notes and 128 KiB.
 - Chat tracks retained room and message capacity across replicas. Passive renewal follows the opening network.
 - The [resource reference](docs/limits.md) describes the visitor, network and fleet limits for new sessions, RPCs and stored data.
+- Visitors joining a board while someone drags a note load it from the shared snapshot instead of reading the board again, and still see the note where it is being dragged.
 
 ### Fixed
 
