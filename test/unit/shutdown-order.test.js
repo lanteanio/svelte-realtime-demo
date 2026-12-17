@@ -77,7 +77,7 @@ function loadShutdownPair(isDev = false) {
 test('hooks.ws.js production shutdown stops tasks/leader early and defers WS-close coordinators to sveltekit:shutdown', async () => {
 	const { shutdown, disposeAfterDrain, calls } = loadShutdownPair(false)
 
-	// Phase 1: pre-drain shutdown drains realtime, stops task pollers/tickers/leader,
+	// Pre-drain shutdown drains realtime, stops task pollers/tickers/leader,
 	// and leaves WS-close coordinators alive for WS 1001 close hooks.
 	await shutdown({ platform: {}, reason: 'SIGTERM' })
 	for (const required of ['markDraining', 'realtime.shutdown', 'destroyTaskInfrastructure', 'stopChatRoomRenewal', 'stopPressureTicker', 'leader.stop']) {
@@ -88,7 +88,7 @@ test('hooks.ws.js production shutdown stops tasks/leader early and defers WS-clo
 		assert.equal(calls.includes(deferred), false, `${deferred} must not run before WS close drain`)
 	}
 
-	// Phase 2: sveltekit:shutdown tears down coordinators, bus, and cursor once.
+	// Post-drain sveltekit:shutdown tears down coordinators, bus, and cursor once.
 	calls.length = 0
 	await disposeAfterDrain()
 	for (const expected of ['process.off', ...DEFERRED_TEARDOWNS]) {
