@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pressure and auction feedback now uses persistent status regions. Bid fields, the latency slider and progress indicators identify what they control or measure.
 - Board loading errors offer a retry after the server delay. Returning to a running Chaos demo on the same worker restores the first 60 decisions. Stopping that run unlocks the other tabs watching it.
 - The lobby owner action now says it clears the feed. Everyone stays at the table.
+- The Pressure shed log lists the newest decision first, both on load and as new decisions arrive.
+- Outbound webhooks shows when refreshing receipts or the dead-letter list fails. After a failing order it polls every second for at most 30 seconds.
+- An unanswered notification stays in the inbox marked Expired once its reply window closes, and its Got it button is disabled.
 - Pausing the replay demo keeps events arriving at the server until the last visitor leaves, even when the pause lasts longer than the replay history.
 - WebKit browser tests wait for the editor to finish focusing before scrolling away. Delayed input checks use timestamps recorded in the page.
 - The container readiness check now probes every active worker, even if a previous server left a socket behind. A worker that starts draining during a database check returns 503.
