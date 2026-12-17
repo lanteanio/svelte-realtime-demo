@@ -61,6 +61,8 @@ export function validateNoteId(noteId) {
 
 export function validateBoardTitle(title) {
 	if (typeof title !== 'string') throw new LiveError('VALIDATION', 'Title must be a string')
+	// Titles are stored in a PostgreSQL text column, which cannot hold U+0000.
+	if (title.includes('\0')) throw new LiveError('VALIDATION', 'Title must not contain NUL characters')
 	const trimmed = title.trim()
 	if (trimmed.length < 1) throw new LiveError('VALIDATION', 'Title required')
 	if (trimmed.length > LIMITS.TITLE_MAX) throw new LiveError('VALIDATION', `Title must be ${LIMITS.TITLE_MAX} characters or less`)
@@ -75,6 +77,8 @@ export function validateBackground(bg) {
 
 export function validateNoteContent(content) {
 	if (typeof content !== 'string') throw new LiveError('VALIDATION', 'Content must be a string')
+	// Note contents are stored in a PostgreSQL text column, which cannot hold U+0000.
+	if (content.includes('\0')) throw new LiveError('VALIDATION', 'Content must not contain NUL characters')
 	if (content.length > LIMITS.CONTENT_MAX) throw new LiveError('VALIDATION', `Content must be ${LIMITS.CONTENT_MAX} characters or less`)
 	if (!content.trim()) throw new LiveError('VALIDATION', 'Write something before saving the note')
 	return content

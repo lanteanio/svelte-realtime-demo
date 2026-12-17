@@ -94,6 +94,27 @@ test('job refresh skips both database reads and publishes without observers and 
 	}
 })
 
+test('force takeover refuses anything but a task UUID before reaching the runner or publishing', async () => {
+	const takeovers = []
+	const tasks = {
+		takeover: async (/** @type {string} */ taskId) => { takeovers.push(taskId); return true },
+		list: async () => [],
+		counts: async () => ({ pending: 0, running: 0, committed: 0, failed: 0, total: 0 })
+	}
+	const { module, calls, ctx } = await load({ tasks, pgClient: true, jobs: { status: 'ok', table: null } })
+	const invalid = ['', 'bad"id', 'bad\\id', 'bad\nid', 'bad\x00id', 'bad\uD800id', 'not-a-uuid',
+		'0f8fad5b-d9cb-469f-a165-70867728950', '{0f8fad5b-d9cb-469f-a165-70867728950e}', null, 42]
+	for (const bad of invalid) {
+		await assert.rejects(module.forceTakeover(ctx, bad), { code: 'VALIDATION' }, `forceTakeover ${JSON.stringify(bad)}`)
+	}
+	assert.deepEqual([takeovers, calls.published], [[], []])
+
+	const taskId = '0F8FAD5B-D9CB-469F-A165-70867728950E'
+	assert.deepEqual(await module.forceTakeover(ctx, taskId), { ok: true, takenOver: true })
+	assert.deepEqual(takeovers, [taskId])
+	assert.equal(calls.published.length, 1)
+})
+
 test('without PostgreSQL the demo keeps its Postgres-required answer', async () => {
 	const { module, ctx } = await load()
 	const state = await module.myJobsState(ctx)

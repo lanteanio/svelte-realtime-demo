@@ -60,6 +60,8 @@ import { publishToEveryScope } from '$lib/server/tenants'
 const VALID_MODES = new Set(['succeed', 'fail-once', 'fail-always'])
 const TASK_NAME = 'simulate-work'
 const LIST_LIMIT = 30
+// Task ids are the runner's UUIDs, as tasks.list() returns them.
+const TASK_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function postgresAvailable() {
 	return tasks !== null && pgClient !== null
@@ -241,8 +243,8 @@ export const lookupJobReceipt = live(async (ctx, args) => {
  */
 export const forceTakeover = live(async (ctx, taskId) => {
 	requireAvailable()
-	if (typeof taskId !== 'string' || taskId.length === 0) {
-		throw new LiveError('VALIDATION', 'taskId required')
+	if (typeof taskId !== 'string' || !TASK_ID_RE.test(taskId)) {
+		throw new LiveError('VALIDATION', 'taskId must be a UUID')
 	}
 	const takenOver = await tasks.takeover(taskId)
 	if (takenOver) {

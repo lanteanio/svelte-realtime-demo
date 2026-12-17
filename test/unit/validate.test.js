@@ -15,6 +15,16 @@ test('board titles are trimmed and bounded', () => {
 	assert.throws(() => validateBoardTitle('x'.repeat(101)), /100 characters or less/)
 })
 
+test('board titles and note contents refuse NUL characters', () => {
+	for (const value of ['bad\x00id', '\x00', 'a\x00']) {
+		assert.throws(() => validateBoardTitle(value), { code: 'VALIDATION', message: /NUL/ })
+		assert.throws(() => validateBoardFields({ title: value }), { code: 'VALIDATION', message: /NUL/ })
+		assert.throws(() => validateNoteFields({ content: value }), { code: 'VALIDATION', message: /NUL/ })
+	}
+	assert.equal(validateBoardTitle('1"2\\3\r\n\x07'), '1"2\\3\r\n\x07')
+	assert.deepEqual(validateNoteFields({ content: 'line one\nline two\t' }), { content: 'line one\nline two\t' })
+})
+
 test('coordinates are finite, rounded, and clamped', () => {
 	assert.equal(validateCoord(4.6, 'x'), 5)
 	assert.equal(validateCoord(50_000, 'x'), 10_000)
