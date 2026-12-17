@@ -580,6 +580,51 @@ approved cleanup, rerun the same measurements and record actual reclaimed space.
   $ADMIN_TOKEN`; with `ADMIN_TOKEN` unset every request is denied. The
   `/demos/ops` page renders the same introspect snapshot over the socket.
 
+## Performance baseline
+
+The demo's performance baseline is a lab measurement. The public demo collects
+no field data from visitors, so there are no field percentiles to compare with.
+Measured on 2026-12-12 with the production build of 70d6c77, served on
+localhost by a Windows x64 workstation (Ryzen 9 9950X3D) to Chromium 160, with
+no service worker or disk cache hits.
+
+Home page: seven cold loads of `/` per profile, each opening and closing the
+status panel, switching the theme twice and typing into the gallery search.
+Nearest-rank median / p75 / max:
+
+| Profile | LCP (ms) | Longest interaction (ms) | CLS |
+| --- | --- | --- | --- |
+| Desktop, 1440x900 | 176 / 188 / 192 | 32 / 40 / 56 | 0.0094 / 0.0094 / 0.0094 |
+| Mobile: Pixel 7 emulation, 4x CPU slowdown, 150 ms latency, 1.6 Mbps down, 750 kbps up | 1232 / 1276 / 1292 | 168 / 240 / 296 | 0.0110 / 0.0110 / 0.0110 |
+
+The interaction column is the longest Event Timing entry of each interaction
+(16 ms threshold), the lab stand-in for INP.
+
+Board: two local replicas with PostgreSQL and Redis, two participants on three
+fresh boards per profile, 300 pointer moves per board at 10 Hz and 8 note
+edits. Delay from the input on one page to the paint on the other,
+nearest-rank median / p75 / p95 / max, and the time until the last cursor
+position is painted:
+
+| Receiving page | Cursor (ms) | Note edit (ms) | Last position, median / max (ms) |
+| --- | --- | --- | --- |
+| Desktop | 64.5 / 93.5 / 192.2 / 294.3 | 219.5 / 589.7 / 1330.4 / 1825.7 | 138 / 289 |
+| Mobile emulation as above | 89.5 / 158.6 / 317.1 / 669.4 | 428.7 / 551.9 / 943.0 / 2167.2 | 169 / 190 |
+
+Ceilings for a repeat under the same conditions, rounded above the observed
+tails:
+
+| Profile | Home LCP / interaction / CLS | Cursor p95 / max | Last position max | Note edit p95 / max |
+| --- | --- | --- | --- | --- |
+| Desktop | 225 ms / 64 ms / 0.011 | 230 / 350 ms | 350 ms | 1600 / 2200 ms |
+| Mobile | 1500 ms / 350 ms / 0.013 | 380 / 800 ms | 230 ms | 1150 / 2600 ms |
+
+Every cursor checkpoint, final position and edit must arrive. Investigate a
+breach or a miss before repeating the run. The delays include browser
+automation and inter-process overhead, not physical display latency, and come
+from a small serial sample on a shared workstation: they are a reference for
+comparing builds, not a service level.
+
 ## Field performance collection and exports
 
 `node scripts/field-performance.mjs export.json` validates a local aggregate
@@ -637,8 +682,8 @@ stay apart from earlier samples. Dates with only earlier aggregates return an
 empty segment list. The minute and day admission counters remain shared with
 2.0.0. Use a fresh isolated deployment when changing collectors.
 The existing offline validator summarizes either a downloaded export or a
-local fixture. Production collection must remain off until its
-deployment and retention are separately authorized.
+local fixture. Production collection stays off; the lab measurement under
+[Performance baseline](#performance-baseline) is the demo's reference.
 
 The schema has exactly these top-level fields:
 
